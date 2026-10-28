@@ -11,7 +11,7 @@ import hmac
 import json
 import time
 
-from fastapi import Header, HTTPException
+from fastapi import HTTPException, Request
 
 from core.settings import (
     ADMIN_SESSION_EXPIRE_DEFAULT,
@@ -129,22 +129,12 @@ def _require_admin_payload(authorization: str) -> dict:
     return payload
 
 
-async def share_required_login(authorization: str = Header(default=None)):
+async def share_required_login(request: Request):
+    """上传门控：返回上传者信息（登录用户 / 管理员 / 游客）。
+
+    实现下沉到 apps.base.accounts，避免 auth → accounts 的模块级循环依赖：
+    accounts 需要本模块的 JWT 原语，因此这里在调用时再导入。
     """
-    验证分享上传权限
+    from apps.base.accounts import share_required_login as _impl
 
-    当 settings.open_upload 为False时，要求用户必须登录并具有管理员权限
-    当 settings.open_upload 为True时，允许游客上传
-
-    :param authorization: 认证头信息
-    :param request: 请求对象
-    :return: 验证结果
-    """
-    if not settings.open_upload:
-        if not authorization or not authorization.startswith("Bearer "):
-            raise HTTPException(
-                status_code=403, detail="本站未开启游客上传，如需上传请先登录后台"
-            )
-        _require_admin_payload(authorization)
-
-    return True
+    return await _impl(request)

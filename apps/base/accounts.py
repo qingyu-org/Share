@@ -370,7 +370,15 @@ async def share_required_login(request: Request):
 
     返回值现在携带上传者信息，分享路由用它把文件归属到用户。
     """
-    actor = await resolve_actor(request)
+    try:
+        actor = await resolve_actor(request)
+    except HTTPException as exc:
+        # 游客上传开放时，失效的旧登录态不应阻止上传（客户端可先退出再上传）。
+        if not _bool_setting("open_upload", True):
+            raise
+        if exc.status_code not in {401, 403}:
+            raise
+        actor = None
     if actor:
         return actor
     if _bool_setting("open_upload", True):
@@ -386,11 +394,11 @@ async def download_actor(request: Request):
     try:
         actor = await resolve_actor(request)
     except HTTPException as exc:
-        # 到期用户仍可按游客身份下载（若站点允许游客下载），避免“登录后
-        # 反而不能取件”的倒退体验；需要登录下载时则直接拒绝。
-        detail = exc.detail
-        expired = isinstance(detail, dict) and detail.get("code") == "ACCOUNT_EXPIRED"
-        if not expired or _bool_setting("download_require_login", False):
+        # 下载身份是可选的：到期/失效的登录态不应阻止“游客可下载”的站点。
+        # 一旦开启 download_require_login，则必须携带有效登录态。
+        if _bool_setting("download_require_login", False):
+            raise
+        if exc.status_code not in {401, 403}:
             raise
         actor = None
     if actor:

@@ -24,6 +24,36 @@ from core.version import APP_VERSION
 
 router = APIRouter()
 
+CONSOLE_DIR = (BASE_DIR / "console").resolve()
+
+
+@router.get("/console", include_in_schema=False)
+@router.get("/console/", include_in_schema=False)
+async def console_index():
+    index_file = CONSOLE_DIR / "index.html"
+    if not index_file.is_file():
+        raise HTTPException(status_code=404, detail="控制台资源不存在")
+    return FileResponse(
+        index_file,
+        media_type="text/html",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@router.get("/console/{asset_path:path}", include_in_schema=False)
+async def console_asset(asset_path: str):
+    file_path = (CONSOLE_DIR / asset_path).resolve()
+    try:
+        file_path.relative_to(CONSOLE_DIR)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="资源不存在")
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="资源不存在")
+    return FileResponse(
+        file_path,
+        headers={"Cache-Control": "no-cache"},
+    )
+
 
 @router.get("/setup", include_in_schema=False)
 @router.get("/setup/", include_in_schema=False)

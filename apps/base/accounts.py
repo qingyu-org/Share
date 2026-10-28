@@ -888,15 +888,19 @@ async def admin_change_password(current_password: str, new_password: str) -> dic
     new_password = validate_password(new_password)
     from core.security import generate_jwt_secret
 
-    record = await KeyValue.filter(key="settings").first()
-    if not record:
-        raise HTTPException(500, "系统配置不存在")
-    stored = dict(record.value or {})
-    stored["admin_token"] = hash_password(new_password)
-    # 与旧管理端一致：修改管理员密码后轮换 JWT 密钥，强制所有会话重新登录。
-    stored["jwt_secret"] = generate_jwt_secret()
-    record.value = stored
-    await record.save()
+    # 运行时导入避免 base → admin 的模块级反向依赖。
+    from apps.admin.config_service import keyvalue_write_lock
+
+    async with keyvalue_write_lock:
+        record = await KeyValue.filter(key="settings").first()
+        if not record:
+            raise HTTPException(500, "系统配置不存在")
+        stored = dict(record.value or {})
+        stored["admin_token"] = hash_password(new_password)
+        # 与旧管理端一致：修改管理员密码后轮换 JWT 密钥，强制所有会话重新登录。
+        stored["jwt_secret"] = generate_jwt_secret()
+        record.value = stored
+        await record.save()
     settings.admin_token = stored["admin_token"]
     settings.jwt_secret = stored["jwt_secret"]
     token = create_admin_token()

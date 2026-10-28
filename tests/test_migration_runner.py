@@ -1,5 +1,5 @@
 """Migration runner coverage: discovery order, registration, idempotency,
-and failure propagation. Runs the REAL migrations (001-008) against an
+and failure propagation. Runs the REAL migrations (001-009) against an
 in-memory database — the same code path a deployment upgrade takes.
 """
 import pytest
@@ -8,7 +8,7 @@ from tortoise import Tortoise
 from core.database import execute_migrations
 from tests.helpers import MEMORY_DB_CONFIG, close_db
 
-EXPECTED = [f"migrations_{i:03d}.py" for i in range(1, 9)]
+EXPECTED = [f"migrations_{i:03d}.py" for i in range(1, 10)]
 
 
 @pytest.fixture
@@ -60,8 +60,8 @@ class TestMigrationRunner:
         """部分已登记（模拟中途升级）：只执行缺口，顺序保持。"""
         conn = Tortoise.get_connection("default")
         await conn.execute_query("DELETE FROM migrates")
-        # 预登记 006/007/008（模拟已执行过末尾迁移的库），验证 runner 只跑缺口
-        # 001-005 且跳过已登记的 006/007/008（跳过语义 = 不再执行其 DDL）
+        # 预登记 007/008/009（模拟已执行过末尾迁移的库），验证 runner 只跑缺口
+        # 001-006 且跳过已登记的 007/008/009（跳过语义 = 不再执行其 DDL）
         for name in EXPECTED[-3:]:
             await conn.execute_query(
                 "INSERT INTO migrates (migration_file) VALUES (?)", [name]
@@ -80,7 +80,8 @@ class TestMigrationRunner:
             )[1]
         }
         assert "filecodes" in tables          # 001 执行了
-        assert "storagereservation" not in tables  # 006 被跳过（其 DDL 未执行）
+        assert "storagereservation" in tables  # 006 执行了
+        assert "app_users" not in tables       # 009 被跳过（其 DDL 未执行）
 
     async def test_real_migrations_produce_expected_schema(self, fresh_db):
         """真实迁移链跑完后的 schema 抽查（与部署形态对齐）。"""
@@ -110,10 +111,11 @@ class TestMigrationRunner:
         # 构造一个会失败的执行缺口：008 未登记，且其模块 migrate 抛错
         conn = Tortoise.get_connection("default")
         await conn.execute_query("DELETE FROM migrates")
-        for name in EXPECTED[:-1]:
-            await conn.execute_query(
-                "INSERT INTO migrates (migration_file) VALUES (?)", [name]
-            )
+        for name in EXPECTED:
+            if name != "migrations_008.py":
+                await conn.execute_query(
+                    "INSERT INTO migrates (migration_file) VALUES (?)", [name]
+                )
         real_import = importlib.import_module
 
         def fake_import(name):

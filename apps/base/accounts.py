@@ -744,10 +744,11 @@ async def register_user(
     if not is_valid_email(email):
         raise HTTPException(400, "邮箱格式不正确")
 
-    if _bool_setting("email_register_verify", True):
-        if not smtp_configured():
-            raise HTTPException(503, "管理员尚未配置 SMTP，暂时无法完成邮箱验证")
-        await verify_email_code(email, code, PURPOSE_REGISTER)
+    # 邮箱注册必须走验证码；若管理员关闭邮箱验证或未配置 SMTP，则只能通过
+    # OAuth 注册（管理端保存时会强制至少保留一种有效注册方式）。
+    if not _bool_setting("email_register_verify", True) or not smtp_configured():
+        raise HTTPException(403, "邮箱注册未启用，请使用 OAuth 第三方账号登录/注册")
+    await verify_email_code(email, code, PURPOSE_REGISTER)
 
     if await User.filter(username=username).exists():
         raise HTTPException(409, "该用户名已被占用")

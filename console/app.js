@@ -320,34 +320,47 @@ function renderRegister() {
     return;
   }
   const verify = auth.email_register_verify;
+  const emailAvailable = auth.email_register_available !== false && (auth.smtp_configured || !verify);
+  const providers = (state.config && state.config.oauth_providers) || [];
+  const oauthButtons = providers.length && auth.oauth_register_enabled
+    ? `<div class="auth-divider">或使用第三方账号注册</div><div class="oauth-list">${providers.map((provider) => `
+        <button type="button" class="oauth-btn" data-action="oauth-start" data-slug="${e(provider.slug)}">
+          ${icon('globe')} 使用 ${e(provider.name)} 注册
+        </button>`).join('')}</div>`
+    : '';
+  const form = emailAvailable ? `
+    <form data-form="register">
+      <div class="field">
+        <label for="reg-username">用户名</label>
+        <input class="input" id="reg-username" name="username" autocomplete="username" placeholder="2-32 位字母、数字或中文" required>
+      </div>
+      <div class="field">
+        <label for="reg-email">邮箱</label>
+        <input class="input" id="reg-email" name="email" type="email" autocomplete="email" required>
+      </div>
+      ${verify ? `
+      <div class="field">
+        <label for="reg-code">邮箱验证码</label>
+        <div class="input-row">
+          <input class="input" id="reg-code" name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="6 位数字" required>
+          <button class="btn" type="button" data-action="send-code" data-purpose="register" data-email-field="reg-email">获取验证码</button>
+        </div>
+      </div>` : ''}
+      <div class="field">
+        <label for="reg-password">密码</label>
+        <input class="input" id="reg-password" name="password" type="password" autocomplete="new-password" minlength="${Number(auth.password_min_length || 8)}" required>
+        <p class="field-hint">至少 ${Number(auth.password_min_length || 8)} 位</p>
+      </div>
+      <button class="btn btn-primary btn-block" type="submit">注册并登录</button>
+    </form>` : `
+    <div class="inline-note">当前仅支持 OAuth 第三方账号注册。请使用下方按钮完成注册并登录。</div>`;
   app.innerHTML = `
     <div class="auth-page">
       <div class="auth-card">
         ${authHeader('创建账号', '注册后即可上传、管理文件并查看流量')}
-        <form data-form="register">
-          <div class="field">
-            <label for="reg-username">用户名</label>
-            <input class="input" id="reg-username" name="username" autocomplete="username" placeholder="2-32 位字母、数字或中文" required>
-          </div>
-          <div class="field">
-            <label for="reg-email">邮箱</label>
-            <input class="input" id="reg-email" name="email" type="email" autocomplete="email" required>
-          </div>
-          ${verify ? `
-          <div class="field">
-            <label for="reg-code">邮箱验证码</label>
-            <div class="input-row">
-              <input class="input" id="reg-code" name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="6 位数字" required>
-              <button class="btn" type="button" data-action="send-code" data-purpose="register" data-email-field="reg-email">获取验证码</button>
-            </div>
-          </div>` : ''}
-          <div class="field">
-            <label for="reg-password">密码</label>
-            <input class="input" id="reg-password" name="password" type="password" autocomplete="new-password" minlength="${Number(auth.password_min_length || 8)}" required>
-            <p class="field-hint">至少 ${Number(auth.password_min_length || 8)} 位</p>
-          </div>
-          <button class="btn btn-primary btn-block" type="submit">注册并登录</button>
-        </form>
+        ${form}
+        ${oauthButtons}
+        ${!emailAvailable && !oauthButtons ? `<div class="alert">管理员尚未配置可用的注册方式，请稍后再试。</div>` : ''}
         <div class="auth-links"><a href="#/login">已有账号，去登录</a><a href="/">返回站点</a></div>
       </div>
     </div>`;

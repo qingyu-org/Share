@@ -1,5 +1,4 @@
 """Account, quota, audit and admin-console integration tests."""
-import io
 
 import httpx
 import pytest

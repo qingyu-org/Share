@@ -171,6 +171,14 @@ async def auth_public_config():
                 "email_login_enabled": _bool_setting("email_login_enabled", True),
                 "email_code_login_enabled": _bool_setting("email_code_login_enabled"),
                 "email_register_verify": _bool_setting("email_register_verify", True),
+                "email_register_available": _bool_setting(
+                    "email_register_verify", True
+                )
+                and bool(
+                    _int_setting("smtp_enabled")
+                    and getattr(settings, "smtp_host", "")
+                    and getattr(settings, "smtp_from", "")
+                ),
                 "oauth_login_enabled": _bool_setting("oauth_login_enabled"),
                 "oauth_register_enabled": _bool_setting("oauth_register_enabled"),
                 "smtp_configured": bool(

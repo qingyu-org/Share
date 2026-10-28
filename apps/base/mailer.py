@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import html as html_lib
 import re
 import smtplib
 import ssl
@@ -79,6 +80,7 @@ def build_code_mail(site_name: str, code: str, purpose: str) -> tuple[str, str, 
     }.get(purpose, "验证身份")
     minutes = max(1, int(getattr(settings, "email_code_ttl_seconds", 600) or 600) // 60)
     subject = f"【{site_name}】{action}验证码"
+    safe_site_name = html_lib.escape(site_name)
     text = (
         f"您正在{action}，验证码为：{code}\n\n"
         f"验证码 {minutes} 分钟内有效，请勿泄露给他人。\n"
@@ -87,7 +89,7 @@ def build_code_mail(site_name: str, code: str, purpose: str) -> tuple[str, str, 
     html = (
         f"<div style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;"
         f"max-width:480px;margin:0 auto;padding:24px;color:#18181b\">"
-        f"<h2 style=\"font-size:18px;margin:0 0 12px\">{site_name}</h2>"
+        f"<h2 style=\"font-size:18px;margin:0 0 12px\">{safe_site_name}</h2>"
         f"<p style=\"color:#52525b;margin:0 0 18px\">您正在{action}，请输入以下验证码：</p>"
         f"<div style=\"font-size:30px;font-weight:700;letter-spacing:8px;"
         f"padding:14px 18px;border-radius:12px;background:#f4f4f5;text-align:center\">{code}</div>"

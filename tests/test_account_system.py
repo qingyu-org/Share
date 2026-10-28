@@ -1,9 +1,13 @@
 """Account, quota, audit and admin-console integration tests."""
 
+import urllib.parse
+
 import httpx
 import pytest
 
-from apps.base.models import KeyValue
+import apps.base.account_views as account_views
+from apps.base.accounts import create_oauth_state
+from apps.base.models import KeyValue, OAuthProvider
 from core.settings import settings
 from tests.conftest import TEST_ADMIN_PASSWORD
 
@@ -134,6 +138,67 @@ class TestAdminAccountApi:
         )
         assert patched.status_code == 200, patched.text
         assert patched.json()["detail"]["provider"]["name"] == "清羽 SSO 2"
+
+
+@pytest.mark.usefixtures("initialized_client")
+class TestOAuthFlow:
+    async def test_callback_creates_user_and_exchanges_one_time_ticket(
+        self, initialized_client, monkeypatch
+    ):
+        await _set_db_config("oauth_login_enabled", 1)
+        await _set_db_config("oauth_register_enabled", 1)
+        provider = await OAuthProvider.create(
+            slug="test-sso",
+            name="Test SSO",
+            enabled=True,
+            client_id="client",
+            client_secret="secret",
+            auth_url="https://sso.example.com/authorize",
+            token_url="https://sso.example.com/token",
+            userinfo_url="https://sso.example.com/userinfo",
+        )
+        state = await create_oauth_state(provider, "login", None)
+
+        async def fake_exchange(provider, code, redirect_uri):
+            assert code == "auth-code"
+            return {"access_token": "access-token"}
+
+        async def fake_userinfo(provider, access_token):
+            assert access_token == "access-token"
+            return {"sub": "subject-1", "email": "oauth@example.com", "name": "OAuth User"}
+
+        monkeypatch.setattr(account_views, "_exchange_token", fake_exchange)
+        monkeypatch.setattr(account_views, "_fetch_userinfo", fake_userinfo)
+
+        response = await initialized_client.get(
+            "/auth/oauth/callback",
+            params={"code": "auth-code", "state": state},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303, response.text
+        location = response.headers["location"]
+        assert location.startswith("/console/#/oauth?")
+        ticket = urllib.parse.parse_qs(
+            location.split("?", 1)[1]
+        )["ticket"][0]
+
+        exchange = await initialized_client.post(
+            "/auth/oauth/exchange", json={"ticket": ticket}
+        )
+        assert exchange.status_code == 200, exchange.text
+        detail = exchange.json()["detail"]
+        assert detail["is_admin"] is False
+        assert detail["user"]["email"] == "oauth@example.com"
+        me = await initialized_client.get(
+            "/auth/me", headers=_auth(detail["token"])
+        )
+        assert me.status_code == 200, me.text
+        assert me.json()["detail"]["user"]["username"] == "OAuthUser"
+
+        replay = await initialized_client.post(
+            "/auth/oauth/exchange", json={"ticket": ticket}
+        )
+        assert replay.status_code == 400, replay.text
 
 
 @pytest.mark.usefixtures("initialized_client")

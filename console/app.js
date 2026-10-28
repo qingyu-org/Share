@@ -582,10 +582,21 @@ async function boot() {
   window.addEventListener('hashchange', () => renderRoute());
   try {
     state.config = await api('/auth/config', { auth: false });
+    applySiteBranding();
   } catch (error) {
     state.configError = error;
   }
   renderRoute();
+}
+
+function applySiteBranding() {
+  const site = state.config && state.config.site;
+  if (!site) return;
+  if (site.name) document.title = `${site.name} · 控制台`;
+  if (site.icon) {
+    const link = document.querySelector('link[rel="icon"]');
+    if (link) link.setAttribute('href', site.icon);
+  }
 }
 
 async function ensureMe() {
@@ -611,6 +622,7 @@ async function renderRoute() {
     if (!state.configError) {
       try {
         state.config = await api('/auth/config', { auth: false });
+        applySiteBranding();
       } catch (error) {
         state.configError = error;
       }

@@ -20,7 +20,7 @@ from core.security import (
     validate_outbound_endpoint,
     validate_outbound_hostname,
 )
-from apps.base.models import KeyValue
+from apps.base.models import KeyValue, OAuthProvider
 from core.utils import hash_password, is_password_hashed, validate_background_url
 
 # KeyValue 里的 settings/activities/presets 都是整块 JSON 读-改-写；
@@ -51,6 +51,36 @@ class ConfigService:
         "upload_minute",
         "upload_size",
         "webdav_proxy",
+        # 账户 / 认证 / 配额 / SMTP / ip2region 开关
+        "register_enabled",
+        "password_login_enabled",
+        "email_login_enabled",
+        "email_code_login_enabled",
+        "email_register_verify",
+        "oauth_login_enabled",
+        "oauth_register_enabled",
+        "oauth_auto_link_email",
+        "download_require_login",
+        "user_session_expire_days",
+        "password_min_length",
+        "default_user_valid_days",
+        "self_renew_enabled",
+        "renew_days",
+        "max_user_valid_days",
+        "default_daily_upload_bytes",
+        "default_daily_download_bytes",
+        "default_daily_upload_count",
+        "default_daily_download_count",
+        "log_retention_days",
+        "smtp_enabled",
+        "smtp_port",
+        "smtp_use_tls",
+        "smtp_use_ssl",
+        "email_code_ttl_seconds",
+        "email_code_cooldown_seconds",
+        "email_code_daily_limit",
+        "ip2region_enabled",
+        "ip2region_auto_download",
     }
     FLOAT_FIELDS = {"opacity"}
 
@@ -116,6 +146,25 @@ class ConfigService:
                 status_code=400,
                 detail="storage_limit 不能小于 0",
             )
+
+        # 旧管理端的 /admin/config/update 也必须遵守“注册至少一种有效认证”
+        # 的约束，否则可绕过新控制台的校验。
+        if int(next_config.get("register_enabled", 0) or 0):
+            smtp_ready = bool(
+                int(next_config.get("smtp_enabled", 0) or 0)
+                and str(next_config.get("smtp_host", "") or "").strip()
+                and str(next_config.get("smtp_from", "") or "").strip()
+                and int(next_config.get("email_register_verify", 1) or 0)
+            )
+            oauth_ready = bool(
+                int(next_config.get("oauth_register_enabled", 0) or 0)
+                and await OAuthProvider.filter(enabled=True).exists()
+            )
+            if not smtp_ready and not oauth_ready:
+                raise HTTPException(
+                    status_code=400,
+                    detail="开启注册前必须配置 SMTP 邮箱验证或启用 OAuth 注册服务商",
+                )
 
         # 只校验"发生变化"的值：升级前存入的旧格式 background（相对路径、含空格
         # 或括号）在旧版本是合法的，若每次保存都重新校验，存量部署会连无关设置项

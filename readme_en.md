@@ -42,6 +42,18 @@ FileCodeBox supports **MCP over Streamable HTTP**, allowing compatible AI client
 
 See the [MCP integration guide](https://fcb-docs.aiuo.net/en/guide/mcp).
 
+## Accounts and console
+
+The unified console lives at `/console/`. Admins and regular users share one interface, and admins can switch between **Admin** and **User** from the top-left.
+
+- **Recommended policy**: require login to upload, allow guest downloads. Both switches are editable in the admin console.
+- **User center**: daily traffic and counts, held files, expiry and one-click renewal, upload/download records.
+- **Admin console**: users and quotas, all files, audit logs, auth settings, OAuth2 providers, ip2region IP database.
+- **Authentication**: username/password, email codes, OAuth2/OIDC (bring your own SSO).
+- **Audit**: uploads/downloads/logins/renewals record IP, region, file name and size, retained for 30 days by default.
+
+See [Accounts and permissions](https://fcb-docs.aiuo.net/en/guide/account).
+
 ## Simple, yet capable
 
 <table>

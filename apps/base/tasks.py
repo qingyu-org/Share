@@ -9,7 +9,12 @@ import os
 from tortoise.expressions import Q
 
 from apps.base.models import (
+    AccessLog,
+    AuthTicket,
+    DailyUsage,
+    EmailCode,
     FileCodes,
+    OAuthState,
     PresignUploadSession,
     StorageReservation,
     UploadChunk,
@@ -98,6 +103,39 @@ async def clean_incomplete_uploads():
             logger.error(f"清理未完成上传任务异常: {e}")
         finally:
             await asyncio.sleep(3600)
+
+
+async def clean_account_data():
+    """清理过期的验证码、OAuth 状态与超过保留期的审计日志。"""
+    while True:
+        try:
+            await refresh_settings()
+            now = await get_now()
+            retention_days = max(1, int(getattr(settings, "log_retention_days", 30) or 30))
+            await AccessLog.filter(
+                created_at__lt=now - datetime.timedelta(days=retention_days)
+            ).delete()
+            await EmailCode.filter(expires_at__lt=now).delete()
+            await OAuthState.filter(expires_at__lt=now).delete()
+            await AuthTicket.filter(expires_at__lt=now).delete()
+            # 日用量只用于配额判断与近 30 天趋势，保留一年足够排查问题。
+            await DailyUsage.filter(
+                day__lt=(now - datetime.timedelta(days=400)).date()
+            ).delete()
+        except Exception as e:
+            logger.error(f"清理账户数据异常: {e}")
+        finally:
+            await asyncio.sleep(3600)
+
+
+async def prepare_ip2region():
+    """启动时按需下载 ip2region 数据库（不阻塞应用启动）。"""
+    try:
+        from apps.base.ip_region import ensure_xdb
+
+        await ensure_xdb()
+    except Exception as e:
+        logger.warning("准备 ip2region 数据库失败: %s", e)
 
 
 async def clean_expired_presign_sessions():

@@ -290,6 +290,11 @@ async def console_overview():
         .annotate(count=Count("id"))
         .values("region", "count")
     )
+    top_regions_rows = [
+        row
+        for row in top_regions_rows
+        if row.get("region") and (row.get("count") or 0) > 0
+    ]
     top_regions_rows = sorted(
         top_regions_rows, key=lambda row: row.get("count") or 0, reverse=True
     )[:8]

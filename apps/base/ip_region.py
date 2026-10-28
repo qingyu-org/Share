@@ -30,8 +30,8 @@ SEGMENT_INDEX_SIZE = 14
 MIN_XDB_SIZE = HEADER_INFO_LENGTH + VECTOR_INDEX_COLS * VECTOR_INDEX_ROWS * VECTOR_INDEX_SIZE
 
 DEFAULT_XDB_MIRRORS = (
-    "https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data/ip2region.xdb",
-    "https://cdn.jsdelivr.net/gh/lionsoul2014/ip2region@master/data/ip2region.xdb",
+    "https://cdn.jsdelivr.net/gh/lionsoul2014/ip2region@master/data/ip2region_v4.xdb",
+    "https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data/ip2region_v4.xdb",
 )
 
 
@@ -116,8 +116,11 @@ class XdbSearcher:
                 elif ip_int > seg_end:
                     low = mid + 1
                 else:
-                    data_ptr = int.from_bytes(content[pos + 8 : pos + 12], "little")
-                    data_len = int.from_bytes(content[pos + 12 : pos + 14], "little")
+                    # xdb 3.0 的段索引布局是 startIp(4)+endIp(4)+
+                    # dataLen(2)+dataPtr(4)；旧版 2.0 是 dataPtr 在前。
+                    # 官方 v4 库当前为 3.0，按新布局解析。
+                    data_len = int.from_bytes(content[pos + 8 : pos + 10], "little")
+                    data_ptr = int.from_bytes(content[pos + 10 : pos + 14], "little")
                     if data_ptr + data_len > len(content):
                         return ""
                     return content[data_ptr : data_ptr + data_len].decode(
@@ -182,7 +185,7 @@ def status() -> dict:
     }
 
 
-async def download_xdb(url: str | None = None, timeout: int = 90) -> dict:
+async def download_xdb(url: str | None = None, timeout: int = 60) -> dict:
     """下载/更新 xdb。成功后自动重新加载。"""
     import aiohttp  # 运行期导入，避免模块加载即引入 aiohttp
 

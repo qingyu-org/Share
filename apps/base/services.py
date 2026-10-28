@@ -117,6 +117,7 @@ class FileUploadService:
         file_path: str,
         expire_value: int,
         expire_style: str,
+        owner_id: int | None = None,
         **extra_fields,
     ) -> str:
         """统一创建FileCodes记录，返回code"""
@@ -135,13 +136,17 @@ class FileUploadService:
             expired_at=expired_at,
             expired_count=expired_count,
             used_count=used_count,
+            owner_id=owner_id,
             **extra_fields,
         )
         return code
 
     @staticmethod
     async def create_text_share(
-        text: str, expire_value: int, expire_style: str
+        text: str,
+        expire_value: int,
+        expire_style: str,
+        owner_id: int | None = None,
     ) -> str:
         """文本分享：配额预留 → 建分享记录 → 释放配额。"""
         text_size = len(text.encode("utf-8"))
@@ -159,6 +164,7 @@ class FileUploadService:
                 used_count=used_count,
                 size=text_size,
                 prefix="Text",
+                owner_id=owner_id,
             )
         finally:
             await release_storage(token)
@@ -166,7 +172,12 @@ class FileUploadService:
 
     @staticmethod
     async def create_file_share(
-        file: UploadFile, *, size: int, expire_value: int, expire_style: str
+        file: UploadFile,
+        *,
+        size: int,
+        expire_value: int,
+        expire_style: str,
+        owner_id: int | None = None,
     ) -> dict[str, str]:
         """文件分享：路径生成 → 配额预留 → 存储写入 → 建分享记录，失败回滚已存文件。"""
         path, suffix, prefix, uuid_file_name, save_path = (
@@ -190,6 +201,7 @@ class FileUploadService:
                 expired_at=expired_at,
                 expired_count=expired_count,
                 used_count=used_count,
+                owner_id=owner_id,
             )
         except Exception:
             await rollback_saved_file(
@@ -204,7 +216,11 @@ class FileUploadService:
 
     @staticmethod
     async def complete_chunked_upload(
-        upload_id: str, chunk_info: UploadChunk, expire_value: int, expire_style: str
+        upload_id: str,
+        chunk_info: UploadChunk,
+        expire_value: int,
+        expire_style: str,
+        owner_id: int | None = None,
     ) -> dict[str, str]:
         """分片合并：配额 → 完整性/大小校验 → 合并 → 建分享记录 → 清理分片。
 
@@ -279,6 +295,7 @@ class FileUploadService:
                     uuid_file_name=safe_file_name,
                     prefix=prefix,
                     suffix=suffix,
+                    owner_id=owner_id if owner_id is not None else chunk_info.owner_id,
                     using_db=connection,
                 )
                 chunk_info.completed = True
@@ -342,6 +359,7 @@ class FileUploadService:
                 os.path.dirname(session.save_path),
                 session.expire_value,
                 session.expire_style,
+                owner_id=session.owner_id,
             )
         except Exception:
             await rollback_saved_file(
@@ -395,6 +413,7 @@ class FileUploadService:
                 os.path.dirname(session.save_path),
                 session.expire_value,
                 session.expire_style,
+                owner_id=session.owner_id,
             )
         except Exception:
             await rollback_saved_file(

@@ -125,23 +125,45 @@ def _share_result(request: Request, code: str, name: str) -> dict:
 
 
 async def _call_tool(request: Request, tool_name: str, arguments: dict) -> dict:
+    from apps.base.accounts import (
+        enforce_upload_quota,
+        guest_actor,
+        record_upload,
+        resolve_actor,
+    )
+
     authorization = request.headers.get("authorization", "")
+    actor = await resolve_actor(request)
     if settings.mcp_require_token or not settings.open_upload:
         _require_admin_payload(authorization)
+    if actor is None:
+        actor = guest_actor(request)
     ip = ip_limit["upload"](request)
 
     if tool_name == "share_text":
         text = arguments.get("text")
         if not isinstance(text, str):
             raise ValueError("text 必须是字符串")
-        if len(text.encode("utf-8")) > TEXT_SHARE_MAX_BYTES:
+        text_size = len(text.encode("utf-8"))
+        if text_size > TEXT_SHARE_MAX_BYTES:
             raise ValueError("内容过多，请改用文件分享")
         expire_value = int(arguments.get("expire_value", 1))
         expire_style = str(arguments.get("expire_style", "day"))
         if expire_value < 1:
             raise ValueError("expire_value 必须大于 0")
         validate_expire_style(expire_style)
-        code = await FileUploadService.create_text_share(text, expire_value, expire_style)
+        await enforce_upload_quota(actor, text_size)
+        code = await FileUploadService.create_text_share(
+            text, expire_value, expire_style, owner_id=actor.get("user_id")
+        )
+        await record_upload(
+            actor,
+            request=request,
+            file_code=code,
+            file_name="Text",
+            size=text_size,
+            file_type="text",
+        )
         ip_limit["upload"].add_ip(ip)
         return _share_result(request, code, "Text")
 
@@ -167,7 +189,22 @@ async def _call_tool(request: Request, tool_name: str, arguments: dict) -> dict:
         if expire_value < 1:
             raise ValueError("expire_value 必须大于 0")
         validate_expire_style(expire_style)
-        share = await FileUploadService.create_file_share(upload, size=size, expire_value=expire_value, expire_style=expire_style)
+        await enforce_upload_quota(actor, size)
+        share = await FileUploadService.create_file_share(
+            upload,
+            size=size,
+            expire_value=expire_value,
+            expire_style=expire_style,
+            owner_id=actor.get("user_id"),
+        )
+        await record_upload(
+            actor,
+            request=request,
+            file_code=share["code"],
+            file_name=share["name"],
+            size=size,
+            file_type="file",
+        )
         ip_limit["upload"].add_ip(ip)
         return _share_result(request, share["code"], share["name"])
 

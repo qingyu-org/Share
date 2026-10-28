@@ -14,6 +14,13 @@ from starlette.responses import Response
 from tortoise.expressions import Case, F, Q, When
 
 from apps.base.auth import share_required_login
+from apps.base.accounts import (
+    download_actor,
+    enforce_download_quota,
+    enforce_upload_quota,
+    record_download,
+    record_upload,
+)
 from apps.base.models import FileCodes, UploadChunk, PresignUploadSession
 from apps.base.quota import release_storage, reserve_storage
 from apps.base.services import (
@@ -59,36 +66,66 @@ def normalize_share_code(code: str) -> str:
     return str(code or "").strip()
 
 
-@share_api.post("/text/", dependencies=[Depends(share_required_login)])
+@share_api.post("/text/")
 async def share_text(
     text: str = Form(...),
     expire_value: int = Form(default=1, gt=0),
     expire_style: str = Form(default="day"),
     ip: str = Depends(ip_limit["upload"]),
+    actor: dict = Depends(share_required_login),
+    request: Request = None,  # type: ignore[assignment]  # 直接调用测试时可为 None
 ):
+    actor = actor if isinstance(actor, dict) else None
     validate_expire_style(expire_style)
     text_size = len(text.encode("utf-8"))
     max_txt_size = 222 * 1024
     if text_size > max_txt_size:
         raise HTTPException(status_code=403, detail="内容过多,建议采用文件形式")
 
-    code = await FileUploadService.create_text_share(text, expire_value, expire_style)
+    await enforce_upload_quota(actor, text_size)
+    code = await FileUploadService.create_text_share(
+        text, expire_value, expire_style, owner_id=actor.get("user_id")
+    )
+    await record_upload(
+        actor,
+        request=request,
+        file_code=code,
+        file_name="Text",
+        size=text_size,
+        file_type="text",
+    )
     ip_limit["upload"].add_ip(ip)
     return APIResponse(detail={"code": code})
 
 
-@share_api.post("/file/", dependencies=[Depends(share_required_login)])
+@share_api.post("/file/")
 async def share_file(
     expire_value: int = Form(default=1, gt=0),
     expire_style: str = Form(default="day"),
     file: UploadFile = File(...),
     ip: str = Depends(ip_limit["upload"]),
+    actor: dict = Depends(share_required_login),
+    request: Request = None,  # type: ignore[assignment]  # 直接调用测试时可为 None
 ):
+    actor = actor if isinstance(actor, dict) else None
     file_size = await validate_file_size(file, settings.upload_size)
     await validate_upload_file(file)
     validate_expire_style(expire_style)
+    await enforce_upload_quota(actor, file_size)
     detail = await FileUploadService.create_file_share(
-        file, size=file_size, expire_value=expire_value, expire_style=expire_style
+        file,
+        size=file_size,
+        expire_value=expire_value,
+        expire_style=expire_style,
+        owner_id=actor.get("user_id"),
+    )
+    await record_upload(
+        actor,
+        request=request,
+        file_code=detail["code"],
+        file_name=detail["name"],
+        size=file_size,
+        file_type="file",
     )
     ip_limit["upload"].add_ip(ip)
     return APIResponse(detail=detail)
@@ -197,7 +234,13 @@ async def post_file_metadata(
 
 
 @share_api.get("/select/")
-async def get_code_file(code: str, ip: str = Depends(ip_limit["error"])):
+async def get_code_file(
+    code: str,
+    ip: str = Depends(ip_limit["error"]),
+    actor: dict = Depends(download_actor),
+    request: Request = None,  # type: ignore[assignment]  # 直接调用测试时可为 None
+):
+    actor = actor if isinstance(actor, dict) else None
     file_storage: FileStorageInterface = storages[settings.file_storage]()
     has, file_code = await get_code_file_by_code(code)
     if not has:
@@ -205,8 +248,22 @@ async def get_code_file(code: str, ip: str = Depends(ip_limit["error"])):
         return APIResponse(code=404, detail=file_code)
 
     assert isinstance(file_code, FileCodes)
+    size = (
+        len(file_code.text.encode("utf-8"))
+        if file_code.text is not None
+        else int(file_code.size or 0)
+    )
+    await enforce_download_quota(actor, size)
     if not await consume_file_usage(file_code):
         return APIResponse(code=404, detail="文件已过期")
+    await record_download(
+        actor,
+        request=request,
+        file_code=file_code.code,
+        file_name=f"{file_code.prefix}{file_code.suffix}",
+        size=size,
+        file_type="text" if file_code.text is not None else "file",
+    )
     if file_code.text is not None:
         filename = f"{file_code.prefix or 'Text'}{file_code.suffix or '.txt'}"
         return Response(
@@ -218,7 +275,13 @@ async def get_code_file(code: str, ip: str = Depends(ip_limit["error"])):
 
 
 @share_api.post("/select/")
-async def select_file(data: SelectFileModel, ip: str = Depends(ip_limit["error"])):
+async def select_file(
+    data: SelectFileModel,
+    ip: str = Depends(ip_limit["error"]),
+    actor: dict = Depends(download_actor),
+    request: Request = None,  # type: ignore[assignment]  # 直接调用测试时可为 None
+):
+    actor = actor if isinstance(actor, dict) else None
     file_storage: FileStorageInterface = storages[settings.file_storage]()
     has, file_code = await get_code_file_by_code(data.code)
     if not has:
@@ -231,15 +294,36 @@ async def select_file(data: SelectFileModel, ip: str = Depends(ip_limit["error"]
     consumes_on_download = isinstance(download_url, str) and download_url.startswith(
         "/share/download?"
     )
-    if not consumes_on_download and not await consume_file_usage(file_code):
-        return APIResponse(code=404, detail="文件已过期")
     if not consumes_on_download:
+        size = (
+            len(file_code.text.encode("utf-8"))
+            if file_code.text is not None
+            else int(file_code.size or 0)
+        )
+        await enforce_download_quota(actor, size)
+        if not await consume_file_usage(file_code):
+            return APIResponse(code=404, detail="文件已过期")
+        await record_download(
+            actor,
+            request=request,
+            file_code=file_code.code,
+            file_name=f"{file_code.prefix}{file_code.suffix}",
+            size=size,
+            file_type="text" if file_code.text is not None else "file",
+        )
         detail.update(build_file_metadata(file_code))
     return APIResponse(detail=detail)
 
 
 @share_api.get("/download")
-async def download_file(key: str, code: str, ip: str = Depends(ip_limit["error"])):
+async def download_file(
+    key: str,
+    code: str,
+    ip: str = Depends(ip_limit["error"]),
+    actor: dict = Depends(download_actor),
+    request: Request = None,  # type: ignore[assignment]  # 直接调用测试时可为 None
+):
+    actor = actor if isinstance(actor, dict) else None
     file_storage: FileStorageInterface = storages[settings.file_storage]()
     normalized_code = normalize_share_code(code)
     # 同时接受当前窗口与上一窗口 token，避免时间窗边界竞态导致偶发 403。
@@ -258,8 +342,22 @@ async def download_file(key: str, code: str, ip: str = Depends(ip_limit["error"]
     if not has:
         return APIResponse(code=404, detail=file_code)
     assert isinstance(file_code, FileCodes)
+    size = (
+        len(file_code.text.encode("utf-8"))
+        if file_code.text is not None
+        else int(file_code.size or 0)
+    )
+    await enforce_download_quota(actor, size)
     if not await consume_file_usage(file_code):
         return APIResponse(code=404, detail="文件已过期")
+    await record_download(
+        actor,
+        request=request,
+        file_code=file_code.code,
+        file_name=f"{file_code.prefix}{file_code.suffix}",
+        size=size,
+        file_type="text" if file_code.text is not None else "file",
+    )
     return (
         APIResponse(detail=file_code.text)
         if file_code.text
@@ -268,6 +366,18 @@ async def download_file(key: str, code: str, ip: str = Depends(ip_limit["error"]
 
 
 chunk_api = APIRouter(prefix="/chunk", tags=["切片"])
+
+
+def _actor_owner_id(actor: dict | None) -> int | None:
+    if not isinstance(actor, dict) or actor.get("is_guest"):
+        return None
+    return actor.get("user_id")
+
+
+def _assert_upload_owner(owner_id: int | None, actor: dict | None) -> None:
+    actual = None if owner_id is None else int(owner_id)
+    if actual != _actor_owner_id(actor):
+        raise HTTPException(403, "无权操作该上传会话")
 
 
 async def parse_body_model(request: Request, model_class: type[BaseModel]):
@@ -292,8 +402,12 @@ async def parse_complete_upload(request: Request) -> CompleteUploadModel:
     return await parse_body_model(request, CompleteUploadModel)
 
 
-@chunk_api.post("/upload/init/", dependencies=[Depends(share_required_login)])
-async def init_chunk_upload(data: InitChunkUploadModel = Depends(parse_init_chunk_upload)):
+@chunk_api.post("/upload/init/")
+async def init_chunk_upload(
+    data: InitChunkUploadModel = Depends(parse_init_chunk_upload),
+    actor: dict = Depends(share_required_login),
+):
+    actor = actor if isinstance(actor, dict) else None
     safe_file_name = await sanitize_filename(unquote(data.file_name or ""))
     validate_file_type(safe_file_name)
     # 服务端校验：根据 total_chunks * chunk_size 计算理论最大上传量
@@ -305,13 +419,17 @@ async def init_chunk_upload(data: InitChunkUploadModel = Depends(parse_init_chun
             status_code=403, detail=f"文件大小超过限制，最大为 {max_size_mb:.2f} MB"
         )
 
-    # 断点续传：检查是否存在相同文件的未完成上传会话
+    owner_id = _actor_owner_id(actor)
+    await enforce_upload_quota(actor, data.file_size)
+
+    # 断点续传：检查是否存在相同文件、同一归属的未完成上传会话
     existing_session = await UploadChunk.filter(
         chunk_hash=data.file_hash,
         chunk_index=-1,
         completed=False,
         file_size=data.file_size,
         file_name=safe_file_name,
+        owner_id=owner_id,
     ).first()
 
     if existing_session:
@@ -360,6 +478,7 @@ async def init_chunk_upload(data: InitChunkUploadModel = Depends(parse_init_chun
             chunk_hash=data.file_hash,
             file_name=safe_file_name,
             save_path=save_path,
+            owner_id=owner_id,
         )
     except Exception:
         await release_storage(reservation_token)
@@ -375,19 +494,18 @@ async def init_chunk_upload(data: InitChunkUploadModel = Depends(parse_init_chun
     )
 
 
-@chunk_api.post(
-    "/upload/chunk/{upload_id}/{chunk_index}",
-    dependencies=[Depends(share_required_login)],
-)
+@chunk_api.post("/upload/chunk/{upload_id}/{chunk_index}")
 async def upload_chunk(
     upload_id: str,
     chunk_index: int,
     chunk: UploadFile = File(...),
+    actor: dict = Depends(share_required_login),
 ):
     # 获取上传会话信息
     chunk_info = await UploadChunk.filter(upload_id=upload_id, chunk_index=-1).first()
     if not chunk_info:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="上传会话不存在")
+    _assert_upload_owner(chunk_info.owner_id, actor)
     if chunk_info.completed:
         raise HTTPException(409, "上传会话已完成，仅待清理")
     await reserve_storage(
@@ -466,12 +584,13 @@ async def upload_chunk(
     return APIResponse(detail={"chunk_hash": chunk_hash})
 
 
-@chunk_api.delete("/upload/{upload_id}", dependencies=[Depends(share_required_login)])
-async def cancel_upload(upload_id: str):
+@chunk_api.delete("/upload/{upload_id}")
+async def cancel_upload(upload_id: str, actor: dict = Depends(share_required_login)):
     """取消上传并清理临时文件"""
     chunk_info = await UploadChunk.filter(upload_id=upload_id, chunk_index=-1).first()
     if not chunk_info:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="上传会话不存在")
+    _assert_upload_owner(chunk_info.owner_id, actor)
 
     save_path = chunk_info.save_path
 
@@ -491,14 +610,15 @@ async def cancel_upload(upload_id: str):
     return APIResponse(detail={"message": "上传已取消"})
 
 
-@chunk_api.get(
-    "/upload/status/{upload_id}", dependencies=[Depends(share_required_login)]
-)
-async def get_upload_status(upload_id: str):
+@chunk_api.get("/upload/status/{upload_id}")
+async def get_upload_status(
+    upload_id: str, actor: dict = Depends(share_required_login)
+):
     """获取上传状态"""
     chunk_info = await UploadChunk.filter(upload_id=upload_id, chunk_index=-1).first()
     if not chunk_info:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="上传会话不存在")
+    _assert_upload_owner(chunk_info.owner_id, actor)
 
     # 获取已上传的分片列表
     uploaded_chunks = await UploadChunk.filter(
@@ -518,23 +638,38 @@ async def get_upload_status(upload_id: str):
     )
 
 
-@chunk_api.post(
-    "/upload/complete/{upload_id}", dependencies=[Depends(share_required_login)]
-)
+@chunk_api.post("/upload/complete/{upload_id}")
 async def complete_upload(
     upload_id: str,
     data: CompleteUploadModel = Depends(parse_complete_upload),
     ip: str = Depends(ip_limit["upload"]),
+    actor: dict = Depends(share_required_login),
+    request: Request = None,  # type: ignore[assignment]  # 直接调用测试时可为 None
 ):
+    actor = actor if isinstance(actor, dict) else None
     # 获取上传基本信息
     chunk_info = await UploadChunk.filter(upload_id=upload_id, chunk_index=-1).first()
     if not chunk_info:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="上传会话不存在")
+    _assert_upload_owner(chunk_info.owner_id, actor)
     if chunk_info.completed:
         raise HTTPException(409, "上传会话已完成，仅待清理")
     validate_expire_style(data.expire_style)
+    await enforce_upload_quota(actor, chunk_info.file_size)
     detail = await FileUploadService.complete_chunked_upload(
-        upload_id, chunk_info, data.expire_value, data.expire_style
+        upload_id,
+        chunk_info,
+        data.expire_value,
+        data.expire_style,
+        owner_id=_actor_owner_id(actor),
+    )
+    await record_upload(
+        actor,
+        request=request,
+        file_code=detail["code"],
+        file_name=detail["name"],
+        size=chunk_info.file_size,
+        file_type="file",
     )
     ip_limit["upload"].add_ip(ip)
     return APIResponse(detail=detail)
@@ -568,11 +703,14 @@ async def _get_valid_session(
     return session
 
 
-@presign_api.post("/upload/init", dependencies=[Depends(share_required_login)])
+@presign_api.post("/upload/init")
 async def presign_upload_init(
-    data: PresignUploadInitRequest, ip: str = Depends(ip_limit["upload"])
+    data: PresignUploadInitRequest,
+    ip: str = Depends(ip_limit["upload"]),
+    actor: dict = Depends(share_required_login),
 ):
     """初始化预签名上传，S3返回直传URL，其他存储返回代理URL"""
+    actor = actor if isinstance(actor, dict) else None
     validate_file_type(data.file_name)
     if data.file_size > settings.upload_size:
         raise HTTPException(
@@ -580,6 +718,7 @@ async def presign_upload_init(
             f"文件大小超过限制，最大为 {settings.upload_size / (1024 * 1024):.2f} MB",
         )
     validate_expire_style(data.expire_style)
+    await enforce_upload_quota(actor, data.file_size)
 
     upload_id = uuid.uuid4().hex
     reservation_token = f"presign:{upload_id}"
@@ -603,6 +742,7 @@ async def presign_upload_init(
             file_size=data.file_size,
             save_path=save_path,
             mode=mode,
+            owner_id=_actor_owner_id(actor),
             expire_value=data.expire_value,
             expire_style=data.expire_style,
             expires_at=await get_now() + timedelta(seconds=PRESIGN_SESSION_EXPIRES),
@@ -626,38 +766,66 @@ async def presign_upload_init(
     )
 
 
-@presign_api.put(
-    "/upload/proxy/{upload_id}", dependencies=[Depends(share_required_login)]
-)
+@presign_api.put("/upload/proxy/{upload_id}")
 async def presign_upload_proxy(
-    upload_id: str, file: UploadFile = File(...), ip: str = Depends(ip_limit["upload"])
+    upload_id: str,
+    file: UploadFile = File(...),
+    ip: str = Depends(ip_limit["upload"]),
+    actor: dict = Depends(share_required_login),
+    request: Request = None,  # type: ignore[assignment]  # 直接调用测试时可为 None
 ):
     """代理模式上传，服务器转存到存储后端"""
+    actor = actor if isinstance(actor, dict) else None
     session = await _get_valid_session(upload_id, expected_mode="proxy")
+    _assert_upload_owner(session.owner_id, actor)
+    await enforce_upload_quota(actor, session.file_size)
     code = await FileUploadService.commit_proxy_upload(session, file)
+    await record_upload(
+        actor,
+        request=request,
+        file_code=code,
+        file_name=session.file_name,
+        size=session.file_size,
+        file_type="file",
+    )
     ip_limit["upload"].add_ip(ip)
     return APIResponse(detail={"code": code, "name": session.file_name})
 
 
-@presign_api.post(
-    "/upload/confirm/{upload_id}", dependencies=[Depends(share_required_login)]
-)
-async def presign_upload_confirm(upload_id: str, ip: str = Depends(ip_limit["upload"])):
+@presign_api.post("/upload/confirm/{upload_id}")
+async def presign_upload_confirm(
+    upload_id: str,
+    ip: str = Depends(ip_limit["upload"]),
+    actor: dict = Depends(share_required_login),
+    request: Request = None,  # type: ignore[assignment]  # 直接调用测试时可为 None
+):
     """直传确认，客户端完成S3直传后调用获取分享码"""
+    actor = actor if isinstance(actor, dict) else None
     session = await _get_valid_session(upload_id, expected_mode="direct")
+    _assert_upload_owner(session.owner_id, actor)
+    await enforce_upload_quota(actor, session.file_size)
     code = await FileUploadService.confirm_direct_upload(session)
+    await record_upload(
+        actor,
+        request=request,
+        file_code=code,
+        file_name=session.file_name,
+        size=session.file_size,
+        file_type="file",
+    )
     ip_limit["upload"].add_ip(ip)
     return APIResponse(detail={"code": code, "name": session.file_name})
 
 
-@presign_api.get(
-    "/upload/status/{upload_id}", dependencies=[Depends(share_required_login)]
-)
-async def presign_upload_status(upload_id: str):
+@presign_api.get("/upload/status/{upload_id}")
+async def presign_upload_status(
+    upload_id: str, actor: dict = Depends(share_required_login)
+):
     """查询上传会话状态"""
     session = await PresignUploadSession.filter(upload_id=upload_id).first()
     if not session:
         raise HTTPException(404, "上传会话不存在")
+    _assert_upload_owner(session.owner_id, actor)
 
     return APIResponse(
         detail={
@@ -672,12 +840,15 @@ async def presign_upload_status(upload_id: str):
     )
 
 
-@presign_api.delete("/upload/{upload_id}", dependencies=[Depends(share_required_login)])
-async def presign_upload_cancel(upload_id: str):
+@presign_api.delete("/upload/{upload_id}")
+async def presign_upload_cancel(
+    upload_id: str, actor: dict = Depends(share_required_login)
+):
     """取消上传会话"""
     session = await PresignUploadSession.filter(upload_id=upload_id).first()
     if not session:
         raise HTTPException(404, "上传会话不存在")
+    _assert_upload_owner(session.owner_id, actor)
 
     if session.mode == "direct":
         storage: FileStorageInterface = storages[settings.file_storage]()

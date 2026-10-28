@@ -13,6 +13,8 @@ from tortoise import Tortoise
 from tortoise.contrib.fastapi import tortoise_exception_handlers
 
 from apps.admin.views import admin_api
+from apps.admin.account_views import admin_account_api
+from apps.base.account_views import auth_api, user_api
 from apps.base.config import (
     ensure_security_settings,
     ensure_settings_row,
@@ -23,9 +25,11 @@ from apps.base.models import KeyValue
 from apps.base.pages import not_found_handler, router as pages_router
 from apps.base.setup_wizard import build_setup_page, is_setup_path, setup_response, wants_html_response
 from apps.base.tasks import (
+    clean_account_data,
     clean_expired_presign_sessions,
     clean_incomplete_uploads,
     delete_expire_files,
+    prepare_ip2region,
 )
 from apps.base.views import share_api, chunk_api, presign_api
 from apps.base.mcp import router as mcp_router
@@ -49,6 +53,8 @@ async def lifespan(app: FastAPI):
     task = asyncio.create_task(delete_expire_files())
     chunk_cleanup_task = asyncio.create_task(clean_incomplete_uploads())
     presign_cleanup_task = asyncio.create_task(clean_expired_presign_sessions())
+    account_cleanup_task = asyncio.create_task(clean_account_data())
+    ip2region_task = asyncio.create_task(prepare_ip2region())
     logger.info("应用初始化完成")
 
     try:
@@ -57,10 +63,14 @@ async def lifespan(app: FastAPI):
         task.cancel()
         chunk_cleanup_task.cancel()
         presign_cleanup_task.cancel()
+        account_cleanup_task.cancel()
+        ip2region_task.cancel()
         await asyncio.gather(
             task,
             chunk_cleanup_task,
             presign_cleanup_task,
+            account_cleanup_task,
+            ip2region_task,
             return_exceptions=True,
         )
         await Tortoise.close_connections()
@@ -138,6 +148,9 @@ app.include_router(chunk_api)
 app.include_router(presign_api)
 app.include_router(presign_api, prefix="/api")
 app.include_router(admin_api)
+app.include_router(admin_account_api)
+app.include_router(auth_api)
+app.include_router(user_api)
 app.include_router(pages_router)
 app.include_router(mcp_router)
 

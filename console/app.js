@@ -620,6 +620,13 @@ async function renderRoute() {
       return;
     }
   }
+  if (['login', 'register', 'forgot', 'email-login'].includes(path) && state.token) {
+    const me = await ensureMe();
+    if (me) {
+      navigate(me.is_admin ? 'admin/overview' : 'user/overview');
+      return;
+    }
+  }
   if (path === 'register') {
     renderRegister();
     return;

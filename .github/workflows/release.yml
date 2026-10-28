@@ -44,6 +44,14 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: 确认从 master 发布
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/master" ]]; then
+            echo "请从 master 分支运行发布工作流（当前：$GITHUB_REF）" >&2
+            exit 1
+          fi
+
       - name: 规范化并校验版本号
         id: version
         shell: bash

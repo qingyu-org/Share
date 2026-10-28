@@ -710,12 +710,13 @@ async def login_with_password(
 
     if not _bool_setting("password_login_enabled", True):
         raise HTTPException(403, "密码登录已被管理员关闭")
+    is_email_account = is_valid_email(normalize_email(account))
+    if is_email_account and not _bool_setting("email_login_enabled", True):
+        raise HTTPException(403, "邮箱密码登录已关闭，请使用用户名或 OAuth 登录")
 
     user = await User.filter(username=account).first()
-    if not user:
-        normalized = normalize_email(account)
-        if is_valid_email(normalized):
-            user = await User.filter(email=normalized).first()
+    if not user and is_email_account:
+        user = await User.filter(email=normalize_email(account)).first()
     if not user or not user.password_hash or not verify_password(
         password, user.password_hash
     ):
@@ -723,8 +724,6 @@ async def login_with_password(
         raise HTTPException(401, "账号或密码错误")
     if user.status != STATUS_ACTIVE:
         raise HTTPException(403, "账号已被禁用")
-    if not _bool_setting("email_login_enabled", True) and user.role != ROLE_ADMIN:
-        raise HTTPException(403, "密码登录已被管理员关闭，请使用 OAuth 登录")
 
     expires_in = user_session_expire_seconds()
     token = create_user_token(user, expires_in=expires_in)

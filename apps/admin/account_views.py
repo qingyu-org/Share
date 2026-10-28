@@ -916,6 +916,20 @@ async def delete_oauth_provider(provider_id: int, request: Request):
     provider = await OAuthProvider.filter(id=provider_id).first()
     if not provider:
         raise HTTPException(404, "服务商不存在")
+    if _bool(getattr(settings, "register_enabled", 0)):
+        other_enabled = await OAuthProvider.filter(enabled=True).exclude(
+            id=provider_id
+        ).exists()
+        smtp_ready = bool(
+            _int_value(getattr(settings, "smtp_enabled", 0))
+            and str(getattr(settings, "smtp_host", "") or "").strip()
+            and str(getattr(settings, "smtp_from", "") or "").strip()
+            and _int_value(getattr(settings, "email_register_verify", 1))
+        )
+        if not other_enabled and not smtp_ready:
+            raise HTTPException(
+                400, "删除后注册将没有可用认证方式，请先关闭注册或配置 SMTP"
+            )
     await OAuthAccount.filter(provider_id=provider_id).delete()
     await OAuthProvider.filter(id=provider_id).delete()
     await write_log(

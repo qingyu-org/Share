@@ -141,9 +141,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "ip2region_auto_download": 1,
     # 留空时使用 data/ip2region.xdb
     "ip2region_xdb_path": "",
+    # jsDelivr 在国内网络通常比 raw.githubusercontent.com 稳定。
     "ip2region_download_url": (
-        "https://raw.githubusercontent.com/lionsoul2014/ip2region/"
-        "master/data/ip2region.xdb"
+        "https://cdn.jsdelivr.net/gh/lionsoul2014/ip2region@master/"
+        "data/ip2region_v4.xdb"
     ),
 }
 

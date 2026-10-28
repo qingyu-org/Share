@@ -147,6 +147,18 @@ class ConfigService:
                 detail="storage_limit 不能小于 0",
             )
 
+        if int(next_config.get("smtp_enabled", 0) or 0):
+            if not str(next_config.get("smtp_host", "") or "").strip():
+                raise HTTPException(status_code=400, detail="启用 SMTP 时必须填写 SMTP 主机")
+            if not str(next_config.get("smtp_from", "") or "").strip():
+                raise HTTPException(status_code=400, detail="启用 SMTP 时必须填写发件地址")
+            if int(next_config.get("smtp_use_tls", 0) or 0) and int(
+                next_config.get("smtp_use_ssl", 0) or 0
+            ):
+                raise HTTPException(
+                    status_code=400, detail="STARTTLS 与 SSL 直连只能选择一种"
+                )
+
         # 旧管理端的 /admin/config/update 也必须遵守“注册至少一种有效认证”
         # 的约束，否则可绕过新控制台的校验。
         if int(next_config.get("register_enabled", 0) or 0):

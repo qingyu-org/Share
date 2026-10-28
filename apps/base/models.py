@@ -121,7 +121,7 @@ class StorageReservation(models.Model):
 class User(models.Model):
     id = fields.IntField(pk=True)
     username = fields.CharField(max_length=64, unique=True, index=True)
-    email = fields.CharField(max_length=255, null=True, index=True)
+    email = fields.CharField(max_length=255, null=True, unique=True, index=True)
     # OAuth-only 账号可以为空
     password_hash = fields.CharField(max_length=255, null=True)
     role = fields.CharField(max_length=16, default="user", index=True)

@@ -153,8 +153,13 @@ def normalize_region(raw: str) -> str:
 
 def lookup(ip: str) -> str:
     """同步查询（未启用/无库/无结果时返回空字符串）。"""
+    global _searcher
     if not int(getattr(settings, "ip2region_enabled", 1) or 0):
         return ""
+    # 管理员可能在运行期修改数据库路径；路径变化时切换到新的搜索器。
+    expected = xdb_path()
+    if _searcher.path != expected:
+        _searcher = XdbSearcher(expected)
     return normalize_region(_searcher.search(ip))
 
 
@@ -230,7 +235,8 @@ async def download_xdb(url: str | None = None, timeout: int = 60) -> dict:
                             except OSError:
                                 pass
                             raise
-                    _searcher.reload()
+                    global _searcher
+                    _searcher = XdbSearcher(path)
                     logger.info("ip2region 数据库已更新: %s (%s 字节)", path, total)
                     return {"ok": True, "path": str(path), "size": total}
                 except Exception as exc:  # noqa: BLE001 - 逐个镜像降级
@@ -242,8 +248,12 @@ async def ensure_xdb() -> None:
     """启动后台任务调用：缺库且允许自动下载时补一次。"""
     if not int(getattr(settings, "ip2region_enabled", 1) or 0):
         return
-    if xdb_path().exists():
-        return
+    path = xdb_path()
+    try:
+        if path.stat().st_size >= MIN_XDB_SIZE:
+            return
+    except OSError:
+        pass
     if not int(getattr(settings, "ip2region_auto_download", 1) or 0):
         logger.info("ip2region 数据库不存在，且未开启自动下载，IP 归属地将显示为空")
         return

@@ -9,7 +9,7 @@ from core.settings import (
     settings,
 )
 from apps.base.services import get_stored_download, response_from_download, stored_file_of
-from apps.base.models import FileCodes, KeyValue
+from apps.base.models import FileCodes, KeyValue, User
 from apps.base.utils import get_expire_info
 from apps.base.local_share import (
     LOCAL_REF_MARKER,
@@ -514,8 +514,30 @@ class FileService:
             key=lambda item: self._get_sort_value(item, sort_by),
             reverse=reverse,
         )
+        await self._attach_owner_names(enriched_files)
         offset = (page - 1) * size
         return enriched_files[offset : offset + size], len(enriched_files), summary
+
+    async def _attach_owner_names(self, items: list[dict[str, Any]]) -> None:
+        owner_ids = {
+            item["owner_id"]
+            for item in items
+            if item.get("owner_id") not in (None, 0)
+        }
+        if not owner_ids:
+            for item in items:
+                item["owner_name"] = "管理员" if item.get("owner_id") == 0 else "游客"
+            return
+        users = await User.filter(id__in=list(owner_ids)).values("id", "username")
+        names = {row["id"]: row["username"] for row in users}
+        for item in items:
+            owner_id = item.get("owner_id")
+            if owner_id == 0:
+                item["owner_name"] = "管理员"
+            elif owner_id is None:
+                item["owner_name"] = "游客"
+            else:
+                item["owner_name"] = names.get(owner_id, f"用户#{owner_id}")
 
     def _empty_health_summary(self) -> dict[str, int]:
         return {
@@ -593,6 +615,7 @@ class FileService:
             "file_hash": file_code.file_hash,
             "is_chunked": file_code.is_chunked,
             "upload_id": file_code.upload_id,
+            "owner_id": getattr(file_code, "owner_id", None),
             "is_local_ref": is_local_ref(file_code),
         }
         data.update(
@@ -687,6 +710,7 @@ class FileService:
                 "timeline": timeline,
             }
         )
+        await self._attach_owner_names([detail])
         metadata = await self.get_file_metadata(file_id)
         detail.update(
             {

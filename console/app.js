@@ -1312,6 +1312,7 @@ function adminSettingsHtml(data) {
           ${switchRow('download_require_login', '取件需要登录', '关闭时任何人都可以通过口令下载（推荐关闭）', Number(values.download_require_login) === 1)}
           ${switchRow('register_enabled', '开放注册', '开启前必须配置 SMTP 邮箱验证或 OAuth 注册', Number(values.register_enabled) === 1)}
           ${switchRow('password_login_enabled', '允许密码登录', '关闭后普通用户只能使用 OAuth 登录（管理员始终可密码登录）', Number(values.password_login_enabled) === 1)}
+          ${switchRow('email_login_enabled', '允许邮箱 + 密码登录', '关闭后仍可用用户名 + 密码登录，只是不能用邮箱作为账号', Number(values.email_login_enabled) === 1)}
           ${switchRow('email_register_verify', '注册邮箱验证', '注册时必须填写邮箱验证码', Number(values.email_register_verify) === 1)}
           ${switchRow('email_code_login_enabled', '邮箱验证码登录', '允许用户不输入密码，用邮箱验证码登录', Number(values.email_code_login_enabled) === 1)}
           ${switchRow('oauth_login_enabled', 'OAuth 登录', '显示已启用服务商的登录入口', Number(values.oauth_login_enabled) === 1)}

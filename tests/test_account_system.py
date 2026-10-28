@@ -6,7 +6,6 @@ import httpx
 import pytest
 
 import apps.base.account_views as account_views
-from apps.base.accounts import create_oauth_state
 from apps.base.models import KeyValue, OAuthProvider
 from core.settings import settings
 from tests.conftest import TEST_ADMIN_PASSWORD
@@ -147,7 +146,7 @@ class TestOAuthFlow:
     ):
         await _set_db_config("oauth_login_enabled", 1)
         await _set_db_config("oauth_register_enabled", 1)
-        provider = await OAuthProvider.create(
+        await OAuthProvider.create(
             slug="test-sso",
             name="Test SSO",
             enabled=True,
@@ -157,7 +156,14 @@ class TestOAuthFlow:
             token_url="https://sso.example.com/token",
             userinfo_url="https://sso.example.com/userinfo",
         )
-        state = await create_oauth_state(provider, "login", None)
+        start = await initialized_client.get(
+            "/auth/oauth/test-sso/start", follow_redirects=False
+        )
+        assert start.status_code == 302, start.text
+        start_url = start.headers["location"]
+        state = urllib.parse.parse_qs(
+            urllib.parse.urlparse(start_url).query
+        )["state"][0]
 
         async def fake_exchange(provider, code, redirect_uri):
             assert code == "auth-code"

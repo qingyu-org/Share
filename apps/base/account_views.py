@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime
+import hmac
 import urllib.parse
 from typing import Any
 
@@ -303,10 +304,23 @@ async def change_password(
 # ============================================================================
 
 
+OAUTH_STATE_COOKIE = "fcb_oauth_state"
+
+
 def _console_redirect(params: dict[str, str], path: str = "login") -> RedirectResponse:
     query = urllib.parse.urlencode({k: v for k, v in params.items() if v})
     suffix = f"?{query}" if query else ""
-    return RedirectResponse(url=f"/console/#/{path}{suffix}", status_code=303)
+    response = RedirectResponse(url=f"/console/#/{path}{suffix}", status_code=303)
+    # 无论成功失败都清理一次性状态 Cookie。
+    response.delete_cookie(OAUTH_STATE_COOKIE, path="/auth/oauth")
+    return response
+
+
+def _request_is_https(request: Request) -> bool:
+    if request.url.scheme == "https":
+        return True
+    forwarded = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip()
+    return forwarded == "https"
 
 
 @auth_api.get("/oauth/{slug}/start")
@@ -343,10 +357,22 @@ async def oauth_start(slug: str, request: Request, mode: str = "login"):
         "state": state,
     }
     separator = "&" if "?" in provider.auth_url else "?"
-    return RedirectResponse(
+    response = RedirectResponse(
         url=f"{provider.auth_url}{separator}{urllib.parse.urlencode(params)}",
         status_code=302,
     )
+    # 将 state 绑定到当前浏览器，防止 OAuth 登录 CSRF（攻击者诱导受害者
+    # 完成自己发起的授权回调，从而把受害者登录到攻击者账号）。
+    response.set_cookie(
+        OAUTH_STATE_COOKIE,
+        state,
+        max_age=900,
+        httponly=True,
+        samesite="lax",
+        secure=_request_is_https(request),
+        path="/auth/oauth",
+    )
+    return response
 
 
 def _pick_path(data: dict, path: str) -> str:
@@ -422,6 +448,9 @@ async def _fetch_userinfo(provider: OAuthProvider, access_token: str) -> dict:
 async def oauth_callback(request: Request, code: str = "", state: str = ""):
     if not code or not state:
         return _console_redirect({"oauth_error": "OAuth 回调缺少参数"})
+    cookie_state = request.cookies.get(OAUTH_STATE_COOKIE) or ""
+    if not cookie_state or not hmac.compare_digest(cookie_state, state):
+        return _console_redirect({"oauth_error": "OAuth 状态校验失败，请重新发起登录"})
     try:
         state_row = await take_oauth_state(state)
         provider = await OAuthProvider.filter(id=state_row.provider_id).first()

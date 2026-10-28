@@ -739,6 +739,20 @@ def _coerce_auth_settings(values: dict[str, Any]) -> dict[str, Any]:
     ):
         if key in next_values and next_values[key] < 0:
             raise HTTPException(400, f"{key} 不能小于 0")
+
+    merged = {
+        key: getattr(settings, key, None) for key in AUTH_SETTING_KEYS
+    }
+    merged.update(next_values)
+    if int(merged.get("smtp_enabled") or 0):
+        if not str(merged.get("smtp_host") or "").strip():
+            raise HTTPException(400, "启用 SMTP 时必须填写 SMTP 主机")
+        if not str(merged.get("smtp_from") or "").strip():
+            raise HTTPException(400, "启用 SMTP 时必须填写发件地址")
+        if int(merged.get("smtp_use_tls") or 0) and int(
+            merged.get("smtp_use_ssl") or 0
+        ):
+            raise HTTPException(400, "STARTTLS 与 SSL 直连只能选择一种")
     return next_values
 
 

@@ -267,6 +267,26 @@ class TestUserUploadAndQuota:
         assert rows and rows[0]["username"] == "alice"
         assert rows[0]["file_code"]
 
+    async def test_permanent_share_is_active_filter(self, initialized_client):
+        admin_token = await _admin_token(initialized_client)
+        await _create_user(initialized_client, admin_token)
+        user_token = (await _login_user(initialized_client))["token"]
+        await _set_db_config("open_upload", 1)
+        share = await initialized_client.post(
+            "/share/text/",
+            data={"text": "forever", "expire_value": "1", "expire_style": "forever"},
+            headers=_auth(user_token),
+        )
+        assert share.status_code == 200, share.text
+        active = await initialized_client.get(
+            "/user/files", params={"status": "active"}, headers=_auth(user_token)
+        )
+        assert active.json()["detail"]["total"] == 1
+        expired = await initialized_client.get(
+            "/user/files", params={"status": "expired"}, headers=_auth(user_token)
+        )
+        assert expired.json()["detail"]["total"] == 0
+
     async def test_guest_upload_can_be_disabled(self, initialized_client):
         await _set_db_config("open_upload", 0)
         response = await initialized_client.post(

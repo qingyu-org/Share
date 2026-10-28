@@ -625,11 +625,15 @@ async def list_my_files(
     now = await get_now()
     if status == "expired":
         query = query.filter(
-            Q(expired_count=0) | Q(expired_at__lt=now, expired_count__lt=0)
+            Q(expired_count=0) | Q(expired_at__lte=now, expired_count__lt=0)
         )
     elif status == "active":
-        query = query.exclude(expired_count=0).exclude(
-            expired_at__lt=now, expired_count__lt=0
+        # 永久分享（expired_at IS NULL）也必须算作有效；直接用 NOT(...) 会因
+        # SQL 的三值逻辑把 NULL 行一起排除。
+        query = query.filter(
+            Q(expired_count__gt=0)
+            | Q(expired_count__lt=0, expired_at__isnull=True)
+            | Q(expired_count__lt=0, expired_at__gt=now)
         )
     total = await query.count()
     rows = await query.order_by("-created_at").offset((page - 1) * size).limit(size)

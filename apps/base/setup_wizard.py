@@ -273,7 +273,7 @@ def build_setup_page(error: str = "", form: dict | None = None) -> str:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>初始化 FileCodeBox</title>
+  <title>初始化 {escaped_site_name}</title>
   <style>
     :root {{
       color-scheme: light;
@@ -528,9 +528,9 @@ def build_setup_page(error: str = "", form: dict | None = None) -> str:
   <main>
     <div class="setup-header">
       <div class="title-wrap">
-        <div class="brand-mark">FCB</div>
+        <div class="brand-mark">清</div>
         <div>
-          <h1>初始化 FileCodeBox</h1>
+          <h1>初始化 {escaped_site_name}</h1>
           <p>首次配置管理员密码、上传限制和取件策略，后续可在后台调整。</p>
         </div>
       </div>

@@ -18,6 +18,8 @@ const state = {
   mode: 'user',
   cache: { users: {}, providers: {} },
   lists: {},
+  uploadTab: 'file',
+  shareConfig: null,
 };
 
 const ICONS = {
@@ -83,6 +85,17 @@ function fmtBytes(value) {
 
 function fmtCount(value) {
   return `${Number(value || 0).toLocaleString('zh-CN')} 次`;
+}
+
+function fmtDuration(seconds) {
+  const total = Math.max(0, Number(seconds || 0));
+  if (!total) return '未限制';
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  if (days) return `${days} 天${hours ? ` ${hours} 小时` : ''}`;
+  if (hours) return `${hours} 小时${minutes ? ` ${minutes} 分钟` : ''}`;
+  return `${Math.max(1, minutes)} 分钟`;
 }
 
 function parseDate(value) {
@@ -459,6 +472,7 @@ async function renderOAuth(params) {
 const NAV = {
   user: [
     ['overview', '概览', 'home'],
+    ['upload', '上传', 'upload'],
     ['files', '我的文件', 'folder'],
     ['records', '上传 / 下载记录', 'list'],
     ['settings', '账户设置', 'user'],
@@ -476,6 +490,7 @@ const NAV = {
 
 const TITLES = {
   'user/overview': ['概览', '上传、下载与账号状态一目了然'],
+  'user/upload': ['上传', '登录状态下直接上传文件或文本'],
   'user/files': ['我的文件', '管理你上传的文件与文本分享'],
   'user/records': ['上传 / 下载记录', '最近 30 天的操作记录'],
   'user/settings': ['账户设置', '密码与第三方登录绑定'],
@@ -652,6 +667,7 @@ async function renderRoute() {
 async function buildView(mode, view, params) {
   if (mode === 'user') {
     if (view === 'overview') return userOverviewHtml(await api('/user/overview'));
+    if (view === 'upload') return userUploadHtml(await fetchShareConfig());
     if (view === 'files') return userFilesHtml(await fetchUserFiles());
     if (view === 'records') return userRecordsHtml(await fetchUserRecords());
     if (view === 'settings') return userSettingsHtml(await api('/user/oauth-accounts'));
@@ -711,6 +727,14 @@ async function fetchAdminFiles() {
 async function fetchAdminLogs() {
   const list = listState('admin/logs', { page: 1, size: 20, kind: '', keyword: '', ip: '', region: '', date_from: '', date_to: '' });
   return api(`/admin/logs?${queryString(list)}`);
+}
+
+async function fetchShareConfig() {
+  if (!state.shareConfig) {
+    const data = await api('/api/v1/config', { auth: false });
+    state.shareConfig = data.config || {};
+  }
+  return state.shareConfig;
 }
 
 /* ------------------------------ 通用片段 ------------------------------ */
@@ -873,6 +897,85 @@ function userOverviewHtml(data) {
         </div>
       </div>
     </div>`;
+}
+
+const EXPIRE_LABELS = {
+  day: '天',
+  hour: '小时',
+  minute: '分钟',
+  forever: '永久',
+  count: '次取件',
+};
+
+function expiryFields(config) {
+  const styles = Array.isArray(config.expire_style) && config.expire_style.length
+    ? config.expire_style
+    : ['day', 'hour', 'minute', 'forever', 'count'];
+  const options = styles.map((style) => `<option value="${e(style)}">${e(EXPIRE_LABELS[style] || style)}</option>`).join('');
+  const maxHint = Number(config.max_save_seconds) > 0
+    ? `最长保存 ${fmtDuration(config.max_save_seconds)}（管理员限制）`
+    : '管理员未设置最长保存时间';
+  return `
+    <div class="form-grid">
+      <div class="field">
+        <label>有效期类型</label>
+        <select class="select" name="expire_style">${options}</select>
+      </div>
+      <div class="field">
+        <label>有效期数值</label>
+        <input class="input" name="expire_value" type="number" min="1" value="1">
+        <p class="field-hint">选择「永久」时忽略此值 · ${e(maxHint)}</p>
+      </div>
+    </div>`;
+}
+
+function userUploadHtml(config) {
+  const tab = state.uploadTab === 'text' ? 'text' : 'file';
+  const maxSize = fmtBytes(config.upload_size || 0);
+  return `
+    <div class="card">
+      <div class="card-head"><div><h2>上传</h2><p>登录状态下上传会自动归属到你的账号，并计入每日额度</p></div>
+        <span class="badge">单文件上限 ${e(maxSize)}</span></div>
+      <div class="card-body">
+        <div class="toolbar">
+          <button class="btn btn-sm ${tab === 'file' ? 'btn-primary' : ''}" type="button" data-action="upload-tab" data-tab="file">${icon('upload')}文件</button>
+          <button class="btn btn-sm ${tab === 'text' ? 'btn-primary' : ''}" type="button" data-action="upload-tab" data-tab="text">${icon('edit')}文本</button>
+        </div>
+        ${tab === 'file' ? `
+        <form data-form="upload-file" enctype="multipart/form-data">
+          <div class="field">
+            <label for="upload-file-input">选择文件</label>
+            <input class="input" id="upload-file-input" name="file" type="file" required>
+          </div>
+          ${expiryFields(config)}
+          <button class="btn btn-primary" type="submit">${icon('upload')}上传文件</button>
+        </form>` : `
+        <form data-form="upload-text">
+          <div class="field">
+            <label for="upload-text-input">文本内容</label>
+            <textarea class="textarea" id="upload-text-input" name="text" rows="8" maxlength="227328" required placeholder="粘贴要分享的文本，最多约 222 KB"></textarea>
+          </div>
+          ${expiryFields(config)}
+          <button class="btn btn-primary" type="submit">${icon('upload')}创建文本分享</button>
+        </form>`}
+        <div class="inline-note" style="margin-top:16px">
+          上传成功后会生成提取码。你可以把提取码发给对方，对方在首页输入即可取件。
+        </div>
+      </div>
+    </div>`;
+}
+
+function showShareResult(code, name) {
+  const shareUrl = `${location.origin}/#/?code=${encodeURIComponent(code)}`;
+  openModal({
+    title: '上传成功',
+    body: `<div class="stack">
+      <div><div class="cell-sub">文件 / 内容</div><div class="cell-main">${e(name || 'Text')}</div></div>
+      <div><div class="cell-sub">提取码</div><div style="font-size:28px;font-weight:700;letter-spacing:4px" class="mono">${e(code)}</div></div>
+      <div><div class="cell-sub">分享地址</div><div class="mono" style="word-break:break-all">${e(shareUrl)}</div></div>
+    </div>`,
+    footer: `<button class="btn" type="button" data-action="copy" data-value="${e(code)}">${icon('copy')}复制提取码</button><button class="btn btn-primary" type="button" data-close-modal>完成</button>`,
+  });
 }
 
 function userFilesHtml(data) {
@@ -1472,6 +1575,11 @@ async function runAction(action, el) {
     renderRoute();
     return;
   }
+  if (action === 'upload-tab') {
+    state.uploadTab = el.dataset.tab === 'text' ? 'text' : 'file';
+    renderRoute();
+    return;
+  }
   if (action === 'admin-file-delete') {
     if (!window.confirm(`确定删除「${el.dataset.name || '该文件'}」？`)) return;
     await api('/admin/file/delete', { method: 'DELETE', body: { id: Number(el.dataset.id) } });
@@ -1668,6 +1776,16 @@ async function handleForm(kind, form) {
     state.me = { user: detail.user, is_admin: false };
     toast('密码已重置', 'success');
     navigate('user/overview');
+    return;
+  }
+  if (kind === 'upload-file' || kind === 'upload-text') {
+    const payload = new FormData(form);
+    if (payload.get('expire_style') === 'forever') {
+      payload.set('expire_value', '1');
+    }
+    const endpoint = kind === 'upload-file' ? '/share/file/' : '/share/text/';
+    const result = await api(endpoint, { method: 'POST', body: payload });
+    showShareResult(result.code, kind === 'upload-file' ? result.name : 'Text');
     return;
   }
   if (kind === 'password') {

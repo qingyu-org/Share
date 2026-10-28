@@ -253,12 +253,12 @@ async def console_overview():
     now = await get_now()
     start = now.replace(hour=0, minute=0, second=0, microsecond=0)
 
-    users_total = await User.count()
+    users_total = await User.all().count()
     users_active = await User.filter(status=STATUS_ACTIVE).count()
     users_disabled = await User.filter(status=STATUS_DISABLED).count()
     users_expired = await User.filter(expire_at__lte=now).count()
 
-    files_total = await FileCodes.count()
+    files_total = await FileCodes.all().count()
     storage_used = (
         await owned_storage_queryset().annotate(total=Sum("size")).values("total")
     )[0]["total"] or 0
@@ -284,14 +284,15 @@ async def console_overview():
     )[0]["total"] or 0
 
     recent_logs = await AccessLog.all().order_by("-created_at").limit(10)
-    top_regions_rows = (
-        await AccessLog.filter(created_at__gte=start, region__isnull=False)
+    top_regions_rows = await (
+        AccessLog.filter(created_at__gte=start, region__isnull=False)
         .exclude(region="")
         .annotate(count=Count("id"))
         .values("region", "count")
-        .order_by("-count")
-        .limit(8)
     )
+    top_regions_rows = sorted(
+        top_regions_rows, key=lambda row: row.get("count") or 0, reverse=True
+    )[:8]
 
     return APIResponse(
         detail={

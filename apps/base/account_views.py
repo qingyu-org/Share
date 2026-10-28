@@ -42,6 +42,7 @@ from apps.base.models import (
     OAuthProvider,
     User,
 )
+from apps.base.mailer import smtp_configured
 from apps.base.quota import owned_storage_queryset
 from apps.base.services import stored_file_of
 from apps.base.local_share import is_local_ref
@@ -174,16 +175,10 @@ async def auth_public_config():
                 "email_register_available": _bool_setting(
                     "email_register_verify", True
                 )
-                and bool(
-                    _int_setting("smtp_enabled")
-                    and getattr(settings, "smtp_host", "")
-                    and getattr(settings, "smtp_from", "")
-                ),
+                and smtp_configured(),
                 "oauth_login_enabled": _bool_setting("oauth_login_enabled"),
                 "oauth_register_enabled": _bool_setting("oauth_register_enabled"),
-                "smtp_configured": bool(
-                    _int_setting("smtp_enabled") and getattr(settings, "smtp_host", "")
-                ),
+                "smtp_configured": smtp_configured(),
                 "upload_require_login": not _bool_setting("open_upload", True),
                 "download_require_login": _bool_setting("download_require_login"),
                 "password_min_length": max(6, _int_setting("password_min_length", 8)),

@@ -14,6 +14,7 @@ import secrets
 from typing import Any, Optional
 
 from fastapi import HTTPException, Request
+from tortoise.expressions import F
 
 from apps.base.dependencies import get_client_ip
 from apps.base.ip_region import lookup_async
@@ -315,10 +316,14 @@ async def resolve_actor(request: Request, *, allow_expired: bool = False) -> dic
             if isinstance(detail, dict) and detail.get("code") == "ACCOUNT_EXPIRED":
                 # 账号到期仍允许访问“查看资料/续期”这类只读接口。
                 uid = payload.get("uid")
-                user = await User.filter(id=int(uid)).first() if uid else None
+                try:
+                    uid_int = int(str(uid)) if uid is not None else 0
+                except (TypeError, ValueError):
+                    raise _unauthorized()
+                user = await User.filter(id=uid_int).first() if uid_int else None
                 return {
-                    "id": user.id if user else int(uid or 0),
-                    "user_id": user.id if user else int(uid or 0),
+                    "id": user.id if user else uid_int,
+                    "user_id": user.id if user else uid_int,
                     "username": user.username if user else "",
                     "role": user.role if user else ROLE_USER,
                     "is_admin": bool(user and user.role == ROLE_ADMIN),
@@ -519,11 +524,12 @@ async def _bump_usage(
 ) -> None:
     now = await get_now()
     usage, _ = await DailyUsage.get_or_create(user_id=user_id, day=now.date())
+    # 使用 SQL 自增，避免并发上传/下载时读-改-写丢失计数。
     await DailyUsage.filter(id=usage.id).update(
-        upload_bytes=(usage.upload_bytes or 0) + upload_bytes,
-        download_bytes=(usage.download_bytes or 0) + download_bytes,
-        upload_count=(usage.upload_count or 0) + upload_count,
-        download_count=(usage.download_count or 0) + download_count,
+        upload_bytes=F("upload_bytes") + upload_bytes,
+        download_bytes=F("download_bytes") + download_bytes,
+        upload_count=F("upload_count") + upload_count,
+        download_count=F("download_count") + download_count,
     )
 
 
@@ -535,14 +541,11 @@ async def _bump_user_totals(
     upload_count: int = 0,
     download_count: int = 0,
 ) -> None:
-    user = await User.filter(id=user_id).first()
-    if not user:
-        return
     await User.filter(id=user_id).update(
-        upload_bytes_total=(user.upload_bytes_total or 0) + upload_bytes,
-        download_bytes_total=(user.download_bytes_total or 0) + download_bytes,
-        upload_count_total=(user.upload_count_total or 0) + upload_count,
-        download_count_total=(user.download_count_total or 0) + download_count,
+        upload_bytes_total=F("upload_bytes_total") + upload_bytes,
+        download_bytes_total=F("download_bytes_total") + download_bytes,
+        upload_count_total=F("upload_count_total") + upload_count,
+        download_count_total=F("download_count_total") + download_count,
     )
 
 
@@ -722,7 +725,7 @@ async def login_with_password(
         await User.filter(id=user.id).update(
             last_login_at=await get_now(),
             last_login_ip=ip[:64],
-            last_login_region=(await lookup_async(ip))[:255],
+            last_login_region=(await lookup_async(ip))[:255] or None,
         )
         user = await User.get(id=user.id)
     await write_log(
@@ -772,10 +775,10 @@ async def register_user(
         status=STATUS_ACTIVE,
         expire_at=(now + datetime.timedelta(days=valid_days)) if valid_days > 0 else None,
         register_ip=ip[:64],
-        register_region=(await lookup_async(ip))[:255],
+        register_region=(await lookup_async(ip))[:255] or None,
         last_login_at=now,
         last_login_ip=ip[:64],
-        last_login_region=(await lookup_async(ip))[:255],
+        last_login_region=(await lookup_async(ip))[:255] or None,
     )
     await write_log(
         "register",
@@ -804,7 +807,7 @@ async def login_with_email_code(
     await User.filter(id=user.id).update(
         last_login_at=await get_now(),
         last_login_ip=ip[:64],
-        last_login_region=(await lookup_async(ip))[:255],
+        last_login_region=(await lookup_async(ip))[:255] or None,
     )
     user = await User.get(id=user.id)
     await write_log(
@@ -819,6 +822,8 @@ async def login_with_email_code(
 async def renew_user(user: User, days: int | None = None) -> dict[str, Any]:
     if not _bool_setting("self_renew_enabled", True):
         raise HTTPException(403, "管理员已关闭自助续期，请联系管理员")
+    if user.expire_at is None:
+        raise HTTPException(409, "账号永久有效，无需续期")
     max_days = _int_setting("max_user_valid_days", 365)
     renew_days = _int_setting("renew_days", 30) or 30
     try:
@@ -1133,10 +1138,10 @@ async def find_or_create_oauth_user(
         status=STATUS_ACTIVE,
         expire_at=(now + datetime.timedelta(days=valid_days)) if valid_days > 0 else None,
         register_ip=ip[:64],
-        register_region=(await lookup_async(ip))[:255],
+        register_region=(await lookup_async(ip))[:255] or None,
         last_login_at=now,
         last_login_ip=ip[:64],
-        last_login_region=(await lookup_async(ip))[:255],
+        last_login_region=(await lookup_async(ip))[:255] or None,
     )
     await OAuthAccount.create(
         provider_id=provider.id,

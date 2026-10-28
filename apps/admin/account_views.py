@@ -520,6 +520,7 @@ async def admin_delete_user(user_id: int, request: Request):
     # 分享保留但转为游客归属，避免删除用户误删文件；日志保留用于溯源。
     await FileCodes.filter(owner_id=user_id).update(owner_id=None)
     await OAuthAccount.filter(user_id=user_id).delete()
+    await DailyUsage.filter(user_id=user_id).delete()
     await User.filter(id=user_id).delete()
     await write_log(
         "admin_user_delete",

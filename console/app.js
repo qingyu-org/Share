@@ -1182,6 +1182,7 @@ function adminUsersHtml(data) {
               <button class="btn btn-sm" type="button" data-action="user-edit" data-id="${user.id}">${icon('edit')}编辑</button>
               <button class="btn btn-sm" type="button" data-action="user-renew" data-id="${user.id}" data-name="${e(user.username)}">续期</button>
               <button class="btn btn-sm" type="button" data-action="user-reset" data-id="${user.id}" data-name="${e(user.username)}">${icon('key')}密码</button>
+              <button class="btn btn-sm" type="button" data-action="user-force-logout" data-id="${user.id}" data-name="${e(user.username)}">${icon('logout')}</button>
               <button class="btn btn-sm btn-danger" type="button" data-action="user-delete" data-id="${user.id}" data-name="${e(user.username)}">${icon('trash')}</button>
             </div></td>
           </tr>`;
@@ -1601,6 +1602,12 @@ async function runAction(action, el) {
   }
   if (action === 'user-reset') {
     openResetModal(el.dataset.id, el.dataset.name || '');
+    return;
+  }
+  if (action === 'user-force-logout') {
+    if (!window.confirm(`确定强制「${el.dataset.name}」下线？`)) return;
+    await api(`/admin/users/${el.dataset.id}/logout`, { method: 'POST' });
+    toast('已强制下线', 'success');
     return;
   }
   if (action === 'user-delete') {

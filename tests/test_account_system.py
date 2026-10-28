@@ -103,6 +103,37 @@ class TestAdminAccountApi:
         )
         assert response.status_code == 400, response.text
 
+    async def test_disabling_admin_user_revokes_admin_access(self, initialized_client):
+        root_token = await _admin_token(initialized_client)
+        user = await _create_user(
+            initialized_client,
+            root_token,
+            username="admin2",
+            email="admin2@example.com",
+            password="admin2-password",
+            role="admin",
+        )
+        login = await initialized_client.post(
+            "/auth/login",
+            json={"account": "admin2", "password": "admin2-password"},
+        )
+        assert login.status_code == 200, login.text
+        admin2_token = login.json()["detail"]["token"]
+        assert (await initialized_client.get(
+            "/admin/users", headers=_auth(admin2_token)
+        )).status_code == 200
+
+        disabled = await initialized_client.patch(
+            f"/admin/users/{user['id']}",
+            json={"status": "disabled"},
+            headers=_auth(root_token),
+        )
+        assert disabled.status_code == 200, disabled.text
+        revoked = await initialized_client.get(
+            "/admin/users", headers=_auth(admin2_token)
+        )
+        assert revoked.status_code == 401, revoked.text
+
     async def test_oauth_provider_crud_masks_secret(self, initialized_client):
         token = await _admin_token(initialized_client)
         provider = {

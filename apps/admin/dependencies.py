@@ -57,12 +57,25 @@ async def admin_required(
     authorization: str = Header(default=None),
     request: Request = None,  # type: ignore[assignment]  # FastAPI 运行时注入 Request；可选语义由下方 if request 判断
 ):
-    """
-    验证管理员权限
+    """验证管理员权限。
+
+    除了签名，还要在用户表中复核状态与 token_version：这样禁用/删除一个
+    管理员用户或修改其角色后，旧 JWT 会立即失效，而不是等到过期。
+    环境管理员（uid=0，未落库）仍按签名校验。
     """
     if request and (request.method, request.url.path) in ADMIN_PUBLIC_ENDPOINTS:
         return None
-    return _require_admin_payload(authorization)
+    if request is None:
+        return _require_admin_payload(authorization)
+
+    from apps.base.accounts import resolve_actor
+
+    actor = await resolve_actor(request)
+    if not actor or not actor.get("is_admin"):
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=401, detail="未授权或授权校验失败")
+    return actor
 
 
 async def get_file_service():

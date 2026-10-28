@@ -1,0 +1,692 @@
+"""登录、注册、用户中心与 OAuth2 路由。"""
+from __future__ import annotations
+
+import datetime
+import urllib.parse
+from typing import Any
+
+import aiohttp
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel
+from tortoise.expressions import Q
+
+from apps.base.accounts import (
+    ADMIN_USER_ID,
+    ROLE_ADMIN,
+    consume_auth_ticket,
+    create_and_send_email_code,
+    create_auth_ticket,
+    create_oauth_state,
+    create_user_token,
+    find_or_create_oauth_user,
+    get_usage_snapshot,
+    is_user_expired,
+    list_user_oauth_accounts,
+    login_with_email_code,
+    login_with_password,
+    oauth_redirect_uri,
+    register_user,
+    renew_user,
+    required_actor,
+    resolve_actor,
+    serialize_user,
+    take_oauth_state,
+    verify_email_code,
+    write_log,
+)
+from apps.base.models import (
+    AccessLog,
+    FileCodes,
+    OAuthAccount,
+    OAuthProvider,
+    User,
+)
+from apps.base.quota import owned_storage_queryset
+from apps.base.services import stored_file_of
+from apps.base.local_share import is_local_ref
+from core.response import APIResponse
+from core.settings import settings
+from core.storage import storages
+from core.utils import get_now, hash_password
+
+auth_api = APIRouter(prefix="/auth", tags=["认证"])
+user_api = APIRouter(prefix="/user", tags=["用户中心"])
+
+
+# ============================================================================
+# 请求模型
+# ============================================================================
+
+
+class LoginRequest(BaseModel):
+    account: str = ""
+    username: str = ""
+    password: str = ""
+
+
+class RegisterRequest(BaseModel):
+    username: str
+    email: str
+    password: str
+    code: str = ""
+
+
+class EmailCodeRequest(BaseModel):
+    email: str
+    purpose: str = "register"
+
+
+class EmailLoginRequest(BaseModel):
+    email: str
+    code: str
+
+
+class ResetPasswordRequest(BaseModel):
+    email: str
+    code: str
+    new_password: str
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str = ""
+    new_password: str
+
+
+class OAuthExchangeRequest(BaseModel):
+    ticket: str
+
+
+def _int_setting(name: str, default: int = 0) -> int:
+    try:
+        return int(getattr(settings, name, default) or default)
+    except (TypeError, ValueError):
+        return default
+
+
+def _bool_setting(name: str, default: bool = False) -> bool:
+    try:
+        return bool(int(getattr(settings, name, int(default)) or 0))
+    except (TypeError, ValueError):
+        return default
+
+
+def _public_user(actor: dict) -> dict[str, Any]:
+    user: User | None = actor.get("user")
+    if user is None:
+        from apps.base.accounts import admin_public_account
+
+        return admin_public_account()
+    return serialize_user(user)
+
+
+def _page(page: int, size: int) -> tuple[int, int]:
+    return max(1, page), min(max(1, size), 100)
+
+
+def _file_item(file_code: FileCodes) -> dict[str, Any]:
+    name = f"{file_code.prefix}{file_code.suffix}" or (file_code.uuid_file_name or "未命名")
+    expired_at = file_code.expired_at
+    if expired_at is not None and expired_at.tzinfo is None:
+        expired_at = expired_at.replace(
+            tzinfo=datetime.timezone(datetime.timedelta(hours=8))
+        )
+    current = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
+    is_expired = file_code.expired_count == 0 or (
+        expired_at is not None and file_code.expired_count < 0 and expired_at < current
+    )
+    return {
+        "id": file_code.id,
+        "code": file_code.code,
+        "name": name,
+        "size": file_code.size or 0,
+        "is_text": file_code.text is not None,
+        "is_chunked": file_code.is_chunked,
+        "expired_at": file_code.expired_at,
+        "expired_count": file_code.expired_count,
+        "used_count": file_code.used_count,
+        "created_at": file_code.created_at,
+        "is_expired": is_expired,
+    }
+
+
+# ============================================================================
+# 公开配置 / 登录 / 注册
+# ============================================================================
+
+
+@auth_api.get("/config")
+async def auth_public_config():
+    providers = await OAuthProvider.filter(enabled=True).order_by("id").all()
+    return APIResponse(
+        detail={
+            "site": {
+                "name": settings.name,
+                "description": settings.description,
+                "icon": getattr(settings, "site_icon", "") or "",
+            },
+            "auth": {
+                "register_enabled": _bool_setting("register_enabled"),
+                "password_login_enabled": _bool_setting("password_login_enabled", True),
+                "email_login_enabled": _bool_setting("email_login_enabled", True),
+                "email_code_login_enabled": _bool_setting("email_code_login_enabled"),
+                "email_register_verify": _bool_setting("email_register_verify", True),
+                "oauth_login_enabled": _bool_setting("oauth_login_enabled"),
+                "oauth_register_enabled": _bool_setting("oauth_register_enabled"),
+                "smtp_configured": bool(
+                    _int_setting("smtp_enabled") and getattr(settings, "smtp_host", "")
+                ),
+                "upload_require_login": not _bool_setting("open_upload", True),
+                "download_require_login": _bool_setting("download_require_login"),
+                "password_min_length": max(6, _int_setting("password_min_length", 8)),
+                "default_user_valid_days": _int_setting("default_user_valid_days", 30),
+                "self_renew_enabled": _bool_setting("self_renew_enabled", True),
+                "renew_days": _int_setting("renew_days", 30),
+                "max_user_valid_days": _int_setting("max_user_valid_days", 365),
+            },
+            "oauth_providers": [
+                {"slug": provider.slug, "name": provider.name} for provider in providers
+            ],
+        }
+    )
+
+
+@auth_api.post("/login")
+async def login(data: LoginRequest, request: Request):
+    from apps.base.utils import ip_limit
+
+    ip_limit["login"](request)
+    account = data.account or data.username
+    result = await login_with_password(account, data.password, request)
+    return APIResponse(detail=result)
+
+
+@auth_api.post("/register")
+async def register(data: RegisterRequest, request: Request):
+    result = await register_user(
+        username=data.username,
+        email=data.email,
+        password=data.password,
+        code=data.code,
+        request=request,
+    )
+    return APIResponse(detail=result)
+
+
+@auth_api.post("/email-code")
+async def send_email_code(data: EmailCodeRequest, request: Request):
+    # 重置密码场景不暴露邮箱是否注册：统一返回成功，但只有已注册邮箱才真正发送。
+    if data.purpose == "reset":
+        email = str(data.email or "").strip().lower()
+        user = await User.filter(email=email).first()
+        if not user:
+            return APIResponse(detail={"ok": True, "expires_in": 600, "cooldown": 60})
+    result = await create_and_send_email_code(data.email, data.purpose, request)
+    return APIResponse(detail=result)
+
+
+@auth_api.post("/email-login")
+async def email_login(data: EmailLoginRequest, request: Request):
+    from apps.base.utils import ip_limit
+
+    ip_limit["login"](request)
+    result = await login_with_email_code(data.email, data.code, request)
+    return APIResponse(detail=result)
+
+
+@auth_api.post("/reset-password")
+async def reset_password(data: ResetPasswordRequest):
+    from apps.base.accounts import validate_password
+
+    new_password = validate_password(data.new_password)
+    await verify_email_code(data.email, data.code, "reset")
+    user = await User.filter(email=str(data.email or "").strip().lower()).first()
+    if not user:
+        raise HTTPException(404, "该邮箱尚未注册")
+    await User.filter(id=user.id).update(
+        password_hash=hash_password(new_password),
+        token_version=(user.token_version or 0) + 1,
+        must_change_password=False,
+    )
+    user = await User.get(id=user.id)
+    token = create_user_token(user)
+    await write_log(
+        "password_reset",
+        actor={"user_id": user.id, "username": user.username},
+        detail="通过邮箱验证码重置密码",
+    )
+    return APIResponse(
+        detail={"token": token, "user": serialize_user(user), "is_admin": False}
+    )
+
+
+@auth_api.get("/me")
+async def auth_me(actor: dict = Depends(required_actor)):
+    from apps.base.accounts import admin_public_account
+
+    user = actor.get("user")
+    return APIResponse(
+        detail={
+            "user": serialize_user(user) if user else admin_public_account(),
+            "is_admin": bool(actor.get("is_admin")),
+            "is_guest": False,
+        }
+    )
+
+
+@auth_api.post("/logout")
+async def logout():
+    # JWT 无状态：客户端删除 token 即可。需要强制下线时由管理员/改密自增
+    # token_version，使旧 token 立即失效。
+    return APIResponse(detail={"ok": True})
+
+
+@auth_api.post("/password")
+async def change_password(
+    data: PasswordChangeRequest, actor: dict = Depends(required_actor)
+):
+    from apps.base.accounts import admin_change_password, change_user_password
+
+    if actor.get("is_admin") and actor.get("user") is None:
+        result = await admin_change_password(data.current_password, data.new_password)
+        return APIResponse(detail=result)
+    user: User = actor["user"]
+    result = await change_user_password(user, data.current_password, data.new_password)
+    return APIResponse(detail={**result, "is_admin": user.role == ROLE_ADMIN})
+
+
+# ============================================================================
+# OAuth2
+# ============================================================================
+
+
+def _console_redirect(params: dict[str, str], path: str = "login") -> RedirectResponse:
+    query = urllib.parse.urlencode({k: v for k, v in params.items() if v})
+    suffix = f"?{query}" if query else ""
+    return RedirectResponse(url=f"/console/#/{path}{suffix}", status_code=303)
+
+
+@auth_api.get("/oauth/{slug}/start")
+async def oauth_start(slug: str, request: Request, mode: str = "login"):
+    actor = await resolve_actor(request)
+    if mode not in {"login", "bind"}:
+        raise HTTPException(400, "OAuth 模式不正确")
+    if mode == "bind" and not actor:
+        raise HTTPException(401, "请先登录后再绑定第三方账号")
+    if mode == "bind" and actor.get("is_admin") and actor.get("user") is None:
+        raise HTTPException(400, "管理员账号不支持绑定第三方登录")
+    if mode == "login" and not (
+        _bool_setting("oauth_login_enabled") or _bool_setting("oauth_register_enabled")
+    ):
+        raise HTTPException(403, "OAuth 登录未开启")
+
+    provider = await OAuthProvider.filter(slug=slug).first()
+    if not provider or not provider.enabled:
+        raise HTTPException(404, "OAuth 服务商不存在或已停用")
+    if not provider.client_id or not provider.client_secret:
+        raise HTTPException(400, "OAuth 服务商未配置 Client ID/Secret")
+    if not provider.auth_url or not provider.token_url or not provider.userinfo_url:
+        raise HTTPException(400, "OAuth 服务商端点配置不完整")
+
+    state = await create_oauth_state(
+        provider, mode, actor.get("id") if actor else None
+    )
+    params = {
+        "response_type": "code",
+        "client_id": provider.client_id,
+        "redirect_uri": oauth_redirect_uri(request),
+        "scope": provider.scopes or "openid profile email",
+        "state": state,
+    }
+    separator = "&" if "?" in provider.auth_url else "?"
+    return RedirectResponse(
+        url=f"{provider.auth_url}{separator}{urllib.parse.urlencode(params)}",
+        status_code=302,
+    )
+
+
+def _pick_path(data: dict, path: str) -> str:
+    current: Any = data
+    for part in str(path or "").split("."):
+        if not part:
+            continue
+        if not isinstance(current, dict):
+            return ""
+        current = current.get(part)
+    if current is None:
+        return ""
+    return str(current)
+
+
+async def _exchange_token(
+    provider: OAuthProvider, code: str, redirect_uri: str
+) -> dict[str, Any]:
+    payload = {
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": redirect_uri,
+        "client_id": provider.client_id,
+        "client_secret": provider.client_secret,
+    }
+    timeout = aiohttp.ClientTimeout(total=20)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.post(
+            provider.token_url,
+            data=payload,
+            headers={"Accept": "application/json"},
+        ) as response:
+            raw = await response.text()
+            if response.status != 200:
+                raise HTTPException(502, f"OAuth 换取令牌失败: HTTP {response.status}")
+            content_type = response.headers.get("content-type", "")
+            if "application/json" in content_type:
+                import json
+
+                try:
+                    return json.loads(raw)
+                except ValueError:
+                    raise HTTPException(502, "OAuth 令牌响应不是合法 JSON")
+            return dict(urllib.parse.parse_qsl(raw))
+
+
+async def _fetch_userinfo(provider: OAuthProvider, access_token: str) -> dict:
+    timeout = aiohttp.ClientTimeout(total=20)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.get(
+            provider.userinfo_url,
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Accept": "application/json",
+                "User-Agent": "FileCodeBox",
+            },
+        ) as response:
+            if response.status != 200:
+                raise HTTPException(502, f"OAuth 获取用户信息失败: HTTP {response.status}")
+            raw = await response.content.read(1024 * 1024)
+            import json
+
+            try:
+                data = json.loads(raw)
+            except ValueError:
+                raise HTTPException(502, "OAuth 用户信息不是合法 JSON")
+            if not isinstance(data, dict):
+                raise HTTPException(502, "OAuth 用户信息格式不正确")
+            return data
+
+
+@auth_api.get("/oauth/callback")
+async def oauth_callback(request: Request, code: str = "", state: str = ""):
+    if not code or not state:
+        return _console_redirect({"oauth_error": "OAuth 回调缺少参数"})
+    try:
+        state_row = await take_oauth_state(state)
+        provider = await OAuthProvider.filter(id=state_row.provider_id).first()
+        if not provider or not provider.enabled:
+            raise HTTPException(404, "OAuth 服务商不存在或已停用")
+        token_data = await _exchange_token(
+            provider, code, oauth_redirect_uri(request)
+        )
+        access_token = str(token_data.get("access_token") or "")
+        if not access_token:
+            raise HTTPException(502, "OAuth 未返回 access_token")
+        info = await _fetch_userinfo(provider, access_token)
+        subject = _pick_path(info, provider.id_field) or _pick_path(info, "id") or _pick_path(info, "sub")
+        email = _pick_path(info, provider.email_field) or _pick_path(info, "email")
+        name = (
+            _pick_path(info, provider.name_field)
+            or _pick_path(info, "preferred_username")
+            or _pick_path(info, "login")
+            or _pick_path(info, "name")
+        )
+        if not subject:
+            raise HTTPException(502, "OAuth 服务商未返回用户唯一标识")
+
+        if state_row.mode == "bind":
+            user = await User.filter(id=state_row.user_id).first()
+            if not user:
+                raise HTTPException(404, "待绑定账号不存在")
+            existing = await OAuthAccount.filter(
+                provider_id=provider.id, subject=subject
+            ).first()
+            if existing and existing.user_id != user.id:
+                raise HTTPException(409, "该第三方账号已绑定其他用户")
+            if not existing:
+                await OAuthAccount.create(
+                    provider_id=provider.id,
+                    subject=subject,
+                    user_id=user.id,
+                    email=email or None,
+                )
+            await write_log(
+                "oauth_bind",
+                actor={"user_id": user.id, "username": user.username},
+                detail=provider.name,
+            )
+            ticket = await create_auth_ticket(user.id)
+            return _console_redirect(
+                {"ticket": ticket, "bound": "1"}, "oauth"
+            )
+
+        user = await find_or_create_oauth_user(
+            provider,
+            subject,
+            email,
+            name or email.split("@")[0] if email else name,
+            request,
+            allow_register=True,
+        )
+        await write_log(
+            "login",
+            actor={"user_id": user.id, "username": user.username},
+            request=request,
+            detail=f"OAuth 登录: {provider.name}",
+        )
+        ticket = await create_auth_ticket(user.id)
+        return _console_redirect({"ticket": ticket}, "oauth")
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, str) else "OAuth 登录失败"
+        return _console_redirect({"oauth_error": detail})
+
+
+@auth_api.post("/oauth/exchange")
+async def oauth_exchange(data: OAuthExchangeRequest):
+    user = await consume_auth_ticket(data.ticket)
+    if user is None:
+        from apps.base.accounts import create_admin_token
+
+        token = create_admin_token()
+        from apps.base.accounts import admin_public_account
+
+        return APIResponse(
+            detail={"token": token, "user": admin_public_account(), "is_admin": True}
+        )
+    token = create_user_token(user)
+    return APIResponse(
+        detail={"token": token, "user": serialize_user(user), "is_admin": user.role == ROLE_ADMIN}
+    )
+
+
+# ============================================================================
+# 用户中心
+# ============================================================================
+
+
+@user_api.get("/overview")
+async def user_overview(actor: dict = Depends(required_actor)):
+    user: User | None = actor.get("user")
+    user_id = ADMIN_USER_ID if user is None else user.id
+    usage = await get_usage_snapshot(user_id)
+    quota = owned_storage_queryset(FileCodes.filter(owner_id=user_id))
+    held_rows = await quota.all()
+    held_size = sum(int(row.size or 0) for row in held_rows)
+    recent_uploads = (
+        await AccessLog.filter(kind="upload", user_id=user_id)
+        .order_by("-created_at")
+        .limit(6)
+    )
+    recent_downloads = (
+        await AccessLog.filter(kind="download", user_id=user_id)
+        .order_by("-created_at")
+        .limit(6)
+    )
+    account = _public_user(actor)
+    return APIResponse(
+        detail={
+            "user": account,
+            "is_admin": bool(actor.get("is_admin")),
+            "usage": usage,
+            "held_files": {
+                "count": len(held_rows),
+                "size": held_size,
+                "downloads": sum(int(row.used_count or 0) for row in held_rows),
+            },
+            "expiry": {
+                "expire_at": user.expire_at if user else None,
+                "is_expired": is_user_expired(user) if user else False,
+                "self_renew_enabled": _bool_setting("self_renew_enabled", True)
+                and user is not None,
+                "renew_days": _int_setting("renew_days", 30),
+                "max_user_valid_days": _int_setting("max_user_valid_days", 365),
+            },
+            "recent_uploads": [await _log_item(row) for row in recent_uploads],
+            "recent_downloads": [await _log_item(row) for row in recent_downloads],
+        }
+    )
+
+
+async def _log_item(row: AccessLog) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "kind": row.kind,
+        "file_code": row.file_code,
+        "file_name": row.file_name,
+        "file_size": row.file_size,
+        "file_type": row.file_type,
+        "ip": row.ip,
+        "region": row.region,
+        "status": row.status,
+        "detail": row.detail,
+        "created_at": row.created_at,
+    }
+
+
+@user_api.get("/files")
+async def list_my_files(
+    page: int = Query(1),
+    size: int = Query(20),
+    keyword: str = "",
+    status: str = "",
+    actor: dict = Depends(required_actor),
+):
+    page, size = _page(page, size)
+    user: User | None = actor.get("user")
+    user_id = ADMIN_USER_ID if user is None else user.id
+    query = FileCodes.filter(owner_id=user_id)
+    keyword = keyword.strip()
+    if keyword:
+        query = query.filter(
+            Q(code__icontains=keyword)
+            | Q(prefix__icontains=keyword)
+            | Q(suffix__icontains=keyword)
+        )
+    now = await get_now()
+    if status == "expired":
+        query = query.filter(
+            Q(expired_count=0) | Q(expired_at__lt=now, expired_count__lt=0)
+        )
+    elif status == "active":
+        query = query.exclude(expired_count=0).exclude(
+            expired_at__lt=now, expired_count__lt=0
+        )
+    total = await query.count()
+    rows = await query.order_by("-created_at").offset((page - 1) * size).limit(size)
+    return APIResponse(
+        detail={
+            "page": page,
+            "size": size,
+            "total": total,
+            "data": [_file_item(row) for row in rows],
+        }
+    )
+
+
+@user_api.delete("/files/{file_id}")
+async def delete_my_file(file_id: int, actor: dict = Depends(required_actor)):
+    user: User | None = actor.get("user")
+    user_id = ADMIN_USER_ID if user is None else user.id
+    file_code = await FileCodes.filter(id=file_id, owner_id=user_id).first()
+    if not file_code:
+        raise HTTPException(404, "文件不存在或无权删除")
+    if not is_local_ref(file_code):
+        try:
+            await storages[settings.file_storage]().delete_file(stored_file_of(file_code))
+        except Exception:
+            # 存储删除失败不阻塞记录删除；过期任务会兜底。
+            pass
+    await file_code.delete()
+    await write_log(
+        "file_delete",
+        actor=actor,
+        file_code=file_code.code,
+        file_name=f"{file_code.prefix}{file_code.suffix}",
+        file_size=int(file_code.size or 0),
+        detail="用户删除自己的分享",
+    )
+    return APIResponse(detail={"ok": True})
+
+
+@user_api.get("/records")
+async def user_records(
+    page: int = Query(1),
+    size: int = Query(20),
+    kind: str = "",
+    actor: dict = Depends(required_actor),
+):
+    page, size = _page(page, size)
+    user: User | None = actor.get("user")
+    user_id = ADMIN_USER_ID if user is None else user.id
+    query = AccessLog.filter(user_id=user_id)
+    if kind in {"upload", "download", "login", "register", "renew"}:
+        query = query.filter(kind=kind)
+    total = await query.count()
+    rows = await query.order_by("-created_at").offset((page - 1) * size).limit(size)
+    return APIResponse(
+        detail={
+            "page": page,
+            "size": size,
+            "total": total,
+            "data": [await _log_item(row) for row in rows],
+        }
+    )
+
+
+@user_api.post("/renew")
+async def self_renew(actor: dict = Depends(required_actor)):
+    user: User | None = actor.get("user")
+    if user is None:
+        raise HTTPException(400, "管理员账号无需续期")
+    result = await renew_user(user)
+    return APIResponse(detail=result)
+
+
+@user_api.get("/oauth-accounts")
+async def my_oauth_accounts(actor: dict = Depends(required_actor)):
+    user: User | None = actor.get("user")
+    if user is None:
+        return APIResponse(detail={"data": []})
+    return APIResponse(detail={"data": await list_user_oauth_accounts(user.id)})
+
+
+@user_api.delete("/oauth-accounts/{provider_id}")
+async def unbind_oauth(provider_id: int, actor: dict = Depends(required_actor)):
+    user: User | None = actor.get("user")
+    if user is None:
+        raise HTTPException(400, "管理员账号不支持解绑")
+    accounts = await OAuthAccount.filter(user_id=user.id).all()
+    target = next((item for item in accounts if item.provider_id == provider_id), None)
+    if not target:
+        raise HTTPException(404, "未绑定该服务商")
+    if not user.password_hash and len(accounts) <= 1:
+        raise HTTPException(400, "这是账号最后一种登录方式，请先设置密码")
+    await target.delete()
+    return APIResponse(detail={"ok": True})

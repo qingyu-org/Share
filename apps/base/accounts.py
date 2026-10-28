@@ -1,0 +1,1169 @@
+"""账户、认证、配额与审计的核心服务。
+
+本模块只依赖 ORM 与配置，不直接注册路由；HTTP 层在
+``apps.base.account_views``（登录/注册/用户中心）和
+``apps.admin.account_views``（管理后台）中。
+"""
+from __future__ import annotations
+
+import datetime
+import hashlib
+import hmac
+import re
+import secrets
+from typing import Any, Optional
+
+from fastapi import HTTPException, Request
+
+from apps.base.dependencies import get_client_ip
+from apps.base.ip_region import lookup_async
+from apps.base.mailer import (
+    build_code_mail,
+    is_valid_email,
+    normalize_email,
+    send_email,
+    smtp_configured,
+)
+from apps.base.models import (
+    AccessLog,
+    AuthTicket,
+    DailyUsage,
+    EmailCode,
+    KeyValue,
+    OAuthAccount,
+    OAuthProvider,
+    OAuthState,
+    User,
+)
+from apps.base.auth import create_token, verify_token
+from core.logger import logger
+from core.settings import settings
+from core.utils import get_now, hash_password, verify_password
+
+ROLE_ADMIN = "admin"
+ROLE_USER = "user"
+STATUS_ACTIVE = "active"
+STATUS_DISABLED = "disabled"
+
+ADMIN_USER_ID = 0
+ADMIN_USERNAME = "admin"
+RESERVED_USERNAMES = {"admin", "administrator", "root", "system", "support", "guest", "游客"}
+USERNAME_RE = re.compile(r"^[A-Za-z0-9_\-一-龥]{2,32}$")
+MAX_TOKEN_VERSION = 1_000_000_000
+
+PURPOSE_REGISTER = "register"
+PURPOSE_LOGIN = "login"
+PURPOSE_RESET = "reset"
+EMAIL_CODE_PURPOSES = {PURPOSE_REGISTER, PURPOSE_LOGIN, PURPOSE_RESET}
+EMAIL_CODE_MAX_ATTEMPTS = 5
+
+
+# ============================================================================
+# 基础工具
+# ============================================================================
+
+
+def _int_setting(name: str, default: int = 0) -> int:
+    try:
+        return int(getattr(settings, name, default) or default)
+    except (TypeError, ValueError):
+        return default
+
+
+def _bool_setting(name: str, default: bool = False) -> bool:
+    try:
+        return bool(int(getattr(settings, name, int(default)) or 0))
+    except (TypeError, ValueError):
+        return default
+
+
+def user_session_expire_seconds() -> int:
+    days = _int_setting("user_session_expire_days", 7)
+    days = min(max(days, 1), 365)
+    return days * 24 * 60 * 60
+
+
+def today_start(now: Optional[datetime.datetime] = None) -> datetime.datetime:
+    now = now or _now_sync()
+    return now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _now_sync() -> datetime.datetime:
+    # get_now 是 async（保持与项目其它模块一致），这里只需要一个同步估算；
+    # 数据库查询前会 await get_now() 拿精确值。
+    return datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
+
+
+def _aware(value: Optional[datetime.datetime]) -> Optional[datetime.datetime]:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
+    return value
+
+
+def is_user_expired(user: User, now: Optional[datetime.datetime] = None) -> bool:
+    expire_at = _aware(user.expire_at)
+    if expire_at is None:
+        return False
+    return expire_at <= (now or _now_sync())
+
+
+def display_name(user: User | None) -> str:
+    return user.username if user else ADMIN_USERNAME
+
+
+# ============================================================================
+# 密码 / 用户序列化
+# ============================================================================
+
+
+def validate_username(username: str) -> str:
+    username = str(username or "").strip()
+    if not USERNAME_RE.match(username):
+        raise HTTPException(400, "用户名需为 2-32 位字母、数字、下划线、连字符或中文")
+    if username.lower() in RESERVED_USERNAMES:
+        raise HTTPException(400, "该用户名已被系统保留")
+    return username
+
+
+def validate_password(password: str) -> str:
+    password = str(password or "")
+    min_length = max(6, _int_setting("password_min_length", 8))
+    if len(password) < min_length:
+        raise HTTPException(400, f"密码至少需要 {min_length} 位")
+    if len(password) > 128:
+        raise HTTPException(400, "密码不能超过 128 位")
+    return password
+
+
+def serialize_user(user: User, *, include_admin_fields: bool = False) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "id": user.id,
+        "username": user.username,
+        "email": user.email,
+        "role": user.role,
+        "status": user.status,
+        "must_change_password": user.must_change_password,
+        "has_password": bool(user.password_hash),
+        "expire_at": user.expire_at,
+        "is_expired": is_user_expired(user),
+        "created_at": user.created_at,
+        "last_login_at": user.last_login_at,
+        "last_login_ip": user.last_login_ip,
+        "last_login_region": user.last_login_region,
+        "quota_overrides": {
+            "daily_upload_bytes": user.daily_upload_bytes,
+            "daily_download_bytes": user.daily_download_bytes,
+            "daily_upload_count": user.daily_upload_count,
+            "daily_download_count": user.daily_download_count,
+        },
+        "totals": {
+            "upload_bytes": user.upload_bytes_total or 0,
+            "download_bytes": user.download_bytes_total or 0,
+            "upload_count": user.upload_count_total or 0,
+            "download_count": user.download_count_total or 0,
+        },
+    }
+    if include_admin_fields:
+        data.update(
+            {
+                "remark": user.remark,
+                "register_ip": user.register_ip,
+                "register_region": user.register_region,
+                "token_version": user.token_version,
+            }
+        )
+    return data
+
+
+def admin_public_account() -> dict[str, Any]:
+    return {
+        "id": ADMIN_USER_ID,
+        "username": ADMIN_USERNAME,
+        "email": None,
+        "role": ROLE_ADMIN,
+        "status": STATUS_ACTIVE,
+        "is_admin": True,
+        "must_change_password": False,
+        "has_password": True,
+        "expire_at": None,
+        "is_expired": False,
+        "quota_overrides": {
+            "daily_upload_bytes": None,
+            "daily_download_bytes": None,
+            "daily_upload_count": None,
+            "daily_download_count": None,
+        },
+        "totals": {
+            "upload_bytes": 0,
+            "download_bytes": 0,
+            "upload_count": 0,
+            "download_count": 0,
+        },
+    }
+
+
+# ============================================================================
+# JWT / actor
+# ============================================================================
+
+
+def create_user_token(user: User, expires_in: Optional[int] = None) -> str:
+    return create_token(
+        {
+            "sub": str(user.id),
+            "uid": user.id,
+            "role": user.role,
+            "ver": user.token_version or 0,
+            "is_admin": user.role == ROLE_ADMIN,
+            "typ": "user",
+        },
+        expires_in=expires_in or user_session_expire_seconds(),
+    )
+
+
+def create_admin_token(expires_in: Optional[int] = None) -> str:
+    from apps.base.auth import get_admin_session_expire_seconds
+
+    return create_token(
+        {
+            "sub": ADMIN_USERNAME,
+            "uid": ADMIN_USER_ID,
+            "role": ROLE_ADMIN,
+            "ver": 0,
+            "is_admin": True,
+            "typ": "admin",
+        },
+        expires_in=expires_in or get_admin_session_expire_seconds(),
+    )
+
+
+def _extract_token(request: Request) -> str | None:
+    authorization = request.headers.get("authorization") or ""
+    if authorization.lower().startswith("bearer "):
+        token = authorization.split(" ", 1)[1].strip()
+        return token or None
+    return None
+
+
+def _unauthorized(detail: str = "未授权或登录已过期") -> HTTPException:
+    return HTTPException(status_code=401, detail=detail)
+
+
+async def _actor_from_payload(payload: dict, request: Request) -> dict[str, Any]:
+    ip = get_client_ip(request)
+    region = await lookup_async(ip)
+    uid = payload.get("uid")
+    if payload.get("is_admin") and (uid in (None, 0, "0")):
+        return {
+            "id": ADMIN_USER_ID,
+            "user_id": ADMIN_USER_ID,
+            "username": ADMIN_USERNAME,
+            "role": ROLE_ADMIN,
+            "is_admin": True,
+            "user": None,
+            "token": _extract_token(request),
+            "ip": ip,
+            "region": region,
+            "is_guest": False,
+        }
+
+    try:
+        uid_int = int(uid)
+    except (TypeError, ValueError):
+        raise _unauthorized()
+    user = await User.filter(id=uid_int).first()
+    if not user or user.status != STATUS_ACTIVE:
+        raise _unauthorized("账号不存在或已被禁用")
+    if int(payload.get("ver", -1)) != int(user.token_version or 0):
+        raise _unauthorized("登录状态已失效，请重新登录")
+    if is_user_expired(user):
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "ACCOUNT_EXPIRED", "message": "账号已到期，请续期后再操作"},
+        )
+    return {
+        "id": user.id,
+        "user_id": user.id,
+        "username": user.username,
+        "role": user.role,
+        "is_admin": user.role == ROLE_ADMIN,
+        "user": user,
+        "token": _extract_token(request),
+        "ip": ip,
+        "region": region,
+        "is_guest": False,
+    }
+
+
+async def resolve_actor(request: Request, *, allow_expired: bool = False) -> dict[str, Any] | None:
+    token = _extract_token(request)
+    if not token:
+        return None
+    try:
+        payload = verify_token(token)
+    except ValueError as exc:
+        raise _unauthorized(str(exc))
+    try:
+        return await _actor_from_payload(payload, request)
+    except HTTPException as exc:
+        if allow_expired and exc.status_code == 403:
+            detail = exc.detail
+            if isinstance(detail, dict) and detail.get("code") == "ACCOUNT_EXPIRED":
+                # 账号到期仍允许访问“查看资料/续期”这类只读接口。
+                uid = payload.get("uid")
+                user = await User.filter(id=int(uid)).first() if uid else None
+                return {
+                    "id": user.id if user else int(uid or 0),
+                    "user_id": user.id if user else int(uid or 0),
+                    "username": user.username if user else "",
+                    "role": user.role if user else ROLE_USER,
+                    "is_admin": bool(user and user.role == ROLE_ADMIN),
+                    "user": user,
+                    "token": token,
+                    "ip": get_client_ip(request),
+                    "region": await lookup_async(get_client_ip(request)),
+                    "is_guest": False,
+                    "is_expired": True,
+                }
+        raise
+
+
+def guest_actor(request: Request, region: str = "") -> dict[str, Any]:
+    return {
+        "id": None,
+        "user_id": None,
+        "username": "游客",
+        "role": "guest",
+        "is_admin": False,
+        "user": None,
+        "token": None,
+        "ip": get_client_ip(request),
+        "region": region,
+        "is_guest": True,
+    }
+
+
+async def optional_actor(request: Request) -> dict[str, Any] | None:
+    return await resolve_actor(request)
+
+
+async def required_actor(request: Request) -> dict[str, Any]:
+    # 允许已到期用户进入用户中心查看资料并自助续期；上传/下载路径会在
+    # enforce_*_quota 中再次校验到期状态。
+    actor = await resolve_actor(request, allow_expired=True)
+    if not actor:
+        raise _unauthorized()
+    return actor
+
+
+async def share_required_login(request: Request):
+    """上传门控：登录用户直接通过；游客由 ``open_upload`` 决定。
+
+    返回值现在携带上传者信息，分享路由用它把文件归属到用户。
+    """
+    actor = await resolve_actor(request)
+    if actor:
+        return actor
+    if _bool_setting("open_upload", True):
+        ip = get_client_ip(request)
+        return guest_actor(request, await lookup_async(ip))
+    raise HTTPException(
+        status_code=403,
+        detail={"code": "LOGIN_REQUIRED", "message": "本站已关闭游客上传，请登录后再上传"},
+    )
+
+
+async def download_actor(request: Request):
+    try:
+        actor = await resolve_actor(request)
+    except HTTPException as exc:
+        # 到期用户仍可按游客身份下载（若站点允许游客下载），避免“登录后
+        # 反而不能取件”的倒退体验；需要登录下载时则直接拒绝。
+        detail = exc.detail
+        expired = isinstance(detail, dict) and detail.get("code") == "ACCOUNT_EXPIRED"
+        if not expired or _bool_setting("download_require_login", False):
+            raise
+        actor = None
+    if actor:
+        return actor
+    if _bool_setting("download_require_login", False):
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "LOGIN_REQUIRED", "message": "本站已开启取件登录验证，请先登录"},
+        )
+    ip = get_client_ip(request)
+    return guest_actor(request, await lookup_async(ip))
+
+
+# ============================================================================
+# 配额
+# ============================================================================
+
+
+def effective_limit(actor: dict[str, Any] | None, key: str) -> int:
+    """返回配额值：0 表示不限。"""
+    if not actor or actor.get("is_guest"):
+        return 0
+    user: User | None = actor.get("user")
+    if not user or user.role == ROLE_ADMIN or actor.get("id") == ADMIN_USER_ID:
+        return 0
+    override = getattr(user, key, None)
+    if override is not None:
+        try:
+            return max(0, int(override))
+        except (TypeError, ValueError):
+            return 0
+    return max(0, _int_setting(f"default_{key}", 0))
+
+
+async def get_or_create_usage(user_id: int, day: Optional[datetime.date] = None) -> DailyUsage:
+    now = await get_now()
+    day = day or now.date()
+    usage, _ = await DailyUsage.get_or_create(user_id=user_id, day=day)
+    return usage
+
+
+def usage_to_dict(usage: DailyUsage | None) -> dict[str, int]:
+    if usage is None:
+        return {
+            "upload_bytes": 0,
+            "download_bytes": 0,
+            "upload_count": 0,
+            "download_count": 0,
+        }
+    return {
+        "upload_bytes": usage.upload_bytes or 0,
+        "download_bytes": usage.download_bytes or 0,
+        "upload_count": usage.upload_count or 0,
+        "download_count": usage.download_count or 0,
+    }
+
+
+async def get_usage_snapshot(user_id: int | None) -> dict[str, Any]:
+    if user_id is None:
+        return {
+            "usage": usage_to_dict(None),
+            "limits": {
+                "upload_bytes": 0,
+                "download_bytes": 0,
+                "upload_count": 0,
+                "download_count": 0,
+            },
+        }
+    usage = await get_or_create_usage(user_id)
+    actor = {"id": user_id, "is_guest": False, "user": await User.filter(id=user_id).first()}
+    limits = {
+        "upload_bytes": effective_limit(actor, "daily_upload_bytes"),
+        "download_bytes": effective_limit(actor, "daily_download_bytes"),
+        "upload_count": effective_limit(actor, "daily_upload_count"),
+        "download_count": effective_limit(actor, "daily_download_count"),
+    }
+    return {"usage": usage_to_dict(usage), "limits": limits}
+
+
+def _quota_error(label: str, limit: int) -> HTTPException:
+    return HTTPException(
+        status_code=429,
+        detail={
+            "code": "QUOTA_EXCEEDED",
+            "message": f"今日{label}额度已用完（上限 {limit}），请明日再试或联系管理员",
+        },
+    )
+
+
+async def enforce_upload_quota(actor: dict[str, Any] | None, size: int) -> None:
+    if not actor or actor.get("is_guest") or actor.get("is_admin"):
+        return
+    user = actor.get("user")
+    if is_user_expired(user):
+        raise HTTPException(403, "账号已到期，请续期后再上传")
+    usage = await get_or_create_usage(actor["id"])
+    byte_limit = effective_limit(actor, "daily_upload_bytes")
+    count_limit = effective_limit(actor, "daily_upload_count")
+    if byte_limit and (usage.upload_bytes or 0) + max(0, size) > byte_limit:
+        raise _quota_error("上传流量", byte_limit)
+    if count_limit and (usage.upload_count or 0) + 1 > count_limit:
+        raise _quota_error("上传次数", count_limit)
+
+
+async def enforce_download_quota(actor: dict[str, Any] | None, size: int) -> None:
+    if not actor or actor.get("is_guest") or actor.get("is_admin"):
+        return
+    user = actor.get("user")
+    if is_user_expired(user):
+        raise HTTPException(403, "账号已到期，请续期后再下载")
+    usage = await get_or_create_usage(actor["id"])
+    byte_limit = effective_limit(actor, "daily_download_bytes")
+    count_limit = effective_limit(actor, "daily_download_count")
+    if byte_limit and (usage.download_bytes or 0) + max(0, size) > byte_limit:
+        raise _quota_error("下载流量", byte_limit)
+    if count_limit and (usage.download_count or 0) + 1 > count_limit:
+        raise _quota_error("下载次数", count_limit)
+
+
+async def _bump_usage(
+    user_id: int,
+    *,
+    upload_bytes: int = 0,
+    download_bytes: int = 0,
+    upload_count: int = 0,
+    download_count: int = 0,
+) -> None:
+    now = await get_now()
+    usage, _ = await DailyUsage.get_or_create(user_id=user_id, day=now.date())
+    await DailyUsage.filter(id=usage.id).update(
+        upload_bytes=(usage.upload_bytes or 0) + upload_bytes,
+        download_bytes=(usage.download_bytes or 0) + download_bytes,
+        upload_count=(usage.upload_count or 0) + upload_count,
+        download_count=(usage.download_count or 0) + download_count,
+    )
+
+
+async def _bump_user_totals(
+    user_id: int,
+    *,
+    upload_bytes: int = 0,
+    download_bytes: int = 0,
+    upload_count: int = 0,
+    download_count: int = 0,
+) -> None:
+    user = await User.filter(id=user_id).first()
+    if not user:
+        return
+    await User.filter(id=user_id).update(
+        upload_bytes_total=(user.upload_bytes_total or 0) + upload_bytes,
+        download_bytes_total=(user.download_bytes_total or 0) + download_bytes,
+        upload_count_total=(user.upload_count_total or 0) + upload_count,
+        download_count_total=(user.download_count_total or 0) + download_count,
+    )
+
+
+# ============================================================================
+# 审计日志
+# ============================================================================
+
+
+async def write_log(
+    kind: str,
+    *,
+    actor: dict[str, Any] | None = None,
+    request: Request | None = None,
+    file_code: str | None = None,
+    file_name: str | None = None,
+    file_size: int = 0,
+    file_type: str | None = None,
+    status: str = "ok",
+    detail: str | None = None,
+    ip: str | None = None,
+    region: str | None = None,
+) -> None:
+    if actor is None:
+        actor = {}
+    user_agent = ""
+    if request is not None:
+        user_agent = (request.headers.get("user-agent") or "")[:255]
+    try:
+        await AccessLog.create(
+            kind=kind,
+            user_id=actor.get("user_id"),
+            username=actor.get("username"),
+            file_code=file_code,
+            file_name=(file_name or "")[:255] or None,
+            file_size=max(0, int(file_size or 0)),
+            file_type=(file_type or "")[:32] or None,
+            ip=(ip if ip is not None else actor.get("ip") or "")[:64] or None,
+            region=(region if region is not None else actor.get("region") or "")[:255]
+            or None,
+            user_agent=user_agent or None,
+            status=status,
+            detail=(detail or "")[:1000] or None,
+        )
+    except Exception:  # noqa: BLE001 - 审计失败不能影响业务
+        logger.warning("写入审计日志失败 kind=%s", kind, exc_info=True)
+
+
+async def record_upload(
+    actor: dict[str, Any] | None,
+    *,
+    request: Request,
+    file_code: str,
+    file_name: str,
+    size: int,
+    file_type: str = "file",
+) -> None:
+    await write_log(
+        "upload",
+        actor=actor,
+        request=request,
+        file_code=file_code,
+        file_name=file_name,
+        file_size=size,
+        file_type=file_type,
+    )
+    user_id = None if not actor or actor.get("is_guest") else actor.get("user_id")
+    if user_id is None:
+        return
+    await _bump_usage(user_id, upload_bytes=size, upload_count=1)
+    if user_id > 0:
+        await _bump_user_totals(user_id, upload_bytes=size, upload_count=1)
+
+
+async def record_download(
+    actor: dict[str, Any] | None,
+    *,
+    request: Request,
+    file_code: str,
+    file_name: str,
+    size: int,
+    file_type: str = "file",
+    status: str = "ok",
+) -> None:
+    await write_log(
+        "download",
+        actor=actor,
+        request=request,
+        file_code=file_code,
+        file_name=file_name,
+        file_size=size,
+        file_type=file_type,
+        status=status,
+    )
+    user_id = None if not actor or actor.get("is_guest") else actor.get("user_id")
+    if user_id is None:
+        return
+    await _bump_usage(user_id, download_bytes=size, download_count=1)
+    if user_id > 0:
+        await _bump_user_totals(user_id, download_bytes=size, download_count=1)
+
+
+# ============================================================================
+# 登录 / 注册 / 续期
+# ============================================================================
+
+
+def _token_response(user: User | None, token: str, expires_in: int) -> dict[str, Any]:
+    payload = verify_token(token)
+    account = serialize_user(user) if user else admin_public_account()
+    return {
+        "token": token,
+        "token_type": "Bearer",
+        "expires_at": payload.get("exp"),
+        "expires_in": expires_in,
+        "user": account,
+        "is_admin": bool(user.role == ROLE_ADMIN) if user else True,
+    }
+
+
+def _looks_like_admin_account(account: str) -> bool:
+    return account.strip().lower() in {"", ADMIN_USERNAME, "administrator"}
+
+
+async def verify_admin_password(password: str) -> bool:
+    return verify_password(password, str(getattr(settings, "admin_token", "") or ""))
+
+
+async def login_with_password(
+    account: str, password: str, request: Request, *, record_ip: bool = True
+) -> dict[str, Any]:
+    account = str(account or "").strip()
+    password = str(password or "")
+    if not account:
+        raise HTTPException(400, "请输入用户名或邮箱")
+
+    # 管理员：账号名 admin 或直接返回管理员身份。管理员始终可以密码登录，
+    # 避免关闭普通用户密码登录后把自己锁在门外。
+    if _looks_like_admin_account(account):
+        if not await verify_admin_password(password):
+            await write_log("login", request=request, status="fail", detail="管理员密码错误")
+            raise HTTPException(401, "密码错误")
+        # 管理员沿用 admin_session_expire 配置，和旧管理端保持一致。
+        from apps.base.auth import get_admin_session_expire_seconds
+
+        expires_in = get_admin_session_expire_seconds()
+        token = create_admin_token(expires_in=expires_in)
+        await write_log(
+            "login",
+            actor={"username": ADMIN_USERNAME, "ip": get_client_ip(request)},
+            request=request,
+            detail="管理员登录",
+        )
+        return _token_response(None, token, expires_in)
+
+    if not _bool_setting("password_login_enabled", True):
+        raise HTTPException(403, "密码登录已被管理员关闭")
+
+    user = await User.filter(username=account).first()
+    if not user:
+        normalized = normalize_email(account)
+        if is_valid_email(normalized):
+            user = await User.filter(email=normalized).first()
+    if not user or not user.password_hash or not verify_password(
+        password, user.password_hash
+    ):
+        await write_log("login", request=request, status="fail", detail=f"账号: {account[:64]}")
+        raise HTTPException(401, "账号或密码错误")
+    if user.status != STATUS_ACTIVE:
+        raise HTTPException(403, "账号已被禁用")
+    if not _bool_setting("email_login_enabled", True) and user.role != ROLE_ADMIN:
+        raise HTTPException(403, "密码登录已被管理员关闭，请使用 OAuth 登录")
+
+    expires_in = user_session_expire_seconds()
+    token = create_user_token(user, expires_in=expires_in)
+    if record_ip:
+        ip = get_client_ip(request)
+        await User.filter(id=user.id).update(
+            last_login_at=await get_now(),
+            last_login_ip=ip[:64],
+            last_login_region=(await lookup_async(ip))[:255],
+        )
+        user = await User.get(id=user.id)
+    await write_log(
+        "login",
+        actor={"user_id": user.id, "username": user.username, "ip": get_client_ip(request)},
+        request=request,
+        detail="密码登录",
+    )
+    return _token_response(user, token, expires_in)
+
+
+async def register_user(
+    *,
+    username: str,
+    email: str,
+    password: str,
+    code: str,
+    request: Request,
+) -> dict[str, Any]:
+    if not _bool_setting("register_enabled", False):
+        raise HTTPException(403, "本站未开放注册")
+    username = validate_username(username)
+    password = validate_password(password)
+    email = normalize_email(email)
+    if not is_valid_email(email):
+        raise HTTPException(400, "邮箱格式不正确")
+
+    if _bool_setting("email_register_verify", True):
+        if not smtp_configured():
+            raise HTTPException(503, "管理员尚未配置 SMTP，暂时无法完成邮箱验证")
+        await verify_email_code(email, code, PURPOSE_REGISTER)
+
+    if await User.filter(username=username).exists():
+        raise HTTPException(409, "该用户名已被占用")
+    if await User.filter(email=email).exists():
+        raise HTTPException(409, "该邮箱已被注册")
+
+    now = await get_now()
+    valid_days = _int_setting("default_user_valid_days", 30)
+    ip = get_client_ip(request)
+    user = await User.create(
+        username=username,
+        email=email,
+        password_hash=hash_password(password),
+        role=ROLE_USER,
+        status=STATUS_ACTIVE,
+        expire_at=(now + datetime.timedelta(days=valid_days)) if valid_days > 0 else None,
+        register_ip=ip[:64],
+        register_region=(await lookup_async(ip))[:255],
+        last_login_at=now,
+        last_login_ip=ip[:64],
+        last_login_region=(await lookup_async(ip))[:255],
+    )
+    await write_log(
+        "register",
+        actor={"user_id": user.id, "username": user.username, "ip": ip},
+        request=request,
+        detail=f"邮箱注册: {email}",
+    )
+    token = create_user_token(user)
+    return _token_response(user, token, user_session_expire_seconds())
+
+
+async def login_with_email_code(
+    email: str, code: str, request: Request
+) -> dict[str, Any]:
+    if not _bool_setting("email_code_login_enabled", False):
+        raise HTTPException(403, "邮箱验证码登录未开启")
+    email = normalize_email(email)
+    await verify_email_code(email, code, PURPOSE_LOGIN)
+    user = await User.filter(email=email).first()
+    if not user:
+        raise HTTPException(404, "该邮箱尚未注册")
+    if user.status != STATUS_ACTIVE:
+        raise HTTPException(403, "账号已被禁用")
+    token = create_user_token(user)
+    ip = get_client_ip(request)
+    await User.filter(id=user.id).update(
+        last_login_at=await get_now(),
+        last_login_ip=ip[:64],
+        last_login_region=(await lookup_async(ip))[:255],
+    )
+    user = await User.get(id=user.id)
+    await write_log(
+        "login",
+        actor={"user_id": user.id, "username": user.username, "ip": ip},
+        request=request,
+        detail="邮箱验证码登录",
+    )
+    return _token_response(user, token, user_session_expire_seconds())
+
+
+async def renew_user(user: User, days: int | None = None) -> dict[str, Any]:
+    if not _bool_setting("self_renew_enabled", True):
+        raise HTTPException(403, "管理员已关闭自助续期，请联系管理员")
+    max_days = _int_setting("max_user_valid_days", 365)
+    renew_days = _int_setting("renew_days", 30) or 30
+    try:
+        requested = int(days) if days is not None else renew_days
+    except (TypeError, ValueError):
+        raise HTTPException(400, "续期天数格式错误")
+    requested = max(1, min(requested, max_days or 3650))
+
+    now = await get_now()
+    current = _aware(user.expire_at)
+    base = max(now, current) if current else now
+    cap = (now + datetime.timedelta(days=max_days)) if max_days > 0 else None
+    if cap is not None and current is not None and current >= cap - datetime.timedelta(seconds=1):
+        raise HTTPException(409, "账号已达到最大有效期，无法继续续期")
+    new_expire = base + datetime.timedelta(days=requested)
+    if cap is not None:
+        new_expire = min(new_expire, cap)
+    if current is not None and new_expire <= current:
+        raise HTTPException(409, "账号已达到最大有效期，无法继续续期")
+
+    await User.filter(id=user.id).update(expire_at=new_expire)
+    await write_log(
+        "renew",
+        actor={"user_id": user.id, "username": user.username},
+        detail=f"有效期延长至 {new_expire.isoformat()}",
+    )
+    return {
+        "expire_at": new_expire,
+        "days_added": max(0, (new_expire - base).days),
+        "max_user_valid_days": max_days,
+    }
+
+
+async def change_user_password(user: User, current_password: str, new_password: str) -> dict:
+    if not user.password_hash:
+        # OAuth-only 账号首次设置密码
+        if current_password:
+            raise HTTPException(400, "当前账号尚未设置密码")
+    elif not verify_password(current_password, user.password_hash):
+        raise HTTPException(400, "当前密码不正确")
+    new_password = validate_password(new_password)
+    await User.filter(id=user.id).update(
+        password_hash=hash_password(new_password),
+        must_change_password=False,
+        token_version=(user.token_version or 0) + 1,
+    )
+    user = await User.get(id=user.id)
+    token = create_user_token(user)
+    return {"user": serialize_user(user), "token": token}
+
+
+async def admin_change_password(current_password: str, new_password: str) -> dict:
+    if not await verify_admin_password(current_password):
+        raise HTTPException(400, "当前密码不正确")
+    new_password = validate_password(new_password)
+    from core.security import generate_jwt_secret
+
+    record = await KeyValue.filter(key="settings").first()
+    if not record:
+        raise HTTPException(500, "系统配置不存在")
+    stored = dict(record.value or {})
+    stored["admin_token"] = hash_password(new_password)
+    # 与旧管理端一致：修改管理员密码后轮换 JWT 密钥，强制所有会话重新登录。
+    stored["jwt_secret"] = generate_jwt_secret()
+    record.value = stored
+    await record.save()
+    settings.admin_token = stored["admin_token"]
+    settings.jwt_secret = stored["jwt_secret"]
+    token = create_admin_token()
+    return {"token": token, "user": admin_public_account()}
+
+
+# ============================================================================
+# 邮箱验证码
+# ============================================================================
+
+
+def _code_hash(email: str, purpose: str, code: str) -> str:
+    secret = str(getattr(settings, "jwt_secret", "") or "").encode()
+    digest = hmac.new(
+        secret, f"{purpose}:{email}:{code}".encode(), hashlib.sha256
+    ).hexdigest()
+    return digest
+
+
+async def create_and_send_email_code(
+    email: str, purpose: str, request: Request
+) -> dict[str, Any]:
+    email = normalize_email(email)
+    if not is_valid_email(email):
+        raise HTTPException(400, "邮箱格式不正确")
+    if purpose not in EMAIL_CODE_PURPOSES:
+        raise HTTPException(400, "验证码用途不正确")
+    if not smtp_configured():
+        raise HTTPException(503, "管理员尚未配置 SMTP，无法发送验证码")
+    if purpose == PURPOSE_REGISTER and not _bool_setting("register_enabled", False):
+        raise HTTPException(403, "本站未开放注册")
+    if purpose == PURPOSE_LOGIN and not _bool_setting("email_code_login_enabled", False):
+        raise HTTPException(403, "邮箱验证码登录未开启")
+
+    now = await get_now()
+    cooldown = max(0, _int_setting("email_code_cooldown_seconds", 60))
+    daily_limit = max(1, _int_setting("email_code_daily_limit", 10))
+    last = (
+        await EmailCode.filter(email=email, purpose=purpose)
+        .order_by("-created_at")
+        .first()
+    )
+    if last:
+        last_created = _aware(last.created_at)
+        if last_created and (now - last_created).total_seconds() < cooldown:
+            wait = int(cooldown - (now - last_created).total_seconds())
+            raise HTTPException(429, f"发送过于频繁，请 {max(1, wait)} 秒后再试")
+    start = today_start(now)
+    sent_today = await EmailCode.filter(
+        email=email, purpose=purpose, created_at__gte=start
+    ).count()
+    if sent_today >= daily_limit:
+        raise HTTPException(429, "今日验证码发送次数已达上限")
+
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    ttl = max(60, _int_setting("email_code_ttl_seconds", 600))
+    row = await EmailCode.create(
+        email=email,
+        code_hash=_code_hash(email, purpose, code),
+        purpose=purpose,
+        expires_at=now + datetime.timedelta(seconds=ttl),
+        ip=get_client_ip(request)[:64],
+    )
+    site_name = str(getattr(settings, "name", "FileCodeBox"))
+    subject, text, html = build_code_mail(site_name, code, purpose)
+    try:
+        await send_email(email, subject, text, html)
+    except Exception as exc:
+        await row.delete()
+        logger.warning("发送验证码邮件失败: %s", exc)
+        raise HTTPException(502, f"验证码邮件发送失败：{exc}")
+    return {"ok": True, "expires_in": ttl, "cooldown": cooldown}
+
+
+async def verify_email_code(email: str, code: str, purpose: str) -> None:
+    email = normalize_email(email)
+    code = str(code or "").strip()
+    if not code:
+        raise HTTPException(400, "请输入邮箱验证码")
+    row = (
+        await EmailCode.filter(email=email, purpose=purpose, used=False)
+        .order_by("-created_at")
+        .first()
+    )
+    if not row:
+        raise HTTPException(400, "验证码不存在或已使用，请重新获取")
+    if _aware(row.expires_at) < await get_now():
+        raise HTTPException(400, "验证码已过期，请重新获取")
+    if (row.attempts or 0) >= EMAIL_CODE_MAX_ATTEMPTS:
+        await EmailCode.filter(id=row.id).update(used=True)
+        raise HTTPException(400, "验证码尝试次数过多，请重新获取")
+    if not hmac.compare_digest(row.code_hash, _code_hash(email, purpose, code)):
+        await EmailCode.filter(id=row.id).update(attempts=(row.attempts or 0) + 1)
+        raise HTTPException(400, "验证码不正确")
+    await EmailCode.filter(id=row.id).update(used=True)
+
+
+# ============================================================================
+# OAuth
+# ============================================================================
+
+
+def serialize_provider(provider: OAuthProvider, *, reveal_secret: bool = False) -> dict:
+    return {
+        "id": provider.id,
+        "slug": provider.slug,
+        "name": provider.name,
+        "enabled": provider.enabled,
+        "client_id": provider.client_id,
+        "client_secret": provider.client_secret if reveal_secret else ("••••••••" if provider.client_secret else ""),
+        "has_client_secret": bool(provider.client_secret),
+        "auth_url": provider.auth_url,
+        "token_url": provider.token_url,
+        "userinfo_url": provider.userinfo_url,
+        "scopes": provider.scopes,
+        "id_field": provider.id_field,
+        "email_field": provider.email_field,
+        "name_field": provider.name_field,
+        "created_at": provider.created_at,
+        "updated_at": provider.updated_at,
+    }
+
+
+def oauth_base_url(request: Request) -> str:
+    """优先使用反向代理传入的协议/主机，否则按请求推断。"""
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    host = (
+        request.headers.get("x-forwarded-host")
+        or request.headers.get("host")
+        or request.url.netloc
+    )
+    return f"{str(proto).split(',')[0].strip()}://{str(host).split(',')[0].strip()}"
+
+
+def oauth_redirect_uri(request: Request) -> str:
+    return f"{oauth_base_url(request)}/auth/oauth/callback"
+
+
+async def create_oauth_state(
+    provider: OAuthProvider, mode: str, user_id: int | None
+) -> str:
+    state = secrets.token_urlsafe(32)
+    await OAuthState.create(
+        state=state,
+        provider_id=provider.id,
+        mode=mode,
+        user_id=user_id,
+        expires_at=(await get_now()) + datetime.timedelta(minutes=15),
+    )
+    return state
+
+
+async def take_oauth_state(state: str) -> OAuthState:
+    row = await OAuthState.filter(state=state).first()
+    if not row:
+        raise HTTPException(400, "OAuth 状态无效或已过期")
+    await row.delete()
+    if _aware(row.expires_at) < await get_now():
+        raise HTTPException(400, "OAuth 状态已过期，请重试")
+    return row
+
+
+async def create_auth_ticket(user_id: int) -> str:
+    ticket = secrets.token_urlsafe(32)
+    await AuthTicket.create(
+        ticket_hash=hashlib.sha256(ticket.encode()).hexdigest(),
+        user_id=user_id,
+        expires_at=(await get_now()) + datetime.timedelta(minutes=2),
+    )
+    return ticket
+
+
+async def consume_auth_ticket(ticket: str) -> User | None:
+    digest = hashlib.sha256(str(ticket or "").encode()).hexdigest()
+    row = await AuthTicket.filter(ticket_hash=digest, used=False).first()
+    if not row:
+        raise HTTPException(400, "登录票据无效或已使用")
+    now = await get_now()
+    if _aware(row.expires_at) < now:
+        raise HTTPException(400, "登录票据已过期")
+    await AuthTicket.filter(id=row.id).update(used=True)
+    if row.user_id == ADMIN_USER_ID:
+        return None
+    user = await User.filter(id=row.user_id).first()
+    if not user or user.status != STATUS_ACTIVE:
+        raise HTTPException(403, "账号不存在或已被禁用")
+    return user
+
+
+async def find_or_create_oauth_user(
+    provider: OAuthProvider,
+    subject: str,
+    email: str,
+    display: str,
+    request: Request,
+    *,
+    allow_register: bool,
+) -> User:
+    account = await OAuthAccount.filter(
+        provider_id=provider.id, subject=subject
+    ).first()
+    if account:
+        user = await User.filter(id=account.user_id).first()
+        if not user or user.status != STATUS_ACTIVE:
+            raise HTTPException(403, "绑定的账号不存在或已被禁用")
+        return user
+
+    normalized_email = normalize_email(email)
+    if normalized_email and _bool_setting("oauth_auto_link_email", True):
+        user = await User.filter(email=normalized_email).first()
+        if user:
+            if user.status != STATUS_ACTIVE:
+                raise HTTPException(403, "该邮箱绑定的账号已被禁用")
+            await OAuthAccount.create(
+                provider_id=provider.id,
+                subject=subject,
+                user_id=user.id,
+                email=normalized_email,
+            )
+            return user
+
+    if not allow_register or not _bool_setting("oauth_register_enabled", False):
+        raise HTTPException(403, "该第三方账号尚未绑定本站账号，请联系管理员或先注册后绑定")
+
+    # 用第三方昵称/邮箱前缀生成唯一用户名。
+    base = re.sub(r"[^A-Za-z0-9_\-一-龥]", "", display or "")
+    base = base[:24] or "oauth"
+    if len(base) < 2:
+        base = f"oauth_{base}"
+    username = base
+    suffix = 0
+    while await User.filter(username=username).exists() or username.lower() in RESERVED_USERNAMES:
+        suffix += 1
+        username = f"{base[:24]}_{suffix}"
+    if normalized_email and await User.filter(email=normalized_email).exists():
+        raise HTTPException(409, "该邮箱已被其他账号使用")
+
+    now = await get_now()
+    valid_days = _int_setting("default_user_valid_days", 30)
+    ip = get_client_ip(request)
+    user = await User.create(
+        username=username,
+        email=normalized_email or None,
+        password_hash=None,
+        role=ROLE_USER,
+        status=STATUS_ACTIVE,
+        expire_at=(now + datetime.timedelta(days=valid_days)) if valid_days > 0 else None,
+        register_ip=ip[:64],
+        register_region=(await lookup_async(ip))[:255],
+        last_login_at=now,
+        last_login_ip=ip[:64],
+        last_login_region=(await lookup_async(ip))[:255],
+    )
+    await OAuthAccount.create(
+        provider_id=provider.id,
+        subject=subject,
+        user_id=user.id,
+        email=normalized_email or None,
+    )
+    await write_log(
+        "register",
+        actor={"user_id": user.id, "username": user.username, "ip": ip},
+        request=request,
+        detail=f"OAuth 注册: {provider.name}",
+    )
+    return user
+
+
+async def list_user_oauth_accounts(user_id: int) -> list[dict]:
+    rows = await OAuthAccount.filter(user_id=user_id).all()
+    provider_ids = {row.provider_id for row in rows}
+    providers = {
+        provider.id: provider
+        for provider in await OAuthProvider.filter(id__in=list(provider_ids)).all()
+    } if provider_ids else {}
+    return [
+        {
+            "provider_id": row.provider_id,
+            "provider_name": providers.get(row.provider_id).name
+            if providers.get(row.provider_id)
+            else "未知服务商",
+            "provider_slug": providers.get(row.provider_id).slug
+            if providers.get(row.provider_id)
+            else "",
+            "email": row.email,
+            "created_at": row.created_at,
+        }
+        for row in rows
+    ]

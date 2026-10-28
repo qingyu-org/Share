@@ -19,12 +19,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "file_storage": "local",
     "storage_path": "",
     "storage_limit": 0,
-    "name": "文件快递柜 - FileCodeBox",
-    "description": "开箱即用的文件快传系统",
+    "name": "清羽中转站",
+    "description": "轻量、安全的文件与文本中转站",
+    # 站点图标：支持 http(s) 地址、站内路径或 data:image/*；留空使用默认字母图标。
+    "site_icon": "",
     "notify_title": "系统通知",
     "notify_content": '欢迎使用 FileCodeBox，本程序开源于 <a href="https://github.com/vastsa/FileCodeBox" target="_blank">Github</a> ，欢迎Star和Fork。',
     "page_explain": "请勿上传或分享违法内容。根据《中华人民共和国网络安全法》、《中华人民共和国刑法》、《中华人民共和国治安管理处罚法》等相关规定。 传播或存储违法、违规内容，会受到相关处罚，严重者将承担刑事责任。本站坚决配合相关部门，确保网络内容的安全，和谐，打造绿色网络环境。",
-    "keywords": "FileCodeBox, 文件快递柜, 口令传送箱, 匿名口令分享文本, 文件",
+    "keywords": "清羽中转站, 文件中转, 口令分享, 文件中转站, FileCodeBox",
     "s3_access_key_id": "",
     "s3_secret_access_key": "",
     "s3_bucket_name": "",
@@ -48,6 +50,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "jwt_secret": "",
     "admin_session_expire": ADMIN_SESSION_EXPIRE_DEFAULT,
     "open_upload": 1,
+    # 下载默认免认证；开启后取件也需要登录（与 open_upload 组合成
+    # “登录后上传 / 游客可下载”的常用策略）。
+    "download_require_login": 0,
     "mcp_require_token": 0,
     "upload_size": 1024 * 1024 * 10,
     "allowed_file_types": ["*"],
@@ -88,6 +93,58 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "trusted_proxies": [],
     "chunk_expire_hours": 24,
     "opendal_scheme": "s3",
+
+    # ---------------- 账户 / 认证 ----------------
+    "register_enabled": 0,
+    "password_login_enabled": 1,
+    "email_login_enabled": 1,
+    # 邮箱验证码直接登录（无密码），默认关闭。
+    "email_code_login_enabled": 0,
+    # 注册时是否必须通过邮箱验证码；开启注册时至少要配置 SMTP 或 OAuth。
+    "email_register_verify": 1,
+    "oauth_login_enabled": 0,
+    "oauth_register_enabled": 0,
+    # 第三方账号邮箱与本地账号一致时自动绑定，避免重复注册。
+    "oauth_auto_link_email": 1,
+    "user_session_expire_days": 7,
+    "password_min_length": 8,
+    # 新用户默认有效期（天），0 表示永不过期。
+    "default_user_valid_days": 30,
+    "self_renew_enabled": 1,
+    "renew_days": 30,
+    # 用户有效期上限（天），0 表示不限制。续期不能突破该上限。
+    "max_user_valid_days": 365,
+    # 每日配额默认值：0 表示不限制。
+    "default_daily_upload_bytes": 0,
+    "default_daily_download_bytes": 0,
+    "default_daily_upload_count": 0,
+    "default_daily_download_count": 0,
+    # 审计/访问日志保留天数（游客与登录用户共用）。
+    "log_retention_days": 30,
+
+    # ---------------- SMTP ----------------
+    "smtp_enabled": 0,
+    "smtp_host": "",
+    "smtp_port": 587,
+    "smtp_username": "",
+    "smtp_password": "",
+    "smtp_from": "",
+    "smtp_from_name": "FileCodeBox",
+    "smtp_use_tls": 1,
+    "smtp_use_ssl": 0,
+    "email_code_ttl_seconds": 600,
+    "email_code_cooldown_seconds": 60,
+    "email_code_daily_limit": 10,
+
+    # ---------------- ip2region ----------------
+    "ip2region_enabled": 1,
+    "ip2region_auto_download": 1,
+    # 留空时使用 data/ip2region.xdb
+    "ip2region_xdb_path": "",
+    "ip2region_download_url": (
+        "https://raw.githubusercontent.com/lionsoul2014/ip2region/"
+        "master/data/ip2region.xdb"
+    ),
 }
 
 

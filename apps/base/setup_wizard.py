@@ -41,6 +41,14 @@ def build_public_config() -> dict:
         "expire_style": settings.expire_style,
         "enable_chunk": settings.enable_chunk,
         "open_upload": settings.open_upload,
+        "download_require_login": normalize_public_flag(
+            getattr(settings, "download_require_login", 0)
+        ),
+        "register_enabled": normalize_public_flag(
+            getattr(settings, "register_enabled", 0)
+        ),
+        "icon": getattr(settings, "site_icon", "") or "",
+        "console_url": "/console/",
         "notify_title": settings.notify_title,
         "notify_content": settings.notify_content,
         "show_admin_address": normalize_public_flag(settings.show_admin_addr),
@@ -60,6 +68,12 @@ def build_public_meta() -> dict:
         "features": {
             "chunk_upload": bool(settings.enable_chunk),
             "guest_upload": bool(settings.open_upload),
+            "download_require_login": bool(
+                normalize_public_flag(getattr(settings, "download_require_login", 0))
+            ),
+            "register_enabled": bool(
+                normalize_public_flag(getattr(settings, "register_enabled", 0))
+            ),
             "admin_address_visible": bool(normalize_public_flag(settings.show_admin_addr)),
             "expiration_modes": settings.expire_style,
         },
@@ -219,8 +233,10 @@ def build_setup_page(error: str = "", form: dict | None = None) -> str:
     login_count = html.escape(
         get_form_value(form, "login_count", str(DEFAULT_CONFIG["login_count"]))
     )
+    # 网页初始化默认“仅登录用户可上传”，符合中转站最常用的安全策略；
+    # 通过 API/脚本初始化且未显式传字段时仍保持旧默认（允许游客上传）。
     open_upload_checked = (
-        " checked" if normalize_bool_field(form, "open_upload", True) else ""
+        " checked" if normalize_bool_field(form, "open_upload", False) else ""
     )
     chunk_checked = (
         " checked" if normalize_bool_field(form, "enable_chunk", False) else ""
@@ -615,7 +631,7 @@ def build_setup_success_page() -> str:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="refresh" content="2;url=/#/admin">
+  <meta http-equiv="refresh" content="2;url=/console/">
   <title>初始化完成</title>
   <style>
     body {
@@ -656,8 +672,8 @@ def build_setup_success_page() -> str:
 <body>
   <main>
     <h1>初始化完成</h1>
-    <p>管理员密码已设置，请使用刚才的密码登录后台。</p>
-    <a href="/#/admin">进入后台</a>
+    <p>管理员密码已设置，请使用刚才的密码登录控制台。</p>
+    <a href="/console/">进入控制台</a>
   </main>
 </body>
 </html>"""

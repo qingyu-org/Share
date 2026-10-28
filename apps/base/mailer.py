@@ -40,10 +40,9 @@ def _send_sync(to_email: str, subject: str, text_body: str, html_body: str = "")
 
     if html_body:
         message = MIMEText(html_body, "html", "utf-8")
-        message["Subject"] = Header(subject, "utf-8")
     else:
         message = MIMEText(text_body, "plain", "utf-8")
-        message["Subject"] = Header(subject, "utf-8")
+    message["Subject"] = subject
     message["From"] = formataddr((str(Header(from_name, "utf-8")), from_addr))
     message["To"] = to_email
 

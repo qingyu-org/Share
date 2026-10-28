@@ -319,10 +319,11 @@ async def oauth_start(slug: str, request: Request, mode: str = "login"):
     actor = await resolve_actor(request)
     if mode not in {"login", "bind"}:
         raise HTTPException(400, "OAuth 模式不正确")
-    if mode == "bind" and not actor:
-        raise HTTPException(401, "请先登录后再绑定第三方账号")
-    if mode == "bind" and actor.get("is_admin") and actor.get("user") is None:
-        raise HTTPException(400, "管理员账号不支持绑定第三方登录")
+    if mode == "bind":
+        if not actor:
+            raise HTTPException(401, "请先登录后再绑定第三方账号")
+        if actor.get("is_admin") and actor.get("user") is None:
+            raise HTTPException(400, "管理员账号不支持绑定第三方登录")
     if mode == "login" and not (
         _bool_setting("oauth_login_enabled") or _bool_setting("oauth_register_enabled")
     ):

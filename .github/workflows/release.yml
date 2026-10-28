@@ -1,57 +1,144 @@
-name: Create release
+name: Release
 
+# 手动发布：只需要输入版本号，工作流会：
+#   1. 同步 VERSION / manifest / compose / readme 中的版本号并提交到 master
+#   2. 创建并推送 vX.Y.Z 标签
+#   3. 创建 GitHub Release（自动生成变更说明）
+#   4. 触发 docker-image.yml 构建并推送多架构镜像
+#
+# 之所以用 workflow_dispatch 显式触发镜像构建，而不是依赖 tag push：
+# GitHub 使用 GITHUB_TOKEN 推送的 tag 不会触发其它 workflow。这样也能让
+# 镜像构建失败时在 Actions 页面单独重跑，不影响已创建的 Release。
 on:
-  push:
-    branches:
-      - master
   workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号，例如 2.9.0 或 v2.9.0"
+        required: true
+        type: string
+      prerelease:
+        description: "标记为预发布（不更新 latest 镜像）"
+        required: false
+        default: false
+        type: boolean
+
+run-name: 发布 ${{ inputs.version }}
 
 permissions:
-  actions: write
   contents: write
-  issues: write
-  pull-requests: write
+  actions: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: manual-release
   cancel-in-progress: false
 
 jobs:
-  release-please:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+  release:
+    name: 发布版本
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - name: Create or update release
-        id: release
-        uses: googleapis/release-please-action@v5
+      - name: 检出代码
+        uses: actions/checkout@v4
         with:
-          config-file: release-please-config.json
-          manifest-file: .release-please-manifest.json
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Merge release pull request
-        if: ${{ steps.release.outputs.prs_created == 'true' }}
+      - name: 规范化并校验版本号
+        id: version
+        shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_PR_JSON: ${{ steps.release.outputs.pr }}
+          RAW_VERSION: ${{ inputs.version }}
         run: |
-          RELEASE_PR="$(jq -r '.number' <<< "$RELEASE_PR_JSON")"
-          for attempt in {1..120}; do
-            if gh pr merge "$RELEASE_PR" --squash --delete-branch; then
-              break
-            fi
-            if [[ "$attempt" -eq 120 ]]; then
-              echo "Timed out waiting for release PR #$RELEASE_PR to merge" >&2
-              exit 1
-            fi
-            sleep 10
-          done
-          gh workflow run release.yml --ref master
+          version="${RAW_VERSION#v}"
+          version="${version#V}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "版本号格式不正确：$RAW_VERSION（示例：2.9.0 或 v2.9.0）" >&2
+            exit 1
+          fi
+          tag="v${version}"
+          if git rev-parse "$tag" >/dev/null 2>&1; then
+            echo "标签 $tag 已存在，请使用新的版本号" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "发布版本：$tag"
 
-      - name: Publish release image
-        if: ${{ steps.release.outputs.release_created == 'true' }}
+      - name: 同步版本号
+        shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python - "$VERSION" <<'PY'
+          import json
+          import pathlib
+          import re
+          import sys
+
+          version = sys.argv[1]
+          root = pathlib.Path(".")
+          (root / "VERSION").write_text(version + "\n", encoding="utf-8")
+
+          manifest_path = root / ".release-please-manifest.json"
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          manifest["."] = version
+          manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+          # 只替换带 x-release-please-version 标记的镜像版本，避免误伤文档中的
+          # 其它数字。release-please 历史版本使用同样的标记。
+          pattern = re.compile(r"(image:\s*lanol/filecodebox:)([0-9]+\.[0-9]+\.[0-9]+)(\s*#\s*x-release-please-version)")
+          for name in ("docker-compose.yml", "readme.md", "readme_en.md", "docs/index.md", "docs/en/index.md"):
+              path = root / name
+              if not path.exists():
+                  continue
+              text = path.read_text(encoding="utf-8")
+              text = pattern.sub(rf"\g<1>{version}\g<3>", text)
+              path.write_text(text, encoding="utf-8")
+          PY
+
+      - name: 提交版本变更并创建标签
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add VERSION .release-please-manifest.json docker-compose.yml readme.md readme_en.md docs/index.md docs/en/index.md
+          if git diff --cached --quiet; then
+            echo "版本号已是最新，跳过提交"
+          else
+            git commit -m "chore(release): ${TAG}"
+            git push origin HEAD:master
+          fi
+          git tag -a "$TAG" -m "Release $TAG"
+          git push origin "$TAG"
+
+      - name: 创建 GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ steps.release.outputs.tag_name }}
-        run: gh workflow run docker-image.yml --ref master -f release_tag="$RELEASE_TAG"
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          args=(release create "$TAG" --title "$TAG" --generate-notes --verify-tag)
+          if [[ "$PRERELEASE" == "true" ]]; then
+            args+=(--prerelease)
+          fi
+          gh "${args[@]}"
+
+      - name: 触发多架构镜像构建
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          gh workflow run docker-image.yml --ref master \
+            -f release_tag="$TAG" \
+            -f prerelease="$PRERELEASE"
+          echo "已触发 docker-image.yml，镜像将在 Actions 中构建并推送。"

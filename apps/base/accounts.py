@@ -255,7 +255,7 @@ async def _actor_from_payload(payload: dict, request: Request) -> dict[str, Any]
     ip = get_client_ip(request)
     region = await lookup_async(ip)
     uid = payload.get("uid")
-    if payload.get("is_admin") and (uid in (None, 0, "0")):
+    if payload.get("is_admin") and (uid is None or str(uid) == "0"):
         return {
             "id": ADMIN_USER_ID,
             "user_id": ADMIN_USER_ID,
@@ -269,8 +269,10 @@ async def _actor_from_payload(payload: dict, request: Request) -> dict[str, Any]
             "is_guest": False,
         }
 
+    if uid is None:
+        raise _unauthorized()
     try:
-        uid_int = int(uid)
+        uid_int = int(str(uid))
     except (TypeError, ValueError):
         raise _unauthorized()
     user = await User.filter(id=uid_int).first()
@@ -477,6 +479,8 @@ async def enforce_upload_quota(actor: dict[str, Any] | None, size: int) -> None:
     if not actor or actor.get("is_guest") or actor.get("is_admin"):
         return
     user = actor.get("user")
+    if user is None:
+        return
     if is_user_expired(user):
         raise HTTPException(403, "账号已到期，请续期后再上传")
     usage = await get_or_create_usage(actor["id"])
@@ -492,6 +496,8 @@ async def enforce_download_quota(actor: dict[str, Any] | None, size: int) -> Non
     if not actor or actor.get("is_guest") or actor.get("is_admin"):
         return
     user = actor.get("user")
+    if user is None:
+        return
     if is_user_expired(user):
         raise HTTPException(403, "账号已到期，请续期后再下载")
     usage = await get_or_create_usage(actor["id"])
@@ -1154,17 +1160,16 @@ async def list_user_oauth_accounts(user_id: int) -> list[dict]:
         provider.id: provider
         for provider in await OAuthProvider.filter(id__in=list(provider_ids)).all()
     } if provider_ids else {}
-    return [
-        {
-            "provider_id": row.provider_id,
-            "provider_name": providers.get(row.provider_id).name
-            if providers.get(row.provider_id)
-            else "未知服务商",
-            "provider_slug": providers.get(row.provider_id).slug
-            if providers.get(row.provider_id)
-            else "",
-            "email": row.email,
-            "created_at": row.created_at,
-        }
-        for row in rows
-    ]
+    result = []
+    for row in rows:
+        provider = providers.get(row.provider_id)
+        result.append(
+            {
+                "provider_id": row.provider_id,
+                "provider_name": provider.name if provider else "未知服务商",
+                "provider_slug": provider.slug if provider else "",
+                "email": row.email,
+                "created_at": row.created_at,
+            }
+        )
+    return result

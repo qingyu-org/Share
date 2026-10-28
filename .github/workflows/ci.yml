@@ -40,6 +40,11 @@ jobs:
       - name: Ruff
         run: pipx run ruff==0.16.6 check .
 
+      - name: Check console JavaScript syntax
+        # 控制台是无构建依赖的静态 SPA，用 Node 仅做语法校验，防止发布出
+        # 无法解析的 app.js。
+        run: node --check console/app.js
+
       - name: Mypy ratchet (new type errors are rejected; fix and run
             scripts/mypy_ratchet.py --regenerate to tighten the baseline)
         run: python scripts/mypy_ratchet.py

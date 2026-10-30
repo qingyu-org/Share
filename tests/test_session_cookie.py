@@ -64,6 +64,39 @@ class TestSessionCookie:
         )
         assert allowed.status_code == 200, allowed.text
 
+    async def test_sec_fetch_site_same_origin_wins_over_host_mismatch(
+        self, initialized_client
+    ):
+        """反向代理改写 Host 时，浏览器的 same-origin 标记仍然可信。"""
+        await _login(initialized_client)
+        allowed = await initialized_client.post(
+            "/auth/logout",
+            headers={
+                "Sec-Fetch-Site": "same-origin",
+                "Origin": "https://files.example.com",
+            },
+        )
+        assert allowed.status_code == 200, allowed.text
+
+    async def test_configured_public_url_origin_is_allowed(
+        self, initialized_client
+    ):
+        from apps.base.models import KeyValue
+        from core.settings import settings
+
+        record = await KeyValue.filter(key="settings").first()
+        config = dict(record.value or {})
+        config["public_url"] = "https://files.example.com"
+        record.value = config
+        await record.save()
+        settings.user_config = config
+
+        await _login(initialized_client)
+        allowed = await initialized_client.post(
+            "/auth/logout", headers={"Origin": "https://files.example.com"}
+        )
+        assert allowed.status_code == 200, allowed.text
+
     async def test_bearer_requests_are_not_csrf_checked(self, initialized_client):
         login = await _login(initialized_client)
         token = login.json()["detail"]["token"]

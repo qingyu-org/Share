@@ -133,7 +133,12 @@ async def cookie_csrf_middleware(request, call_next):
         and SESSION_COOKIE in request.cookies
         and not request.headers.get("authorization")
     ):
-        if request.headers.get("sec-fetch-site") == "cross-site":
+        sec_fetch_site = request.headers.get("sec-fetch-site")
+        # 浏览器自动附加、页面无法伪造：same-origin 直接放行，也避免反向
+        # 代理改写了 Host 时把正常控制台请求误判成跨站。
+        if sec_fetch_site == "same-origin":
+            return await call_next(request)
+        if sec_fetch_site == "cross-site":
             return JSONResponse(
                 status_code=403, content={"detail": "跨站请求被拒绝"}
             )
@@ -143,6 +148,9 @@ async def cookie_csrf_middleware(request, call_next):
             forwarded_host = request.headers.get("x-forwarded-host", "")
             if forwarded_host:
                 allowed.add(forwarded_host.split(",")[0].strip())
+            configured = str(getattr(settings, "public_url", "") or "")
+            if configured:
+                allowed.add(urlsplit(configured).netloc)
             if urlsplit(origin).netloc not in allowed:
                 return JSONResponse(
                     status_code=403, content={"detail": "跨站请求被拒绝"}

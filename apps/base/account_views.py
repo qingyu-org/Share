@@ -333,18 +333,28 @@ async def change_password(
     from apps.base.accounts import admin_change_password, change_user_password
     from apps.base.auth import get_admin_session_expire_seconds
 
-    if actor.get("is_admin") and actor.get("user") is None:
-        result = await admin_change_password(data.current_password, data.new_password)
-        expires_in = get_admin_session_expire_seconds()
-    else:
-        user = actor["user"]
-        result = await change_user_password(
-            user, data.current_password, data.new_password
-        )
-        result = {**result, "is_admin": user.role == ROLE_ADMIN}
-        expires_in = user_session_expire_seconds()
+    # 改密接口同样校验当前密码，错误次数并入登录限流，防止被盗会话暴力
+    # 猜测当前密码。
+    ip = ip_limit["login"](request)
+    try:
+        if actor.get("is_admin") and actor.get("user") is None:
+            result = await admin_change_password(
+                data.current_password, data.new_password
+            )
+            expires_in = get_admin_session_expire_seconds()
+        else:
+            user = actor["user"]
+            result = await change_user_password(
+                user, data.current_password, data.new_password
+            )
+            result = {**result, "is_admin": user.role == ROLE_ADMIN}
+            expires_in = user_session_expire_seconds()
+    except HTTPException as exc:
+        if exc.status_code == 400 and str(exc.detail) == "当前密码不正确":
+            ip_limit["login"].add_ip(ip)
+        raise
     if result.get("token"):
-        _set_session_cookie(response, request, result["token"], expires_in)
+        set_session_cookie(response, request, result["token"], expires_in)
     return APIResponse(detail=result)
 
 

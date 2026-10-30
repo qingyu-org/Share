@@ -309,7 +309,7 @@ function renderLogin(params) {
         <form data-form="login" autocomplete="on">
           <div class="field">
             <label for="login-account">用户名 / 邮箱</label>
-            <input class="input" id="login-account" name="account" autocomplete="username" placeholder="管理员可直接输入 admin" required>
+            <input class="input" id="login-account" name="account" autocomplete="username" placeholder="用户名、邮箱或管理员账号" required>
           </div>
           <div class="field">
             <label for="login-password">密码</label>
@@ -1471,6 +1471,16 @@ function adminSystemHtml(overview, ip) {
           <button class="btn btn-primary" type="submit">更新管理员密码</button>
         </form>
       </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h2>管理员账号</h2><p>修改后所有会话立即失效，需要用新账号重新登录</p></div></div>
+      <div class="card-body">
+        <form data-form="admin-username" style="max-width:480px">
+          <div class="field"><label for="admin-username">账号名</label><input class="input" id="admin-username" name="username" value="${e((state.me && state.me.user && state.me.user.username) || '')}" maxlength="32" required autocomplete="username"></div>
+          <div class="field"><label for="admin-username-password">当前密码</label><input class="input" id="admin-username-password" name="current_password" type="password" autocomplete="current-password" required></div>
+          <button class="btn btn-primary" type="submit">更新管理员账号</button>
+        </form>
+      </div>
     </div>`;
 }
 
@@ -1836,6 +1846,20 @@ async function handleForm(kind, form) {
     });
     toast('管理员密码已更新，其他会话已失效', 'success');
     form.reset();
+    return;
+  }
+  if (kind === 'admin-username') {
+    if (!data.username || !data.username.trim()) throw new Error('请填写管理员账号');
+    const result = await api('/admin/username', {
+      method: 'POST',
+      body: { current_password: data.current_password, username: data.username.trim() },
+    });
+    if (result.user) {
+      state.me = { ...(state.me || {}), user: result.user, is_admin: true };
+    }
+    toast('管理员账号已更新，请使用新账号登录', 'success');
+    form.reset();
+    renderRoute();
     return;
   }
   if (kind === 'user-save') {

@@ -6,6 +6,7 @@ from core.security import (
     generate_jwt_secret,
     is_config_initialized,
     is_valid_jwt_secret,
+    normalize_admin_username,
     prepare_security_config,
 )
 from core.settings import DEFAULT_CONFIG, settings
@@ -109,10 +110,12 @@ async def initialize_system(
     admin_password: str,
     site_name: str | None = None,
     setup_options: dict | None = None,
+    admin_username: str = "admin",
 ) -> None:
     password = str(admin_password or "").strip()
     if len(password) < MIN_ADMIN_PASSWORD_LENGTH:
         raise ValueError(f"管理员密码至少需要 {MIN_ADMIN_PASSWORD_LENGTH} 位")
+    normalized_admin_username = normalize_admin_username(admin_username)
 
     async with db_startup_lock():
         config_record = await KeyValue.filter(key="settings").first()
@@ -123,6 +126,17 @@ async def initialize_system(
         if is_config_initialized(current_config):
             raise ValueError("系统已经初始化，请直接登录后台")
 
+        from tortoise import Tortoise
+
+        from apps.base.models import User
+
+        # 单元测试会在未初始化 ORM 的情况下直接调用本函数；真实启动时
+        # Tortoise 已连接，必须做重名检查。
+        if Tortoise._inited and await User.filter(
+            username__iexact=normalized_admin_username
+        ).exists():
+            raise ValueError("该账号名已被普通用户占用")
+
         next_config = dict(current_config)
         for key, value in (setup_options or {}).items():
             if key in SETUP_CONFIG_FIELDS:
@@ -132,6 +146,7 @@ async def initialize_system(
         if normalized_site_name:
             next_config["name"] = normalized_site_name[:80]
 
+        next_config["admin_username"] = normalized_admin_username
         next_config["admin_token"] = hash_password(password)
         if not is_valid_jwt_secret(next_config.get("jwt_secret")):
             next_config["jwt_secret"] = generate_jwt_secret()

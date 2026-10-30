@@ -1,6 +1,7 @@
 import copy
 import ipaddress
 import os
+import re
 import secrets
 import socket
 from dataclasses import dataclass
@@ -11,7 +12,8 @@ from core.utils import hash_password, is_password_hashed, verify_password
 
 
 JWT_SECRET_MIN_LENGTH = 32
-INTERNAL_CONFIG_KEYS = {"jwt_secret"}
+# admin_username 通过专用接口修改（需要校验重复与密码），不走通用配置写入。
+INTERNAL_CONFIG_KEYS = {"jwt_secret", "admin_username"}
 LEGACY_DEFAULT_ADMIN_TOKEN = "FileCodeBox" + "2023"
 
 
@@ -124,6 +126,22 @@ def _endpoint_host_is_denied(host: str) -> bool:
         if _endpoint_ip_is_denied(str(info[4][0])):
             return True
     return False
+
+
+ADMIN_USERNAME_RE = re.compile(r"^[A-Za-z0-9_\-一-龥]{2,32}$")
+
+
+def normalize_admin_username(value: Any) -> str:
+    """管理员账号名：与普通用户名同一字符集，但不套用保留字列表。
+
+    管理员不在 app_users 表中，保留字（admin/root 等）对它是合法的。
+    """
+    username = str(value or "").strip()
+    if not ADMIN_USERNAME_RE.match(username):
+        raise ValueError(
+            "管理员账号需为 2-32 位字母、数字、下划线、连字符或中文"
+        )
+    return username
 
 
 def normalize_public_url(value: Any) -> str:

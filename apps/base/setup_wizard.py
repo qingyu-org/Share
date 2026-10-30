@@ -210,6 +210,9 @@ def build_setup_page(error: str = "", form: dict | None = None) -> str:
     escaped_site_name = html.escape(
         get_form_value(form, "site_name", DEFAULT_CONFIG["name"])
     )
+    escaped_admin_username = html.escape(
+        get_form_value(form, "admin_username", DEFAULT_CONFIG["admin_username"])
+    )
     escaped_allowed_types = html.escape(get_form_value(form, "allowed_file_types", "*"))
     upload_size_value = html.escape(get_form_value(form, "upload_size_value", "10"))
     upload_size_unit = get_form_value(form, "upload_size_unit", "MB").upper()
@@ -511,6 +514,32 @@ def build_setup_page(error: str = "", form: dict | None = None) -> str:
       font-weight: 650;
       white-space: nowrap;
     }}
+    .advanced {{
+      margin-top: 12px;
+      padding: 0 14px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: rgba(255, 255, 255, .6);
+    }}
+    .advanced summary {{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 2px;
+      font-size: 13px;
+      font-weight: 650;
+      color: #52525b;
+      cursor: pointer;
+      list-style: none;
+    }}
+    .advanced summary::-webkit-details-marker {{ display: none; }}
+    .advanced summary::after {{
+      content: "展开";
+      font-weight: 500;
+      color: var(--muted);
+    }}
+    .advanced[open] summary::after {{ content: "收起"; }}
+    .advanced .panel-grid {{ padding-bottom: 14px; }}
     @media (max-width: 640px) {{
       body {{ padding: 10px; }}
       main {{ padding: 10px; }}
@@ -531,7 +560,7 @@ def build_setup_page(error: str = "", form: dict | None = None) -> str:
         <div class="brand-mark">清</div>
         <div>
           <h1>初始化 {escaped_site_name}</h1>
-          <p>首次配置管理员密码、上传限制和取件策略，后续可在后台调整。</p>
+          <p>设置管理员账号与密码即可开始；上传限制、取件策略等可稍后在后台调整。</p>
         </div>
       </div>
       <span class="badge">首次配置向导</span>
@@ -544,13 +573,21 @@ def build_setup_page(error: str = "", form: dict | None = None) -> str:
           <label for="site_name">站点名称</label>
           <input id="site_name" name="site_name" maxlength="80" value="{escaped_site_name}" placeholder="文件快递柜 - FileCodeBox">
 
+          <label for="admin_username">管理员账号</label>
+          <input id="admin_username" name="admin_username" maxlength="32" value="{escaped_admin_username}" placeholder="admin" required autocomplete="username">
+          <p class="help">登录控制台时使用，可稍后在「系统与 IP 库」中修改</p>
+
           <label for="admin_password">管理员密码</label>
-          <input id="admin_password" name="admin_password" type="password" minlength="8" required autofocus>
+          <input id="admin_password" name="admin_password" type="password" minlength="8" required autofocus autocomplete="new-password">
 
           <label for="confirm_password">确认管理员密码</label>
-          <input id="confirm_password" name="confirm_password" type="password" minlength="8" required>
+          <input id="confirm_password" name="confirm_password" type="password" minlength="8" required autocomplete="new-password">
         </section>
+      </div>
 
+      <details class="advanced">
+        <summary>高级设置（可稍后在后台修改）</summary>
+        <div class="panel-grid">
         <section class="panel">
           <div class="panel-title">上传设置</div>
           <label for="upload_size_value">单文件大小限制</label>
@@ -617,7 +654,8 @@ def build_setup_page(error: str = "", form: dict | None = None) -> str:
           <input id="allowed_file_types" name="allowed_file_types" value="{escaped_allowed_types}" placeholder="* 或 .zip, image/*">
           </div>
         </section>
-      </div>
+        </div>
+      </details>
       <button type="submit">完成初始化</button>
     </form>
   </main>

@@ -227,6 +227,19 @@ def _user_item(user: User) -> dict[str, Any]:
     return data
 
 
+async def _actor_for_log(request: Request) -> dict[str, Any]:
+    """审计日志的操作者：环境管理员用配置的账号名，数据库管理员带 user_id。"""
+    from apps.base.accounts import resolve_actor
+
+    actor = await resolve_actor(request)
+    if not actor:
+        return {"username": "admin"}
+    return {
+        "username": actor.get("username") or "admin",
+        "user_id": actor.get("user_id"),
+    }
+
+
 def _parse_datetime(value: str | None) -> Optional[datetime.datetime]:
     if value is None:
         return None
@@ -446,7 +459,7 @@ async def admin_create_user(data: AdminUserCreate, request: Request):
     )
     await write_log(
         "admin_user_create",
-        actor={"username": "admin"},
+        actor=await _actor_for_log(request),
         request=request,
         detail=f"创建用户 {user.username} (id={user.id})",
     )
@@ -540,7 +553,7 @@ async def admin_update_user(
         user = await User.get(id=user_id)
     await write_log(
         "admin_user_update",
-        actor={"username": "admin"},
+        actor=await _actor_for_log(request),
         request=request,
         detail=f"更新用户 {user.username}: {sorted(update.keys())}",
     )
@@ -560,7 +573,7 @@ async def admin_delete_user(user_id: int, request: Request):
     await User.filter(id=user_id).delete()
     await write_log(
         "admin_user_delete",
-        actor={"username": "admin"},
+        actor=await _actor_for_log(request),
         request=request,
         detail=f"删除用户 {username} (id={user_id})",
     )
@@ -585,7 +598,7 @@ async def admin_reset_password(
     )
     await write_log(
         "admin_password_reset",
-        actor={"username": "admin"},
+        actor=await _actor_for_log(request),
         request=request,
         detail=f"重置用户 {user.username} 的密码",
     )
@@ -600,7 +613,7 @@ async def admin_unlock_user(user_id: int, request: Request):
     await User.filter(id=user_id).update(failed_login_count=0, locked_until=None)
     await write_log(
         "admin_user_unlock",
-        actor={"username": "admin"},
+        actor=await _actor_for_log(request),
         request=request,
         detail=f"解除用户 {user.username} 的登录锁定",
     )
@@ -622,7 +635,7 @@ async def admin_renew_user(user_id: int, data: RenewRequest, request: Request):
     await User.filter(id=user_id).update(expire_at=new_expire)
     await write_log(
         "admin_user_renew",
-        actor={"username": "admin"},
+        actor=await _actor_for_log(request),
         request=request,
         detail=f"用户 {user.username} 续期至 {new_expire.isoformat()}",
     )
@@ -637,7 +650,7 @@ async def admin_force_logout(user_id: int, request: Request):
     await User.filter(id=user_id).update(token_version=(user.token_version or 0) + 1)
     await write_log(
         "admin_user_logout",
-        actor={"username": "admin"},
+        actor=await _actor_for_log(request),
         request=request,
         detail=f"强制用户 {user.username} 下线",
     )
@@ -865,7 +878,7 @@ async def update_auth_settings(data: AuthSettingsUpdate, request: Request):
     await refresh_settings(force=True)
     await write_log(
         "admin_auth_settings",
-        actor={"username": "admin"},
+        actor=await _actor_for_log(request),
         request=request,
         detail=f"更新认证设置: {sorted(next_values.keys())}",
     )
@@ -946,7 +959,7 @@ async def create_oauth_provider(data: ProviderData, request: Request):
     )
     await write_log(
         "admin_oauth_provider",
-        actor={"username": "admin"},
+        actor=await _actor_for_log(request),
         request=request,
         detail=f"新增 OAuth 服务商 {provider.slug}",
     )
@@ -985,7 +998,7 @@ async def update_oauth_provider(
     provider = await OAuthProvider.get(id=provider_id)
     await write_log(
         "admin_oauth_provider",
-        actor={"username": "admin"},
+        actor=await _actor_for_log(request),
         request=request,
         detail=f"更新 OAuth 服务商 {provider.slug}",
     )
@@ -1015,7 +1028,7 @@ async def delete_oauth_provider(provider_id: int, request: Request):
     await OAuthProvider.filter(id=provider_id).delete()
     await write_log(
         "admin_oauth_provider",
-        actor={"username": "admin"},
+        actor=await _actor_for_log(request),
         request=request,
         detail=f"删除 OAuth 服务商 {provider.slug}",
     )

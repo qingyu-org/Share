@@ -27,6 +27,12 @@
 }
 
 * { box-sizing: border-box; }
+/* 图标基线尺寸：未显式传 size 的 icon() 不会再撑成浏览器默认的 300×150。 */
+svg { width: 16px; height: 16px; flex: 0 0 auto; }
+.btn svg { width: 16px; height: 16px; }
+.btn-sm svg { width: 15px; height: 15px; }
+.icon-btn svg { width: 18px; height: 18px; }
+.mode-switch button svg { width: 15px; height: 15px; }
 html, body { margin: 0; padding: 0; }
 body {
   min-height: 100vh;

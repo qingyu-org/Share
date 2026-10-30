@@ -85,6 +85,40 @@ class TestAuthEndpointRateLimits:
         )
         assert blocked.status_code == 423, blocked.text
 
+    async def test_password_change_attempts_share_the_login_budget(
+        self, initialized_client
+    ):
+        from tests.conftest import TEST_ADMIN_PASSWORD
+
+        login = await initialized_client.post(
+            "/auth/login",
+            json={"account": "admin", "password": TEST_ADMIN_PASSWORD},
+        )
+        assert login.status_code == 200, login.text
+        token = login.json()["detail"]["token"]
+        headers = {"Authorization": f"Bearer {token}"}
+
+        for _ in range(5):
+            response = await initialized_client.post(
+                "/auth/password",
+                json={
+                    "current_password": "{{SECRET_wrongpass}}",
+                    "new_password": "{{SECRET_newpass99}}",
+                },
+                headers=headers,
+            )
+            assert response.status_code == 400, response.text
+
+        blocked = await initialized_client.post(
+            "/auth/password",
+            json={
+                "current_password": "{{SECRET_wrongpass}}",
+                "new_password": "{{SECRET_newpass99}}",
+            },
+            headers=headers,
+        )
+        assert blocked.status_code == 423, blocked.text
+
     async def test_limits_do_not_leak_between_endpoints(self, initialized_client):
         for _ in range(5):
             await initialized_client.post(

@@ -8,7 +8,7 @@ from tortoise import Tortoise
 from core.database import execute_migrations
 from tests.helpers import MEMORY_DB_CONFIG, close_db
 
-EXPECTED = [f"migrations_{i:03d}.py" for i in range(1, 11)]
+EXPECTED = [f"migrations_{i:03d}.py" for i in range(1, 12)]
 
 
 @pytest.fixture
@@ -108,7 +108,12 @@ class TestMigrationRunner:
             row["name"]
             for row in await conn.execute_query_dict("PRAGMA table_info(app_users)")
         }
-        assert {"failed_login_count", "locked_until"} <= user_columns
+        assert {
+            "failed_login_count",
+            "locked_until",
+            "download_bytes_limit",
+            "storage_bytes_limit",
+        } <= user_columns
 
     async def test_failure_propagates_and_halts(self, fresh_db, monkeypatch):
         """迁移执行失败必须向上抛（启动失败可见），不能静默吞掉。"""

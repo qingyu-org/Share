@@ -14,7 +14,7 @@ The new admin console is located at `/console/`. Access method:
 
 1. On first run, set the admin password on the setup page
 2. Visit `http://your-domain.com/console/` in your browser
-3. Sign in with account `admin` and the password you set during setup
+3. Sign in with the admin account you set during setup (defaults to `admin`)
 4. Switch between **Admin** and **User** from the top-left
 
 The legacy `/#/admin` entry still works, but new features are only available under `/console/`.

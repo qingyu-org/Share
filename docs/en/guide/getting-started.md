@@ -36,10 +36,10 @@ The named volume persists configuration and uploaded files across container upgr
 FileCodeBox has no default account or password. On first start:
 
 1. Open `http://localhost:12345/setup`
-2. Set the admin password (at least 8 characters) and site name, and choose the guest upload/download policy
+2. Set the admin account name (defaults to `admin`), password (at least 8 characters) and site name
 3. You are redirected to `http://localhost:12345/console/`
 
-Sign in with account `admin` and the password you just set. Create regular users under **Users**, or enable registration. There is no built-in password recovery; deleting `data/filecodebox.db` re-initializes the instance and loses accounts and shares.
+Sign in with the admin account you set during setup (defaults to `admin`) and that password. Create regular users under **Users**, or enable registration. There is no built-in password recovery; deleting `data/filecodebox.db` re-initializes the instance and loses accounts and shares.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -101,7 +101,7 @@ Behind a reverse proxy, pass `Host` and `X-Forwarded-Proto`, and set `FORWARDED_
 
 4. Admin Panel
    - Open `http://localhost:12345/setup` on first run and set the admin password
-   - Visit `http://localhost:12345/console/` and sign in with account `admin` and that password
+   - Visit `http://localhost:12345/console/` and sign in with the admin account you set during setup
    - Admins can switch between **Admin** and **User** from the top-left; regular users only see the user interface
    - Create users under **Users**, and adjust registration, quotas and upload/download policy under **Auth & Site**
 

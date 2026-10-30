@@ -2,6 +2,15 @@
 
 The unified console is available at `/console/`. Admins and regular users share one interface; admins can switch between **Admin** and **User** from the top-left corner.
 
+First-run setup only asks for the admin account name, password and site name; upload and retrieval policies start with safe defaults and can be changed later in the console.
+
+## Admin account
+
+- Set the admin account name (default `admin`) and password on the setup page. The admin is not stored in the regular user table.
+- Rename it under **Admin → System & IP database → Admin account**. Renaming requires the current password and rotates the JWT secret, invalidating every session.
+- Regular users cannot register a name equal to the admin account.
+- There is no password recovery: deleting `data/filecodebox.db` re-initializes the instance and loses accounts and shares.
+
 ## Recommended policy
 
 The recommended combination is **login required to upload, guest downloads allowed**:
@@ -21,11 +30,11 @@ Users can view daily and lifetime upload/download traffic and counts, held files
 The admin console includes:
 
 - Overview: users, files, today's uploads/downloads, guest traffic, top regions, recent activity.
-- User management: create, edit, disable, renew, reset password, force logout, delete, per-user daily quota overrides.
+- User management: create, edit, disable, renew, reset password, force logout, unlock, delete, per-user daily/lifetime/storage quota overrides.
 - Files and audit logs with IP/region filtering.
-- Auth & site settings: branding, public site URL, login methods, SMTP, default quotas, renewal policy, log retention, ip2region.
+- Auth & site settings: branding, public site URL, login methods, SMTP, global quota defaults, max retrieval count per share, renewal policy, log retention, ip2region.
 - OAuth2 providers (authorization code flow) for your own SSO.
-- System page: storage, ip2region status/update, admin password.
+- System page: storage, ip2region status/update, admin password and account name.
 
 ## Registration requirements
 
@@ -57,6 +66,18 @@ User-level quota values mean:
 - `>0`: explicit limit.
 
 Daily usage is counted per natural day (UTC+8). Expired accounts can still sign in to view the console and renew, but uploads/downloads are rejected.
+
+Quotas come in three layers:
+
+| Quota | Scope | Notes |
+|-------|-------|-------|
+| Daily upload/download bytes and counts | Resets daily | Guards against daily abuse |
+| Lifetime download bytes `download_bytes_limit` | Cumulative | Once reached, the account cannot download anything |
+| Storage `storage_bytes_limit` | Currently held files | Checked against the total size already held before upload |
+
+Admins set global defaults under **Auth & Site** and override per user in the edit dialog; empty follows the global default, `0` means unlimited.
+
+Count-based expiry (`count`) is also capped by the global `max_expire_count` (default 1000); larger values are rejected with 400 so a share cannot silently become permanent. Time-based shares remain limited by `max_save_seconds` (7 days by default when unset).
 
 ## Security
 

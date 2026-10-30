@@ -180,7 +180,7 @@ python main.py
 
 ### Admin Panel
 1. Visit `/console/`
-2. Sign in with account `admin` and the password set during setup
+2. Sign in with the admin account set during setup (defaults to `admin`)
 3. Switch between **Admin** and **User** from the top-left to manage users, files and settings
 
 ## 🛠 Development Guide

@@ -5,7 +5,7 @@ import datetime
 import re
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 from tortoise.expressions import Q
 from tortoise.functions import Count, Sum
@@ -17,8 +17,10 @@ from apps.base.accounts import (
     ROLE_USER,
     STATUS_ACTIVE,
     STATUS_DISABLED,
+    change_admin_username as change_username,
     serialize_provider,
     serialize_user,
+    set_session_cookie,
     validate_password,
     validate_username,
     write_log,
@@ -178,6 +180,11 @@ class RenewRequest(BaseModel):
 
 class AuthSettingsUpdate(BaseModel):
     values: dict[str, Any]
+
+
+class AdminUsernameRequest(BaseModel):
+    current_password: str
+    username: str
 
 
 class ProviderData(BaseModel):
@@ -980,6 +987,34 @@ async def delete_oauth_provider(provider_id: int, request: Request):
         detail=f"删除 OAuth 服务商 {provider.slug}",
     )
     return APIResponse(detail={"ok": True})
+
+
+# ============================================================================
+# 管理员账号
+# ============================================================================
+
+
+@admin_account_api.post("/username")
+async def update_admin_username(
+    data: AdminUsernameRequest, request: Request, response: Response
+):
+    from apps.base.auth import get_admin_session_expire_seconds
+    from apps.base.utils import ip_limit
+
+    ip = ip_limit["login"](request)
+    try:
+        result = await change_username(
+            data.current_password, data.username, request
+        )
+    except HTTPException as exc:
+        if exc.status_code == 400 and str(exc.detail) == "当前密码不正确":
+            ip_limit["login"].add_ip(ip)
+        raise
+    if result.get("token"):
+        set_session_cookie(
+            response, request, result["token"], get_admin_session_expire_seconds()
+        )
+    return APIResponse(detail=result)
 
 
 # ============================================================================

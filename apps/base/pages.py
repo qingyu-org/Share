@@ -73,6 +73,7 @@ async def setup_submit(request: Request):
     admin_password = str(data.get("admin_password") or "")
     confirm_password = str(data.get("confirm_password") or "")
     site_name = str(data.get("site_name") or "")
+    admin_username = str(data.get("admin_username") or "admin")
 
     if admin_password != confirm_password:
         return setup_response(build_setup_page("两次输入的管理员密码不一致", data), 400)
@@ -83,6 +84,7 @@ async def setup_submit(request: Request):
             admin_password=admin_password,
             site_name=site_name,
             setup_options=setup_options,
+            admin_username=admin_username,
         )
     except ValueError as exc:
         return setup_response(build_setup_page(str(exc), data), 400)

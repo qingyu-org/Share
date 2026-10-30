@@ -50,6 +50,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "webdav_root_path": "filebox_storage",
     "webdav_proxy": 0,
     "admin_token": "",
+    # 初始化时设置的管理员账号名；管理员不在 app_users 表中。
+    "admin_username": "admin",
     "jwt_secret": "",
     "admin_session_expire": ADMIN_SESSION_EXPIRE_DEFAULT,
     "open_upload": 1,

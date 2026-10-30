@@ -13,8 +13,9 @@ import re
 import secrets
 from typing import Any, Optional
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Response
 from tortoise.expressions import F
+from tortoise.functions import Sum
 
 from apps.base.dependencies import get_client_ip
 from apps.base.ip_region import lookup_async
@@ -38,6 +39,7 @@ from apps.base.models import (
 )
 from apps.base.auth import create_token, verify_token
 from core.logger import logger
+from core.security import normalize_admin_username
 from core.settings import settings
 from core.utils import get_now, hash_password, verify_password
 
@@ -47,9 +49,35 @@ STATUS_ACTIVE = "active"
 STATUS_DISABLED = "disabled"
 
 ADMIN_USER_ID = 0
-ADMIN_USERNAME = "admin"
+ADMIN_USERNAME = "admin"  # 兼容旧引用；运行时以 admin_username() 为准
 # 控制台会话 Cookie：HttpOnly + SameSite=Lax，脚本不可读。
 SESSION_COOKIE = "fcb_session"
+
+
+def request_is_https(request: Request) -> bool:
+    if request.url.scheme == "https":
+        return True
+    forwarded = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip()
+    return forwarded == "https"
+
+
+def set_session_cookie(
+    response: Response, request: Request, token: str, max_age: int
+) -> None:
+    """登录态写入 HttpOnly Cookie，前端 JS 拿不到 token。"""
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=max(1, int(max_age)),
+        httponly=True,
+        samesite="lax",
+        secure=request_is_https(request),
+        path="/",
+    )
+
+
+def clear_session_cookie(response: Response) -> None:
+    response.delete_cookie(SESSION_COOKIE, path="/")
 RESERVED_USERNAMES = {"admin", "administrator", "root", "system", "support", "guest", "游客"}
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_\-一-龥]{2,32}$")
 MAX_TOKEN_VERSION = 1_000_000_000
@@ -118,12 +146,25 @@ def is_user_expired(user: User, now: Optional[datetime.datetime] = None) -> bool
 
 
 def display_name(user: User | None) -> str:
-    return user.username if user else ADMIN_USERNAME
+    return user.username if user else admin_username()
 
 
 # ============================================================================
 # 密码 / 用户序列化
 # ============================================================================
+
+
+def admin_username() -> str:
+    """当前管理员账号名（初始化时设置，可在控制台修改）。"""
+    value = str(getattr(settings, "admin_username", "") or "").strip()
+    return value or ADMIN_USERNAME
+
+
+def validate_admin_username(username: str) -> str:
+    try:
+        return normalize_admin_username(username)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
 
 def validate_username(username: str) -> str:
@@ -132,6 +173,8 @@ def validate_username(username: str) -> str:
         raise HTTPException(400, "用户名需为 2-32 位字母、数字、下划线、连字符或中文")
     if username.lower() in RESERVED_USERNAMES:
         raise HTTPException(400, "该用户名已被系统保留")
+    if username.lower() == admin_username().lower():
+        raise HTTPException(400, "该用户名已被管理员使用")
     return username
 
 
@@ -190,7 +233,7 @@ def serialize_user(user: User, *, include_admin_fields: bool = False) -> dict[st
 def admin_public_account() -> dict[str, Any]:
     return {
         "id": ADMIN_USER_ID,
-        "username": ADMIN_USERNAME,
+        "username": admin_username(),
         "email": None,
         "role": ROLE_ADMIN,
         "status": STATUS_ACTIVE,
@@ -238,7 +281,7 @@ def create_admin_token(expires_in: Optional[int] = None) -> str:
 
     return create_token(
         {
-            "sub": ADMIN_USERNAME,
+            "sub": admin_username(),
             "uid": ADMIN_USER_ID,
             "role": ROLE_ADMIN,
             "ver": 0,
@@ -271,7 +314,7 @@ async def _actor_from_payload(payload: dict, request: Request) -> dict[str, Any]
         return {
             "id": ADMIN_USER_ID,
             "user_id": ADMIN_USER_ID,
-            "username": ADMIN_USERNAME,
+            "username": admin_username(),
             "role": ROLE_ADMIN,
             "is_admin": True,
             "user": None,
@@ -685,7 +728,7 @@ def _token_response(user: User | None, token: str, expires_in: int) -> dict[str,
 
 
 def _looks_like_admin_account(account: str) -> bool:
-    return account.strip().lower() in {"", ADMIN_USERNAME, "administrator"}
+    return bool(account.strip()) and account.strip().lower() == admin_username().lower()
 
 
 async def verify_admin_password(password: str) -> bool:
@@ -747,7 +790,7 @@ async def login_with_password(
         token = create_admin_token(expires_in=expires_in)
         await write_log(
             "login",
-            actor={"username": ADMIN_USERNAME, "ip": get_client_ip(request)},
+            actor={"username": admin_username(), "ip": get_client_ip(request)},
             request=request,
             detail="管理员登录",
         )
@@ -787,8 +830,7 @@ async def login_with_password(
         await User.filter(id=user.id).update(
             failed_login_count=0, locked_until=None
         )
-        user.failed_login_count = 0
-        user.locked_until = None
+        user = await User.get(id=user.id)
     if record_ip:
         ip = get_client_ip(request)
         await User.filter(id=user.id).update(
@@ -969,6 +1011,47 @@ async def admin_change_password(current_password: str, new_password: str) -> dic
     settings.admin_token = stored["admin_token"]
     settings.jwt_secret = stored["jwt_secret"]
     token = create_admin_token()
+    return {"token": token, "user": admin_public_account()}
+
+
+async def change_admin_username(
+    current_password: str, new_username: str, request: Request | None = None
+) -> dict:
+    """修改管理员账号名；需要当前密码确认。
+
+    改名后轮换 JWT 密钥，所有旧会话（包括其他设备）立即失效，并返回新
+    token 供当前浏览器续用。
+    """
+    if not await verify_admin_password(current_password):
+        raise HTTPException(400, "当前密码不正确")
+    username = validate_admin_username(new_username)
+    if username.lower() == admin_username().lower():
+        return {"token": None, "user": admin_public_account()}
+    existing = await User.filter(username__iexact=username).first()
+    if existing:
+        raise HTTPException(409, "该账号名已被普通用户占用")
+
+    from core.security import generate_jwt_secret
+
+    from apps.admin.config_service import keyvalue_write_lock
+
+    async with keyvalue_write_lock:
+        record = await KeyValue.filter(key="settings").first()
+        if not record:
+            raise HTTPException(500, "系统配置不存在")
+        stored = dict(record.value or {})
+        stored["admin_username"] = username
+        stored["jwt_secret"] = generate_jwt_secret()
+        record.value = stored
+        await record.save()
+    settings.admin_username = username
+    settings.jwt_secret = stored["jwt_secret"]
+    token = create_admin_token()
+    await write_log(
+        "admin_username_change",
+        request=request,
+        detail=f"管理员账号改为 {username}",
+    )
     return {"token": token, "user": admin_public_account()}
 
 
@@ -1206,7 +1289,11 @@ async def find_or_create_oauth_user(
         base = f"oauth_{base}"
     username = base
     suffix = 0
-    while await User.filter(username=username).exists() or username.lower() in RESERVED_USERNAMES:
+    while (
+        await User.filter(username=username).exists()
+        or username.lower() in RESERVED_USERNAMES
+        or username.lower() == admin_username().lower()
+    ):
         suffix += 1
         username = f"{base[:24]}_{suffix}"
     if normalized_email and await User.filter(email=normalized_email).exists():

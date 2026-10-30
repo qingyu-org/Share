@@ -71,6 +71,16 @@ class TestRenameAdmin:
         assert me.status_code == 200
         assert me.json()["detail"]["user"]["username"] == "owner"
 
+        # 管理操作可以用 kind=admin 统一筛选。
+        new_token = response.json()["detail"]["token"]
+        logs = await initialized_client.get(
+            "/admin/logs",
+            params={"kind": "admin"},
+            headers={"Authorization": f"Bearer {new_token}"},
+        )
+        assert logs.status_code == 200, logs.text
+        assert logs.json()["detail"]["total"] >= 1
+
     async def test_rename_rejects_a_name_used_by_a_user(self, initialized_client):
         token = await _admin_token(initialized_client)
         created = await initialized_client.post(

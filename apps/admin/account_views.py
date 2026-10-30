@@ -673,7 +673,10 @@ async def admin_logs(
 ):
     page, size = _page(page, size)
     query = AccessLog.all()
-    if kind:
+    if kind == "admin":
+        # 管理操作统一以 admin_ 前缀记录，日志页用「管理操作」一次筛出。
+        query = query.filter(kind__startswith="admin_")
+    elif kind:
         query = query.filter(kind=kind)
     if user_id:
         try:

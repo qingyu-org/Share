@@ -1,6 +1,8 @@
 version: "3"
 services:
   file-code-box:
+    # 用本仓库代码运行时：docker build -t filecodebox:local . 后把 image 改成
+    # filecodebox:local，或直接把这一行换成 build: .
     image: lanol/filecodebox:2.9.0 # x-release-please-version
     volumes:
       - fcb-data:/app/data:rw

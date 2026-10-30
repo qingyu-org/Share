@@ -66,6 +66,22 @@ def get_client_ip(request: Request) -> str:
     return client_host
 
 
+def rate_limit_key(ip: str) -> str:
+    """限流计数的 key。
+
+    IPv6 终端通常整段 /64 都属于同一用户；如果按完整地址计数，攻击者在
+    自己的 /64 内轮换地址即可无限绕过限制，因此统一归并到 /64 前缀。
+    IPv4 与无法解析的值保持原样。
+    """
+    try:
+        address = ip_address(ip)
+    except ValueError:
+        return ip
+    if address.version == 6:
+        return str(ip_network(f"{address}/64", strict=False))
+    return str(address)
+
+
 class _IPRecord(TypedDict):
     count: int
     last_seen: float
@@ -95,6 +111,7 @@ class IPRateLimit:
         return float(self.minutes) * 60
 
     def check_ip(self, ip: str) -> bool:
+        ip = rate_limit_key(ip)
         record = self.ips.get(ip)
         if record is None:
             return True
@@ -105,6 +122,7 @@ class IPRateLimit:
         return True
 
     def add_ip(self, ip: str) -> int:
+        ip = rate_limit_key(ip)
         now = time.monotonic()
         record = self.ips.get(ip)
         if record is None:

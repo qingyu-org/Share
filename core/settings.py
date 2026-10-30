@@ -124,6 +124,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "default_daily_download_bytes": 0,
     "default_daily_upload_count": 0,
     "default_daily_download_count": 0,
+    # 单用户累计（非每日）限制：0 表示不限制。
+    # download_bytes_limit 限制该用户一生能下载的总流量；
+    # storage_bytes_limit 限制该用户当前持有文件的总大小。
+    "default_download_bytes_limit": 0,
+    "default_storage_bytes_limit": 0,
+    # 次数式过期单次允许的最大取件次数，防止填超大值变相永久保存。
+    "max_expire_count": 1000,
     # 审计/访问日志保留天数（游客与登录用户共用）。
     "log_retention_days": 30,
 

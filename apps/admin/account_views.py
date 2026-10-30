@@ -66,6 +66,9 @@ AUTH_SETTING_KEYS = {
     "default_daily_download_bytes",
     "default_daily_upload_count",
     "default_daily_download_count",
+    "default_download_bytes_limit",
+    "default_storage_bytes_limit",
+    "max_expire_count",
     "log_retention_days",
     "smtp_enabled",
     "smtp_host",
@@ -106,6 +109,9 @@ INT_SETTING_KEYS = {
     "default_daily_download_bytes",
     "default_daily_upload_count",
     "default_daily_download_count",
+    "default_download_bytes_limit",
+    "default_storage_bytes_limit",
+    "max_expire_count",
     "log_retention_days",
     "smtp_enabled",
     "smtp_port",
@@ -153,6 +159,8 @@ class AdminUserCreate(BaseModel):
     daily_download_bytes: Optional[int] = None
     daily_upload_count: Optional[int] = None
     daily_download_count: Optional[int] = None
+    download_bytes_limit: Optional[int] = None
+    storage_bytes_limit: Optional[int] = None
 
 
 class AdminUserUpdate(BaseModel):
@@ -167,6 +175,8 @@ class AdminUserUpdate(BaseModel):
     daily_download_bytes: Optional[int] = None
     daily_upload_count: Optional[int] = None
     daily_download_count: Optional[int] = None
+    download_bytes_limit: Optional[int] = None
+    storage_bytes_limit: Optional[int] = None
 
 
 class ResetPasswordRequest(BaseModel):
@@ -426,6 +436,12 @@ async def admin_create_user(data: AdminUserCreate, request: Request):
         daily_download_bytes=_apply_quota(data.daily_download_bytes, "每日下载流量"),
         daily_upload_count=_apply_quota(data.daily_upload_count, "每日上传次数"),
         daily_download_count=_apply_quota(data.daily_download_count, "每日下载次数"),
+        download_bytes_limit=_apply_quota(
+            data.download_bytes_limit, "累计下载流量"
+        ),
+        storage_bytes_limit=_apply_quota(
+            data.storage_bytes_limit, "存储空间"
+        ),
     )
     await write_log(
         "admin_user_create",
@@ -493,14 +509,16 @@ async def admin_update_user(
         current_expire = _aware(user.expire_at)
         base = current_expire if current_expire and current_expire > now else now
         update["expire_at"] = base + datetime.timedelta(days=days)
-    for key in (
-        "daily_upload_bytes",
-        "daily_download_bytes",
-        "daily_upload_count",
-        "daily_download_count",
+    for key, label in (
+        ("daily_upload_bytes", "每日上传流量"),
+        ("daily_download_bytes", "每日下载流量"),
+        ("daily_upload_count", "每日上传次数"),
+        ("daily_download_count", "每日下载次数"),
+        ("download_bytes_limit", "累计下载流量"),
+        ("storage_bytes_limit", "存储空间"),
     ):
         if key in fields:
-            update[key] = _apply_quota(getattr(data, key), key)
+            update[key] = _apply_quota(getattr(data, key), label)
 
     # 禁用/改角色时强制旧会话失效，避免权限变更后仍可继续使用。
     if update.get("status") == STATUS_DISABLED or (
@@ -760,6 +778,7 @@ def _coerce_auth_settings(values: dict[str, Any]) -> dict[str, Any]:
         "email_code_ttl_seconds": (60, 3600),
         "email_code_cooldown_seconds": (0, 3600),
         "email_code_daily_limit": (1, 1000),
+        "max_expire_count": (1, 100000),
     }
     for key, (low, high) in checks.items():
         if key in next_values and not low <= next_values[key] <= high:
@@ -769,6 +788,8 @@ def _coerce_auth_settings(values: dict[str, Any]) -> dict[str, Any]:
         "default_daily_download_bytes",
         "default_daily_upload_count",
         "default_daily_download_count",
+        "default_download_bytes_limit",
+        "default_storage_bytes_limit",
     ):
         if key in next_values and next_values[key] < 0:
             raise HTTPException(400, f"{key} 不能小于 0")

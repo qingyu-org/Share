@@ -65,6 +65,18 @@ async def get_expire_info(
         max_save_seconds = 7 * 24 * 60 * 60
     max_timedelta = datetime.timedelta(seconds=max_save_seconds)
 
+    if expire_style != "forever":
+        if int(expire_value) <= 0:
+            raise HTTPException(status_code=400, detail="有效期数值必须大于 0")
+    if expire_style == "count":
+        # 次数式过期必须封顶：否则填一个超大值等价于永久保存。
+        max_count = max(0, int(getattr(settings, "max_expire_count", 0) or 0))
+        if max_count and int(expire_value) > max_count:
+            raise HTTPException(
+                status_code=400,
+                detail=f"单次分享的取件次数不能超过 {max_count} 次",
+            )
+
     expire_styles = {
         "day": lambda: now + datetime.timedelta(days=expire_value),
         "hour": lambda: now + datetime.timedelta(hours=expire_value),

@@ -88,10 +88,20 @@ class LoginRateLimitTests(SettingsOverrideMixin, unittest.TestCase):
 class DockerRuntimeUserTests(unittest.TestCase):
     def test_dockerfile_defaults_to_root_for_volume_compatibility(self):
         # 默认 root：兼容已有 data 卷权限；如需非 root 可由编排层自行指定 user
-        text = Path("Dockerfile").read_text()
+        text = Path("Dockerfile").read_text(encoding="utf-8")
         self.assertNotIn("USER appuser", text)
-        compose = Path("docker-compose.yml").read_text()
+        compose = Path("docker-compose.yml").read_text(encoding="utf-8")
         self.assertNotIn('user: "1000:1000"', compose)
+
+    def test_healthcheck_targets_the_health_endpoint(self):
+        # /health 初始化前也返回 200，镜像与 compose 的探针都以它为准。
+        text = Path("Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("HEALTHCHECK", text)
+        self.assertIn("/health", text)
+        self.assertIn("PORT", text)
+        compose = Path("docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("FORWARDED_ALLOW_IPS", compose)
+        self.assertIn("/health", compose)
 
 
 if __name__ == "__main__":

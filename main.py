@@ -133,6 +133,44 @@ async def refresh_settings_middleware(request, call_next):
         )
     return await call_next(request)
 
+# 控制台是本站自己的静态资源（无内联脚本），用严格 CSP 把 XSS 的利用面
+# 压到最小：即便某处漏转义，也无法加载外部脚本或把数据外发。
+CONSOLE_CSP = "; ".join(
+    [
+        "default-src 'self'",
+        "script-src 'self'",
+        # 控制台用 style 属性画进度条，必须允许内联样式；脚本仍然只允许同源。
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data: blob: https:",
+        "font-src 'self' data:",
+        "connect-src 'self'",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+    ]
+)
+
+
+@app.middleware("http")
+async def security_headers_middleware(request, call_next):
+    response = await call_next(request)
+    headers = response.headers
+    headers.setdefault("X-Content-Type-Options", "nosniff")
+    headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+    )
+    path = request.url.path
+    if path == "/console" or path.startswith("/console/"):
+        headers.setdefault("Content-Security-Policy", CONSOLE_CSP)
+        headers.setdefault("X-Frame-Options", "DENY")
+    else:
+        # 主题页允许同源嵌入（保持既有行为），但禁止第三方站点套壳。
+        headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    return response
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

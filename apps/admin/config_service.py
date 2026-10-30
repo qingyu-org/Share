@@ -17,6 +17,7 @@ from core.security import (
     INTERNAL_CONFIG_KEYS,
     OUTBOUND_ENDPOINT_CONFIG_KEYS,
     generate_jwt_secret,
+    normalize_public_url,
     validate_outbound_endpoint,
     validate_outbound_hostname,
 )
@@ -140,6 +141,14 @@ class ConfigService:
                 detail="admin_session_expire 必须是 1 到 365 个整天",
             )
         next_config["admin_session_expire"] = session_expire
+
+        if "public_url" in update_data:
+            try:
+                next_config["public_url"] = normalize_public_url(
+                    next_config.get("public_url", "")
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
 
         if int(next_config.get("storage_limit", 0)) < 0:
             raise HTTPException(

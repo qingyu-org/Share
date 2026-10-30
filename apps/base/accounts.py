@@ -1090,7 +1090,15 @@ def serialize_provider(provider: OAuthProvider, *, reveal_secret: bool = False) 
 
 
 def oauth_base_url(request: Request) -> str:
-    """优先使用反向代理传入的协议/主机，否则按请求推断。"""
+    """OAuth 回调根地址。
+
+    配置了 public_url 时以它为准（部署推荐的唯一可信来源）；否则退回
+    X-Forwarded-*/Host 头推断。未配置时仍可能被伪造 Host 影响回调地址，
+    但主流 OAuth 服务商会按登记值精确比对 redirect_uri，攻击收益有限。
+    """
+    configured = str(getattr(settings, "public_url", "") or "").strip().rstrip("/")
+    if configured:
+        return configured
     proto = request.headers.get("x-forwarded-proto") or request.url.scheme
     host = (
         request.headers.get("x-forwarded-host")

@@ -126,6 +126,31 @@ def _endpoint_host_is_denied(host: str) -> bool:
     return False
 
 
+def normalize_public_url(value: Any) -> str:
+    """站点对外根地址，用于拼 OAuth redirect_uri。
+
+    配置后不再信任请求的 Host / X-Forwarded-Host 头，避免 Host 头注入把
+    回调地址指向攻击者域名。只接受 http(s) 根地址，不允许路径/查询串。
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    parsed = urlsplit(raw)
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.netloc
+        or parsed.path not in {"", "/"}
+        or parsed.query
+        or parsed.fragment
+        or parsed.username
+        or parsed.password
+    ):
+        raise ValueError(
+            "站点公开地址必须是 http(s) 根地址，例如 https://files.example.com"
+        )
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
 def validate_outbound_endpoint(value: Any) -> str:
     """校验完整 URL 形态的出站端点（s3_endpoint_url / webdav_url）。"""
     endpoint = str(value or "").strip()

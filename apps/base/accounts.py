@@ -48,6 +48,8 @@ STATUS_DISABLED = "disabled"
 
 ADMIN_USER_ID = 0
 ADMIN_USERNAME = "admin"
+# 控制台会话 Cookie：HttpOnly + SameSite=Lax，脚本不可读。
+SESSION_COOKIE = "fcb_session"
 RESERVED_USERNAMES = {"admin", "administrator", "root", "system", "support", "guest", "游客"}
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_\-一-龥]{2,32}$")
 MAX_TOKEN_VERSION = 1_000_000_000
@@ -252,7 +254,9 @@ def _extract_token(request: Request) -> str | None:
     if authorization.lower().startswith("bearer "):
         token = authorization.split(" ", 1)[1].strip()
         return token or None
-    return None
+    # 控制台使用 HttpOnly Cookie：脚本读不到 token，XSS 无法外带凭证。
+    # 外部客户端仍可用 Authorization: Bearer。
+    return request.cookies.get(SESSION_COOKIE) or None
 
 
 def _unauthorized(detail: str = "未授权或登录已过期") -> HTTPException:

@@ -1072,6 +1072,7 @@ function userRecordsHtml(data) {
 
 function userSettingsHtml(oauthData) {
   const user = (state.me && state.me.user) || {};
+  const isRootAdmin = Number(user.id) === 0;
   const providers = (state.config && state.config.oauth_providers) || [];
   const bound = (oauthData && oauthData.data) || [];
   const boundIds = new Set(bound.map((item) => item.provider_id));
@@ -1105,7 +1106,7 @@ function userSettingsHtml(oauthData) {
     <div class="card">
       <div class="card-head"><div><h2>第三方登录</h2><p>绑定后可使用 OAuth 账号直接登录</p></div></div>
       <div class="card-body">
-        ${providers.length ? `<div class="stack">${providers.map((provider) => {
+        ${isRootAdmin ? `<div class="inline-note">站点管理员账号不支持绑定第三方登录。</div>` : providers.length ? `<div class="stack">${providers.map((provider) => {
           const account = bound.find((item) => item.provider_id === provider.id || item.provider_slug === provider.slug);
           return `<div class="switch-row">
             <div class="switch-copy"><strong>${e(provider.name)}</strong><span>${account ? `已绑定${account.email ? ` · ${e(account.email)}` : ''}` : '未绑定'}</span></div>

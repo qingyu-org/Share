@@ -819,6 +819,13 @@ function kindBadge(kind) {
     file_delete: ['删除文件', 'danger'],
     password_reset: ['重置密码', 'warning'],
     oauth_bind: ['绑定', ''],
+    admin_user_create: ['创建用户', ''],
+    admin_user_update: ['修改用户', ''],
+    admin_user_renew: ['用户续期', 'warning'],
+    admin_user_delete: ['删除用户', 'danger'],
+    admin_password_reset: ['重置用户密码', 'warning'],
+    admin_username_change: ['管理员改名', 'warning'],
+    admin_user_unlock: ['解除锁定', ''],
   };
   const [label, cls] = map[kind] || [kind || '事件', ''];
   return badge(label, cls);
@@ -1270,6 +1277,9 @@ function adminLogsHtml(data) {
             <option value="login" ${list.kind === 'login' ? 'selected' : ''}>登录</option>
             <option value="register" ${list.kind === 'register' ? 'selected' : ''}>注册</option>
             <option value="renew" ${list.kind === 'renew' ? 'selected' : ''}>续期</option>
+            <option value="password_reset" ${list.kind === 'password_reset' ? 'selected' : ''}>重置密码</option>
+            <option value="file_delete" ${list.kind === 'file_delete' ? 'selected' : ''}>删除文件</option>
+            <option value="admin" ${list.kind === 'admin' ? 'selected' : ''}>管理操作</option>
           </select>
           <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="用户 / 文件 / 口令">
           <input class="input" name="ip" value="${e(list.ip || '')}" placeholder="IP">

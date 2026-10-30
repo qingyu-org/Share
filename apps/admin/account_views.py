@@ -1017,11 +1017,16 @@ async def delete_oauth_provider(provider_id: int, request: Request):
 
 @admin_account_api.post("/username")
 async def update_admin_username(
-    data: AdminUsernameRequest, request: Request, response: Response
+    data: AdminUsernameRequest,
+    request: Request,
+    response: Response,
+    actor: dict = Depends(admin_required),
 ):
     from apps.base.auth import get_admin_session_expire_seconds
     from apps.base.utils import ip_limit
 
+    if int(actor.get("id", -1)) != 0:
+        raise HTTPException(403, "只有站点管理员可以修改管理员账号")
     ip = ip_limit["login"](request)
     try:
         result = await change_username(

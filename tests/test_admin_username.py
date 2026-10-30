@@ -95,6 +95,36 @@ class TestRenameAdmin:
         )
         assert response.status_code == 409, response.text
 
+    async def test_database_admin_cannot_rename_the_site_admin(
+        self, initialized_client
+    ):
+        root_token = await _admin_token(initialized_client)
+        created = await initialized_client.post(
+            "/admin/users",
+            json={
+                "username": "admin2",
+                "email": "admin2@example.com",
+                "password": "{{SECRET_d8wq2rkm}}",
+                "role": "admin",
+                "expire_days": 30,
+            },
+            headers={"Authorization": f"Bearer {root_token}"},
+        )
+        assert created.status_code == 200, created.text
+        login = await _login(initialized_client, "admin2", "{{SECRET_d8wq2rkm}}")
+        assert login.status_code == 200, login.text
+        admin2_token = login.json()["detail"]["token"]
+
+        response = await initialized_client.post(
+            "/admin/username",
+            json={
+                "current_password": "{{SECRET_d8wq2rkm}}",
+                "username": "hijack",
+            },
+            headers={"Authorization": f"Bearer {admin2_token}"},
+        )
+        assert response.status_code == 403, response.text
+
     async def test_rename_requires_the_current_password(self, initialized_client):
         token = await _admin_token(initialized_client)
         response = await initialized_client.post(

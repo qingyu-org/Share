@@ -10,12 +10,14 @@ FileCodeBox provides a fully-featured admin panel that allows administrators to 
 
 ### Login Method
 
-The admin panel is located at `/#/admin` (a frontend hash route). Access method:
+The new admin console is located at `/console/`. Access method:
 
 1. On first run, set the admin password on the setup page
-2. Visit `http://your-domain.com/#/admin` in your browser
-3. Enter the admin password (the value of the `admin_token` configuration)
-4. Click the login button
+2. Visit `http://your-domain.com/console/` in your browser
+3. Sign in with account `admin` and the password you set during setup
+4. Switch between **Admin** and **User** from the top-left
+
+The legacy `/#/admin` entry still works, but new features are only available under `/console/`.
 
 ::: tip Tip
 The setup page is shown automatically while the system is uninitialized. Complete setup before exposing a production service to the public internet.
@@ -30,16 +32,16 @@ By default, the admin panel entry is not shown on the homepage. You can control 
 | `show_admin_addr` | int | `0` | Show admin entry on homepage (1=show, 0=hide) |
 
 ::: warning Security Recommendation
-For public services, keep `show_admin_addr` at `0` and access the admin panel via `/#/admin`. Hiding the link is not access control; a strong password is still required.
+For public services, keep `show_admin_addr` at `0` and access the console via `/console/`. Hiding the link is not access control; a strong password is still required.
 :::
 
 ### Authentication Mechanism
 
 The admin panel uses JWT (JSON Web Token) for authentication:
 
-1. After successful login, the server returns a Token containing admin identity
-2. Subsequent requests carry the Token via `Authorization: Bearer <token>` header
-3. Token is used to verify admin identity, ensuring only authorized users can access admin functions
+1. On successful login the server sets an `fcb_session` cookie (`HttpOnly; SameSite=Lax`); scripts cannot read it
+2. Browsers send the cookie automatically; external clients can still use `Authorization: Bearer <token>`
+3. Password changes, disabling a user, or an admin force-logout bump `token_version`, invalidating old tokens immediately
 
 ## Dashboard
 

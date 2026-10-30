@@ -36,6 +36,56 @@ docker run -d --restart unless-stopped \
 ```
 
 访问 `http://localhost:12345`，完成首次初始化。生产环境建议固定版本号；`latest` 指向最新正式版。
+
+## 首次使用：初始化与管理员账号
+
+FileCodeBox **没有内置默认账号或密码**，第一次启动后需要自己初始化：
+
+1. 打开 `http://localhost:12345/setup`
+2. 设置管理员密码（至少 8 位）和站点名称，按需选择游客上传/下载策略
+3. 初始化完成后进入控制台 `http://localhost:12345/console/`
+
+登录时账号填 `admin`，密码就是你在初始化页面设置的那个。
+
+- 管理后台：`/console/`（旧入口 `/#/admin` 仍然兼容）
+- 普通用户：由管理员在「用户管理」中创建，或开放注册后自行注册
+- 忘记管理员密码没有内置找回：停止服务后删除 `data/filecodebox.db` 可重新初始化，但会丢失账号与分享记录
+- 升级前请备份整个 `data/` 目录
+
+## 本地预览（不使用 Docker）
+
+仓库不包含 `themes/` 前端产物，因此本地直接运行时：
+
+- `/console/` 控制台完整可用（登录、上传、用户管理、日志、设置等）
+- 公开首页 `/` 需要主题文件，默认会返回 404
+
+```bash
+python -m venv .venv
+# Windows
+.venv\Scripts\activate
+# macOS / Linux
+# source .venv/bin/activate
+
+pip install -r requirements.txt
+python -m uvicorn main:app --host 127.0.0.1 --port 12345
+```
+
+然后打开：
+
+- 初始化：`http://127.0.0.1:12345/setup`
+- 后台：`http://127.0.0.1:12345/console/`
+
+需要完整主站时用 Docker（构建时会编译主题），或把 [FileCodeBoxFronted](https://github.com/vastsa/FileCodeBoxFronted) 的构建产物放到 `themes/2024/`。推荐 Python 3.12；使用 `uv` 时可执行 `uv venv --python 3.12 && uv pip install -r requirements.txt`。
+
+## Docker 说明
+
+- 镜像分两阶段：Node 阶段从 GitHub 拉取并编译 2023/2024 主题，运行阶段只保留 Python 与静态产物，首次构建需要网络。
+- 数据都在 `/app/data`：`filecodebox.db`、上传文件、`ip2region.xdb`。升级只换镜像并保留该卷即可。
+- 保持 `WORKERS=1`：限流计数与配置写锁是进程内状态，多 worker 会放大限流阈值。
+- 反向代理后部署：设置 `FORWARDED_ALLOW_IPS` 为代理网段，并在后台「认证与站点 → 站点公开地址」填写外部域名；否则日志/限流只能看到代理 IP，OAuth 回调地址也可能不正确。
+- 健康检查：`GET /health`。`docker-compose.yml` 已内置健康检查与代理变量。
+- 使用 Compose：`docker compose up -d`，数据保存在 `fcb-data` 卷；改版本号只需修改 `docker-compose.yml` 里的 `image`。
+
 ## AI 客户端与 MCP
 
 FileCodeBox 支持 **MCP Streamable HTTP**，可从兼容的 AI 客户端创建文本和文件分享。服务端点为 `http://<你的服务器地址>:12345/mcp`（本机部署可用 `http://localhost:12345/mcp`），默认无需 Token。工具包括 `share_text` 和 `share_file`。若关闭游客上传或启用 MCP Token 校验，客户端需配置 `Authorization: Bearer <管理员 Token>`。

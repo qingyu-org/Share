@@ -36,6 +36,53 @@ docker run -d --restart unless-stopped \
 ```
 
 Open `http://localhost:12345` and complete first-run setup. Pin a version in production; `latest` tracks the newest stable release.
+
+## First run: setup and admin account
+
+FileCodeBox ships with **no default admin account or password**. On first start:
+
+1. Open `http://localhost:12345/setup`
+2. Set the admin password (at least 8 characters) and site name, and choose the guest upload/download policy
+3. You are redirected to `http://localhost:12345/console/`
+
+Sign in with account `admin` and the password you just set.
+
+- Admin console: `/console/` (the legacy `/#/admin` entry still works)
+- Regular users: create them under **Users**, or enable registration
+- There is no built-in password recovery: stop the service and delete `data/filecodebox.db` to re-initialize, which loses accounts and shares
+- Back up the whole `data/` directory before upgrading
+
+## Local preview (without Docker)
+
+The repository does not ship the built `themes/` bundle, so when running from source:
+
+- `/console/` is fully usable (login, upload, user management, logs, settings)
+- The public homepage `/` returns 404 until theme assets exist
+
+```bash
+python -m venv .venv
+# Windows
+.venv\Scripts\activate
+# macOS / Linux
+# source .venv/bin/activate
+
+pip install -r requirements.txt
+python -m uvicorn main:app --host 127.0.0.1 --port 12345
+```
+
+Then open `http://127.0.0.1:12345/setup`, and afterwards `http://127.0.0.1:12345/console/`.
+
+For the full public site, use Docker (which builds the themes) or copy a build of [FileCodeBoxFronted](https://github.com/vastsa/FileCodeBoxFronted) into `themes/2024/`. Python 3.12 is recommended; with `uv`: `uv venv --python 3.12 && uv pip install -r requirements.txt`.
+
+## Docker notes
+
+- Two-stage image: a Node stage builds the 2023/2024 themes, the runtime stage keeps only Python and static assets. The first build needs network access.
+- All data lives in `/app/data` (`filecodebox.db`, uploads, `ip2region.xdb`). Upgrading means swapping the image and keeping the volume.
+- Keep `WORKERS=1`: rate limiters and the config write lock are per-process.
+- Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` to the proxy network and fill in **Public site URL** in the console. Otherwise logs and rate limits only see the proxy IP, and OAuth callbacks may be wrong.
+- Health check: `GET /health`; `docker-compose.yml` ships one.
+- Compose: `docker compose up -d` (data in the `fcb-data` volume); change the version by editing `image`.
+
 ## MCP for AI clients
 
 FileCodeBox supports **MCP over Streamable HTTP**, allowing compatible AI clients to create text and file shares. Use `http://<your-server>:12345/mcp` (or `http://localhost:12345/mcp` for a local instance). No token is required by default. The available tools are `share_text` and `share_file`. If guest uploads are disabled or MCP token validation is enabled, configure `Authorization: Bearer <admin token>` in the client.

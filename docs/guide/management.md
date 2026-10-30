@@ -14,12 +14,14 @@ FileCodeBox 提供了功能完善的管理面板，让管理员可以方便地�
 
 ### 登录方式
 
-管理面板位于 `/#/admin`（前端 Hash 路由）。访问方式：
+新版管理面板位于 `/console/`。访问方式：
 
 1. 首次访问站点时，按初始化页面设置管理员密码
-2. 在浏览器中访问 `http://your-domain.com/#/admin`
-3. 输入管理员密码（`admin_token` 配置项的值）
-4. 点击登录按钮
+2. 在浏览器中访问 `http://your-domain.com/console/`
+3. 账号填 `admin`，密码为初始化时设置的密码
+4. 登录后可在左上角切换「管理 / 用户」
+
+旧版入口 `/#/admin` 仍然可用，但新功能只在 `/console/` 中提供。
 
 ::: tip 提示
 未初始化时会自动进入初始化页面。生产环境请先完成初始化，再开放公网访问。
@@ -34,16 +36,16 @@ FileCodeBox 提供了功能完善的管理面板，让管理员可以方便地�
 | `show_admin_addr` | int | `0` | 是否在首页显示管理入口（1=显示，0=隐藏） |
 
 ::: warning 安全建议
-在公开服务中，建议保持 `show_admin_addr` 为 `0`，通过直接访问 `/#/admin` 进入管理面板。隐藏入口不是访问控制，仍须使用强密码。
+在公开服务中，建议保持 `show_admin_addr` 为 `0`，通过直接访问 `/console/` 进入控制台。隐藏入口不是访问控制，仍须使用强密码。
 :::
 
 ### 认证机制
 
 管理面板使用 JWT（JSON Web Token）进行身份认证：
 
-1. 登录成功后，服务器返回一个包含管理员身份的 Token
-2. 后续请求通过 `Authorization: Bearer <token>` 头部携带 Token
-3. Token 用于验证管理员身份，确保只有授权用户可以访问管理功能
+1. 登录成功后，服务器在响应中写入 HttpOnly + SameSite=Lax 的 `fcb_session` Cookie，脚本读不到
+2. 浏览器后续请求自动携带该 Cookie；外部程序仍可使用 `Authorization: Bearer <token>`
+3. 修改密码、禁用用户或管理员强制下线会自增 `token_version`，旧 Token 立即失效
 
 ## 仪表盘
 

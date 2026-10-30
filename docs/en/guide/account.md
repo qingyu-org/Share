@@ -32,7 +32,7 @@ The admin console includes:
 - Overview: users, files, today's uploads/downloads, guest traffic, top regions, recent activity.
 - User management: create, edit, disable, renew, reset password, force logout, unlock, delete, per-user daily/lifetime/storage quota overrides.
 - Files and audit logs with IP/region filtering.
-- Auth & site settings: branding, public site URL, login methods, SMTP, global quota defaults, max retrieval count per share, renewal policy, log retention, ip2region.
+- Auth & site settings: branding, public site URL, login methods, SMTP, file size and site storage caps, allowed file types and expiry modes, global quota defaults, max retrieval count per share, renewal policy, log retention, ip2region.
 - OAuth2 providers (authorization code flow) for your own SSO.
 - System page: storage, ip2region status/update, admin password and account name.
 

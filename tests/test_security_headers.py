@@ -5,6 +5,15 @@ import pytest
 from main import CONSOLE_CSP
 
 
+async def test_health_is_reachable_before_setup(client):
+    """存活探针不能依赖初始化状态，否则容器首次启动会被标成 unhealthy。"""
+    response = await client.get("/health", headers={"Accept": "application/json"})
+    assert response.status_code == 200, response.text
+    detail = response.json()["detail"]
+    assert detail["status"] == "ok"
+    assert detail["initialized"] is False
+
+
 @pytest.mark.usefixtures("initialized_client")
 class TestSecurityHeaders:
     async def test_console_sets_strict_csp_and_denies_framing(

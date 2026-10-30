@@ -161,7 +161,9 @@ async def cookie_csrf_middleware(request, call_next):
 @app.middleware("http")
 async def refresh_settings_middleware(request, call_next):
     await refresh_settings()
-    if not is_runtime_initialized() and not is_setup_path(request.url.path):
+    path = request.url.path.rstrip("/") or "/"
+    # /health 是存活探针：初始化前也必须返回 200，否则容器会被标成 unhealthy。
+    if not is_runtime_initialized() and not is_setup_path(request.url.path) and path != "/health":
         if wants_html_response(request):
             return setup_response(build_setup_page())
         return JSONResponse(

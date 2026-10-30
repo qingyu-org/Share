@@ -247,6 +247,7 @@ async def health_check():
         detail={
             "status": "ok",
             "version": APP_VERSION,
+            "initialized": is_runtime_initialized(),
             "storage": settings.file_storage,
             "theme": settings.themes_select,
         }

@@ -5,6 +5,7 @@
 import asyncio
 import time
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,6 +16,7 @@ from tortoise.contrib.fastapi import tortoise_exception_handlers
 from apps.admin.views import admin_api
 from apps.admin.account_views import admin_account_api
 from apps.base.account_views import auth_api, user_api
+from apps.base.accounts import SESSION_COOKIE
 from apps.base.config import (
     ensure_security_settings,
     ensure_settings_row,
@@ -114,6 +116,38 @@ async def storage_error_handler(request, exc: StorageError):
     # Render StorageError exactly like FastAPI renders HTTPException so the
     # framework-free storage layer keeps identical client-visible responses.
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+
+UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+@app.middleware("http")
+async def cookie_csrf_middleware(request, call_next):
+    """Cookie 会话的 CSRF 防线。
+
+    SameSite=Lax 已经拦住跨站表单 POST，这里再用 Origin / Sec-Fetch-Site
+    兜底。携带 Authorization 的请求不是浏览器自动附加凭证，无需检查。
+    """
+    if (
+        request.method in UNSAFE_METHODS
+        and SESSION_COOKIE in request.cookies
+        and not request.headers.get("authorization")
+    ):
+        if request.headers.get("sec-fetch-site") == "cross-site":
+            return JSONResponse(
+                status_code=403, content={"detail": "跨站请求被拒绝"}
+            )
+        origin = request.headers.get("origin")
+        if origin:
+            allowed = {request.headers.get("host", "")}
+            forwarded_host = request.headers.get("x-forwarded-host", "")
+            if forwarded_host:
+                allowed.add(forwarded_host.split(",")[0].strip())
+            if urlsplit(origin).netloc not in allowed:
+                return JSONResponse(
+                    status_code=403, content={"detail": "跨站请求被拒绝"}
+                )
+    return await call_next(request)
 
 
 @app.middleware("http")

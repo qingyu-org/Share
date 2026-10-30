@@ -7,7 +7,7 @@ import urllib.parse
 from typing import Any
 
 import aiohttp
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 from tortoise.expressions import Q
@@ -24,6 +24,8 @@ from apps.base.accounts import (
     get_usage_snapshot,
     is_user_expired,
     list_user_oauth_accounts,
+    SESSION_COOKIE,
+    user_session_expire_seconds,
     login_with_email_code,
     login_with_password,
     oauth_redirect_uri,
@@ -55,6 +57,25 @@ from apps.base.utils import ip_limit
 
 auth_api = APIRouter(prefix="/auth", tags=["认证"])
 user_api = APIRouter(prefix="/user", tags=["用户中心"])
+
+
+def _set_session_cookie(
+    response: Response, request: Request, token: str, max_age: int
+) -> None:
+    """登录态写入 HttpOnly Cookie，前端 JS 拿不到 token。"""
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=max(1, int(max_age)),
+        httponly=True,
+        samesite="lax",
+        secure=_request_is_https(request),
+        path="/",
+    )
+
+
+def _clear_session_cookie(response: Response) -> None:
+    response.delete_cookie(SESSION_COOKIE, path="/")
 
 
 # ============================================================================
@@ -197,7 +218,7 @@ async def auth_public_config():
 
 
 @auth_api.post("/login")
-async def login(data: LoginRequest, request: Request):
+async def login(data: LoginRequest, request: Request, response: Response):
     # 只把失败的登录计入窗口：正常登录不应消耗重试额度。
     ip = ip_limit["login"](request)
     account = data.account or data.username
@@ -207,11 +228,17 @@ async def login(data: LoginRequest, request: Request):
         if exc.status_code in {400, 401, 403}:
             ip_limit["login"].add_ip(ip)
         raise
+    _set_session_cookie(
+        response,
+        request,
+        result["token"],
+        result.get("expires_in") or user_session_expire_seconds(),
+    )
     return APIResponse(detail=result)
 
 
 @auth_api.post("/register")
-async def register(data: RegisterRequest, request: Request):
+async def register(data: RegisterRequest, request: Request, response: Response):
     ip_limit["register"].hit(request)
     result = await register_user(
         username=data.username,
@@ -219,6 +246,12 @@ async def register(data: RegisterRequest, request: Request):
         password=data.password,
         code=data.code,
         request=request,
+    )
+    _set_session_cookie(
+        response,
+        request,
+        result["token"],
+        result.get("expires_in") or user_session_expire_seconds(),
     )
     return APIResponse(detail=result)
 
@@ -237,7 +270,7 @@ async def send_email_code(data: EmailCodeRequest, request: Request):
 
 
 @auth_api.post("/email-login")
-async def email_login(data: EmailLoginRequest, request: Request):
+async def email_login(data: EmailLoginRequest, request: Request, response: Response):
     ip = ip_limit["login"](request)
     try:
         result = await login_with_email_code(data.email, data.code, request)
@@ -245,11 +278,19 @@ async def email_login(data: EmailLoginRequest, request: Request):
         if exc.status_code in {400, 401, 403, 404}:
             ip_limit["login"].add_ip(ip)
         raise
+    _set_session_cookie(
+        response,
+        request,
+        result["token"],
+        result.get("expires_in") or user_session_expire_seconds(),
+    )
     return APIResponse(detail=result)
 
 
 @auth_api.post("/reset-password")
-async def reset_password(data: ResetPasswordRequest, request: Request):
+async def reset_password(
+    data: ResetPasswordRequest, request: Request, response: Response
+):
     ip_limit["password_reset"].hit(request)
     from apps.base.accounts import validate_password
 
@@ -265,6 +306,8 @@ async def reset_password(data: ResetPasswordRequest, request: Request):
     )
     user = await User.get(id=user.id)
     token = create_user_token(user)
+    expires_in = user_session_expire_seconds()
+    _set_session_cookie(response, request, token, expires_in)
     await write_log(
         "password_reset",
         actor={"user_id": user.id, "username": user.username},
@@ -290,24 +333,36 @@ async def auth_me(actor: dict = Depends(required_actor)):
 
 
 @auth_api.post("/logout")
-async def logout():
-    # JWT 无状态：客户端删除 token 即可。需要强制下线时由管理员/改密自增
-    # token_version，使旧 token 立即失效。
+async def logout(request: Request, response: Response):
+    # 清除浏览器会话 Cookie；JWT 本身无状态，需要让其它设备也失效时由
+    # 管理员强制下线或修改密码（自增 token_version）。
+    _clear_session_cookie(response)
     return APIResponse(detail={"ok": True})
 
 
 @auth_api.post("/password")
 async def change_password(
-    data: PasswordChangeRequest, actor: dict = Depends(required_actor)
+    data: PasswordChangeRequest,
+    request: Request,
+    response: Response,
+    actor: dict = Depends(required_actor),
 ):
     from apps.base.accounts import admin_change_password, change_user_password
+    from apps.base.auth import get_admin_session_expire_seconds
 
     if actor.get("is_admin") and actor.get("user") is None:
         result = await admin_change_password(data.current_password, data.new_password)
-        return APIResponse(detail=result)
-    user: User = actor["user"]
-    result = await change_user_password(user, data.current_password, data.new_password)
-    return APIResponse(detail={**result, "is_admin": user.role == ROLE_ADMIN})
+        expires_in = get_admin_session_expire_seconds()
+    else:
+        user = actor["user"]
+        result = await change_user_password(
+            user, data.current_password, data.new_password
+        )
+        result = {**result, "is_admin": user.role == ROLE_ADMIN}
+        expires_in = user_session_expire_seconds()
+    if result.get("token"):
+        _set_session_cookie(response, request, result["token"], expires_in)
+    return APIResponse(detail=result)
 
 
 # ============================================================================
@@ -537,19 +592,24 @@ async def oauth_callback(request: Request, code: str = "", state: str = ""):
 
 
 @auth_api.post("/oauth/exchange")
-async def oauth_exchange(data: OAuthExchangeRequest, request: Request):
+async def oauth_exchange(
+    data: OAuthExchangeRequest, request: Request, response: Response
+):
     ip_limit["oauth"].hit(request)
     user = await consume_auth_ticket(data.ticket)
     if user is None:
-        from apps.base.accounts import create_admin_token
+        from apps.base.accounts import admin_public_account, create_admin_token
+        from apps.base.auth import get_admin_session_expire_seconds
 
         token = create_admin_token()
-        from apps.base.accounts import admin_public_account
-
+        _set_session_cookie(
+            response, request, token, get_admin_session_expire_seconds()
+        )
         return APIResponse(
             detail={"token": token, "user": admin_public_account(), "is_admin": True}
         )
     token = create_user_token(user)
+    _set_session_cookie(response, request, token, user_session_expire_seconds())
     return APIResponse(
         detail={"token": token, "user": serialize_user(user), "is_admin": user.role == ROLE_ADMIN}
     )

@@ -5,13 +5,16 @@
  * 单页、无构建依赖；管理端与用户端共用一套外壳，仅按角色显示导航。
  * ========================================================================= */
 
-const TOKEN_KEY = 'fcb_console_token';
+// 旧版本把 JWT 存在 localStorage；现在会话是 HttpOnly Cookie，脚本读不到。
+// 清掉遗留的 token，避免旧凭证长期留在磁盘上。
+const LEGACY_TOKEN_KEY = 'fcb_console_token';
+try { localStorage.removeItem(LEGACY_TOKEN_KEY); } catch (error) { /* 忽略 */ }
+
 const app = document.getElementById('app');
 const toastHost = document.getElementById('toast-host');
 const modalRoot = document.getElementById('modal-root');
 
 const state = {
-  token: localStorage.getItem(TOKEN_KEY) || '',
   config: null,
   configError: null,
   me: null,
@@ -150,9 +153,9 @@ class ApiError extends Error {
 }
 
 async function api(path, options = {}) {
-  const { method = 'GET', body, auth = true, headers = {} } = options;
+  const { method = 'GET', body, headers = {} } = options;
+  // 会话 Cookie 由浏览器自动携带（同源 fetch 默认 credentials: same-origin）。
   const init = { method, headers: { ...headers } };
-  if (auth && state.token) init.headers.Authorization = `Bearer ${state.token}`;
   if (body instanceof FormData) {
     init.body = body;
   } else if (body !== undefined) {
@@ -199,13 +202,7 @@ async function api(path, options = {}) {
 }
 
 function clearSession() {
-  state.token = '';
   state.me = null;
-  localStorage.removeItem(TOKEN_KEY);
-}
-
-function tokenExpired() {
-  return !state.token;
 }
 
 function toast(message, type = '') {
@@ -451,8 +448,6 @@ async function renderOAuth(params) {
   app.innerHTML = `<div class="loading-page"><span class="spinner dark"></span></div>`;
   try {
     const detail = await api('/auth/oauth/exchange', { method: 'POST', body: { ticket }, auth: false });
-    state.token = detail.token;
-    localStorage.setItem(TOKEN_KEY, detail.token);
     state.me = { user: detail.user, is_admin: detail.is_admin };
     history.replaceState(null, '', '#/login');
     if (bound) {
@@ -600,7 +595,6 @@ function applySiteBranding() {
 }
 
 async function ensureMe() {
-  if (!state.token) return null;
   if (state.me) return state.me;
   try {
     const me = await api('/auth/me');
@@ -632,7 +626,8 @@ async function renderRoute() {
       return;
     }
   }
-  if (['login', 'register', 'forgot', 'email-login'].includes(path) && state.token) {
+  if (['login', 'register', 'forgot', 'email-login'].includes(path)) {
+    // Cookie 有效时直接跳过登录页；未登录时 ensureMe 返回 null。
     const me = await ensureMe();
     if (me) {
       navigate(me.is_admin ? 'admin/overview' : 'user/overview');
@@ -649,10 +644,6 @@ async function renderRoute() {
   }
   if (path === 'email-login') {
     renderEmailLogin();
-    return;
-  }
-  if (!state.token) {
-    renderLogin(params);
     return;
   }
   if (!state.me) {
@@ -1810,8 +1801,6 @@ async function handleForm(kind, form) {
       body: { email: data.email, code: data.code, new_password: data.password },
       auth: false,
     });
-    state.token = detail.token;
-    localStorage.setItem(TOKEN_KEY, detail.token);
     state.me = { user: detail.user, is_admin: false };
     toast('密码已重置', 'success');
     navigate('user/overview');
@@ -1833,10 +1822,6 @@ async function handleForm(kind, form) {
       method: 'POST',
       body: { current_password: data.current_password || '', new_password: data.new_password },
     });
-    if (result.token) {
-      state.token = result.token;
-      localStorage.setItem(TOKEN_KEY, result.token);
-    }
     if (result.user) state.me = { ...(state.me || {}), user: result.user, is_admin: result.is_admin || (state.me && state.me.is_admin) };
     toast('密码已更新', 'success');
     form.reset();
@@ -1848,10 +1833,6 @@ async function handleForm(kind, form) {
       method: 'POST',
       body: { current_password: data.current_password, new_password: data.new_password },
     });
-    if (result.token) {
-      state.token = result.token;
-      localStorage.setItem(TOKEN_KEY, result.token);
-    }
     toast('管理员密码已更新，其他会话已失效', 'success');
     form.reset();
     return;
@@ -1891,8 +1872,6 @@ async function handleForm(kind, form) {
 }
 
 function acceptLogin(detail) {
-  state.token = detail.token;
-  localStorage.setItem(TOKEN_KEY, detail.token);
   state.me = { user: detail.user, is_admin: !!detail.is_admin };
   state.configError = null;
   toast('登录成功', 'success');

@@ -10,15 +10,14 @@ FileCodeBox 提供了多层安全机制来保护您的文件分享服务。本�
 FileCodeBox 首次启动时不会生成默认管理员密码。请在浏览器中打开站点，按初始化页面设置管理员密码，并妥善保存。
 :::
 
-请通过管理面板修改管理员密码：
+请通过控制台修改管理员密码：
 
-1. 访问 `/#/admin` 进入管理面板
-2. 使用当前密码登录
-3. 进入「系统设置」页面
-4. 找到 `admin_token` 配置项
-5. 输入新的安全密码并保存
+1. 访问 `/console/` 进入控制台
+2. 使用当前密码登录（账号 `admin`）
+3. 左上角切换到「管理」，进入「系统与 IP 库」
+4. 在「管理员密码」中填写当前密码与新密码
 
-`admin_token` 使用密码哈希存储。不要向数据库写入明文密码，否则管理员登录将失效。
+密码使用 scrypt 哈希存储。修改后会轮换 JWT 密钥，所有管理端与其他会话立即失效。不要向数据库写入明文密码。
 
 ### 密码安全建议
 
@@ -26,11 +25,6 @@ FileCodeBox 首次启动时不会生成默认管理员密码。请在浏览器�
 - 包含大小写字母、数字和特殊字符
 - 避免使用常见词汇或个人信息
 - 定期更换密码
-
-```python
-# 推荐的密码格式示例
-"admin_token": "Xk9#mP2$vL5@nQ8&wR3"
-```
 
 ### 隐藏管理入口
 
@@ -41,7 +35,7 @@ FileCodeBox 首次启动时不会生成默认管理员密码。请在浏览器�
 | `show_admin_addr` | int | `0` | 是否显示管理入口（1=显示，0=隐藏） |
 
 ::: tip 建议
-在公开服务中，建议保持 `show_admin_addr` 为 `0`，通过直接访问 `/#/admin` 进入管理面板。
+在公开服务中，建议保持 `show_admin_addr` 为 `0`，通过直接访问 `/console/` 进入控制台。
 :::
 
 ## IP 速率限制
@@ -107,6 +101,16 @@ FileCodeBox 内置了基于 IP 的速率限制机制，可以有效防止滥用�
 ::: warning 注意
 默认配置允许每个 IP 在 1 分钟内最多出现 10 次错误。公开服务可根据访问规模适当收紧，并避免误伤共享出口用户。
 :::
+
+### 登录与账户保护
+
+- **密码登录**：同一 IP 15 分钟内最多 5 次失败（`login_count` / `login_minute` 可调），成功登录不消耗额度。
+- **账号锁定**：同一账号连续 5 次密码错误后锁定 15 分钟。成功登录、邮箱验证码登录、管理员重置密码会自动解锁；管理员也可以在用户列表点击「解锁」。
+- **验证码与注册**：注册、发送验证码、重置密码、OAuth 入口有独立的每 IP 限流（5 次/小时、10 次/小时、5 次/小时、20 次/10 分钟），防止刷号和邮件轰炸。
+- **IPv6**：限流按 /64 前缀归并，同一网段内轮换地址不能绕过。
+- **会话**：控制台登录态在 HttpOnly + SameSite=Lax 的 `fcb_session` Cookie 中，脚本读不到；携带 Cookie 的写请求会校验 `Origin` / `Sec-Fetch-Site`。
+
+更多细节见 [账户与权限](/guide/account)。
 
 ## 上传限制
 
@@ -221,17 +225,25 @@ server {
 
 **1. 传递真实 IP**
 
-FileCodeBox 的 IP 限制功能依赖于获取客户端真实 IP。系统会按以下顺序获取 IP：
-1. `X-Real-IP` 请求头
-2. `X-Forwarded-For` 请求头
-3. 直接连接的客户端 IP
+FileCodeBox 只有在“直接连接方是可信代理”时才会读取转发头，否则一律使用直连地址，防止客户端伪造 `X-Forwarded-For` 绕过限流。信任方式有两种：
 
-确保反向代理正确设置这些头部：
+- Docker 部署：设置 `FORWARDED_ALLOW_IPS` 为代理网段（健康检查与 uvicorn 都使用该值）；
+- 源码部署：在后台「认证与站点」把代理地址加入 `trusted_proxies`（如 `127.0.0.1/32,172.16.0.0/12`）。
+
+反向代理需要设置：
 
 ```nginx
+proxy_set_header Host $host;
 proxy_set_header X-Real-IP $remote_addr;
 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Proto $scheme;
 ```
+
+`X-Forwarded-Proto` 用于判断是否 HTTPS：HTTPS 下会话 Cookie 才会带 `Secure`。
+
+**1.1 站点公开地址**
+
+部署在域名或反向代理后，请在「认证与站点 → 站点公开地址」填写外部根地址（如 `https://files.example.com`）。OAuth 回调地址将只由该配置生成，不再信任请求的 Host 头。
 
 **2. 请求体大小限制**
 
@@ -267,15 +279,17 @@ your-domain.com {
 
 部署 FileCodeBox 前，请确认以下安全配置：
 
-- [ ] 已完成首次初始化并设置管理员密码 `admin_token`
+- [ ] 已完成首次初始化并设置管理员密码（无默认密码）
 - [ ] 已隐藏管理入口 `show_admin_addr: 0`
 - [ ] 已配置合适的上传频率限制
 - [ ] 已配置错误次数限制防止暴力破解
 - [ ] 已设置合理的文件大小限制
 - [ ] 已配置文件过期策略
 - [ ] 已启用 HTTPS 加密
-- [ ] 反向代理已正确传递真实 IP
-- [ ] 已设置安全响应头部
+- [ ] 反向代理已传递 Host、X-Forwarded-Proto 与真实 IP
+- [ ] 已设置 `FORWARDED_ALLOW_IPS` 或 `trusted_proxies`
+- [ ] 已填写「站点公开地址」（使用 OAuth 时必填）
+- [ ] 建议保持游客上传关闭，或设置全局 `storage_limit`
 
 ## 推荐安全配置
 
@@ -283,7 +297,6 @@ your-domain.com {
 
 ```python
 {
-    "admin_token": "your-very-secure-password",
     "show_admin_addr": 0,
     "upload_size": 10485760,           # 10MB
     "upload_minute": 1,
@@ -292,15 +305,17 @@ your-domain.com {
     "error_count": 3,
     "expire_style": ["hour", "minute", "count"],
     "max_save_seconds": 86400,        # 最长1天
-    "open_upload": 1
+    "open_upload": 0,                  # 关闭游客上传
+    "download_require_login": 0        # 游客凭口令可下载
 }
 ```
+
+管理员密码不写入配置文件，请在控制台「管理 → 系统与 IP 库 → 管理员密码」中修改。
 
 ### 内部服务配置
 
 ```python
 {
-    "admin_token": "internal-secure-password",
     "show_admin_addr": 1,
     "upload_size": 104857600,          # 100MB
     "upload_minute": 5,

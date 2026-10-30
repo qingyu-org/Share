@@ -10,15 +10,14 @@ FileCodeBox provides multiple layers of security mechanisms to protect your file
 FileCodeBox does not ship with a default admin password. Open the site in your browser on first run and set the admin password on the setup page.
 :::
 
-Change the admin password through the admin panel:
+Change the admin password through the console:
 
-1. Access `/#/admin` to enter the admin panel
-2. Log in with the current password
-3. Go to the "System Settings" page
-4. Find the `admin_token` configuration item
-5. Enter a new secure password and save
+1. Open `/console/` and sign in with account `admin`
+2. Switch to **Admin** in the top-left
+3. Open **System & IP database**
+4. Use the **Admin password** form with the current and new password
 
-`admin_token` is stored as a password hash. Do not write a plaintext password to the database, or admin login will stop working.
+The admin password is stored as a scrypt hash. Changing it rotates the JWT secret, so every admin and user session is invalidated immediately. Do not write a plaintext password to the database.
 
 ### Password Security Recommendations
 
@@ -26,11 +25,6 @@ Change the admin password through the admin panel:
 - Include uppercase and lowercase letters, numbers, and special characters
 - Avoid common words or personal information
 - Change password regularly
-
-```python
-# Recommended password format example
-"admin_token": "Xk9#mP2$vL5@nQ8&wR3"
-```
 
 ### Hide Admin Entry
 
@@ -41,7 +35,7 @@ By default, the admin panel entry is hidden. You can control whether to show the
 | `show_admin_addr` | int | `0` | Show admin entry (1=show, 0=hide) |
 
 ::: tip Recommendation
-For public services, it's recommended to keep `show_admin_addr` at `0` and access the admin panel directly via `/#/admin`.
+For public services, it's recommended to keep `show_admin_addr` at `0` and access the console directly via `/console/`.
 :::
 
 ## IP Rate Limiting
@@ -108,6 +102,16 @@ Limit the number of error attempts from a single IP to prevent brute-force attac
 ::: warning Note
 The default allows up to 10 errors per IP each minute. Public services can tighten this limit while accounting for users behind shared network addresses.
 :::
+
+### Login and Account Protection
+
+- **Password login**: at most 5 failed attempts per IP per 15 minutes (`login_count` / `login_minute`); successful logins do not consume the budget.
+- **Account lockout**: 5 consecutive failures lock the account for 15 minutes. Successful login, email-code login, or an admin password reset unlocks it; admins can also click **Unlock** in the user list.
+- **Registration and codes**: registration, email codes, password reset and OAuth entry points have separate per-IP limits (5/hour, 10/hour, 5/hour, 20/10 minutes).
+- **IPv6**: rate limit keys are collapsed to the /64 prefix, so rotating addresses inside one network cannot bypass them.
+- **Sessions**: console sessions live in the `fcb_session` cookie (`HttpOnly; SameSite=Lax`); cookie-authenticated writes are checked against `Origin` / `Sec-Fetch-Site`.
+
+See [Accounts and permissions](/en/guide/account) for details.
 
 ## Upload Restrictions
 
@@ -222,17 +226,25 @@ server {
 
 **1. Pass Real IP**
 
-FileCodeBox's IP limiting functionality depends on obtaining the client's real IP. The system obtains IP in the following order:
-1. `X-Real-IP` request header
-2. `X-Forwarded-For` request header
-3. Direct client connection IP
+FileCodeBox only reads forwarding headers when the direct peer is a trusted proxy; otherwise it always uses the peer address, so clients cannot spoof `X-Forwarded-For` to bypass rate limits. Two ways to trust a proxy:
 
-Ensure the reverse proxy correctly sets these headers:
+- Docker: set `FORWARDED_ALLOW_IPS` to the proxy network;
+- Source deployment: add the proxy to `trusted_proxies` under **Auth & Site**.
+
+The reverse proxy should send:
 
 ```nginx
+proxy_set_header Host $host;
 proxy_set_header X-Real-IP $remote_addr;
 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Proto $scheme;
 ```
+
+`X-Forwarded-Proto` determines whether the session cookie gets `Secure`.
+
+**1.1 Public site URL**
+
+Behind a domain or reverse proxy, set **Public site URL** under Auth & Site (for example `https://files.example.com`). OAuth callback URLs are then derived from that setting instead of the request Host header.
 
 **2. Request Body Size Limit**
 
@@ -268,15 +280,17 @@ your-domain.com {
 
 Before deploying FileCodeBox, confirm the following security configurations:
 
-- [ ] Completed first-run setup and set the admin password `admin_token`
+- [ ] Completed first-run setup and set the admin password (no default password exists)
 - [ ] Hidden admin entry `show_admin_addr: 0`
 - [ ] Configured appropriate upload rate limiting
 - [ ] Configured error rate limiting to prevent brute-force attacks
 - [ ] Set reasonable file size limits
 - [ ] Configured file expiration policy
 - [ ] Enabled HTTPS encryption
-- [ ] Reverse proxy correctly passes real IP
-- [ ] Set security response headers
+- [ ] Reverse proxy passes Host, X-Forwarded-Proto and the real IP
+- [ ] Set `FORWARDED_ALLOW_IPS` or `trusted_proxies`
+- [ ] Filled in **Public site URL** (required when using OAuth)
+- [ ] Prefer guest uploads off, or set a global `storage_limit`
 
 ## Recommended Security Configurations
 
@@ -284,7 +298,6 @@ Before deploying FileCodeBox, confirm the following security configurations:
 
 ```python
 {
-    "admin_token": "your-very-secure-password",
     "show_admin_addr": 0,
     "upload_size": 10485760,           # 10MB
     "upload_minute": 1,
@@ -293,15 +306,17 @@ Before deploying FileCodeBox, confirm the following security configurations:
     "error_count": 3,
     "expire_style": ["hour", "minute", "count"],
     "max_save_seconds": 86400,        # Max 1 day
-    "open_upload": 1
+    "open_upload": 0,                  # no guest uploads
+    "download_require_login": 0        # guests can download with a code
 }
 ```
+
+The admin password is not part of the config file; change it under **Admin → System & IP database → Admin password**.
 
 ### Internal Service Configuration
 
 ```python
 {
-    "admin_token": "internal-secure-password",
     "show_admin_addr": 1,
     "upload_size": 104857600,          # 100MB
     "upload_minute": 5,

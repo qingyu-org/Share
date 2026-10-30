@@ -179,9 +179,9 @@ python main.py
 3. Download file or view text
 
 ### Admin Panel
-1. Visit `/#/admin`
-2. Enter admin password
-3. Manage files and settings
+1. Visit `/console/`
+2. Sign in with account `admin` and the password set during setup
+3. Switch between **Admin** and **User** from the top-left to manage users, files and settings
 
 ## 🛠 Development Guide
 

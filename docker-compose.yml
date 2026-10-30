@@ -13,7 +13,18 @@ services:
       - APP_ENV=production
       - LOG_LEVEL=warning
       - ACCESS_LOG=false
+      # 限流与配置写锁是进程内状态，保持单 worker。
       - WORKERS=1
+      # 放在反向代理后面时，把这里改成代理所在网段（例如 172.16.0.0/12），
+      # 否则日志与限流只能看到代理 IP。也可以不设这里，改为在后台
+      # 「认证与站点」里配置 trusted_proxies。
+      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:12345/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     logging:
       driver: json-file
       options:

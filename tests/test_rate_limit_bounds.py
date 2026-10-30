@@ -76,6 +76,17 @@ class IPRateLimitBoundsTests(unittest.TestCase):
 
         self.assertEqual(len(limiter.ips), 10_000)
 
+    def test_ipv6_addresses_share_the_64_prefix_budget(self):
+        """同一 /64 内轮换地址不能绕过限流。"""
+        limiter = IPRateLimit(count=2, minutes=1)
+        limiter.add_ip("2001:db8:1:2::1")
+        limiter.add_ip("2001:db8:1:2::2")
+
+        self.assertFalse(limiter.check_ip("2001:db8:1:2::3"))
+        # 不同 /64 前缀各自计数，互不影响。
+        self.assertTrue(limiter.check_ip("2001:db8:1:3::1"))
+        self.assertEqual(len(limiter.ips), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

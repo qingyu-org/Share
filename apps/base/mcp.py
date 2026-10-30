@@ -11,7 +11,6 @@ from fastapi import APIRouter, HTTPException, Request, UploadFile
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse, Response
 
-from apps.base.auth import _require_admin_payload
 from apps.base.file_validation import validate_file_type, validate_upload_file
 from apps.base.services import FileUploadService, validate_file_size
 from apps.base.utils import ip_limit, validate_expire_style
@@ -132,10 +131,12 @@ async def _call_tool(request: Request, tool_name: str, arguments: dict) -> dict:
         resolve_actor,
     )
 
-    authorization = request.headers.get("authorization", "")
     actor = await resolve_actor(request)
     if settings.mcp_require_token or not settings.open_upload:
-        _require_admin_payload(authorization)
+        # 用 resolve_actor 的结果而不是只验 JWT 签名：被禁用、改角色或强制
+        # 下线的管理员，旧 token 不能继续通过 MCP 上传。
+        if not actor or not actor.get("is_admin"):
+            raise HTTPException(status_code=401, detail="未授权或授权校验失败")
     if actor is None:
         actor = guest_actor(request)
     ip = ip_limit["upload"](request)

@@ -1036,7 +1036,8 @@ async def create_and_send_email_code(
     except Exception as exc:
         await row.delete()
         logger.warning("发送验证码邮件失败: %s", exc)
-        raise HTTPException(502, f"验证码邮件发送失败：{exc}")
+        # 不把 SMTP 内部错误（主机名、认证细节）返回给客户端。
+        raise HTTPException(502, "验证码邮件发送失败，请稍后重试")
     return {"ok": True, "expires_in": ttl, "cooldown": cooldown}
 
 

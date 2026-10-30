@@ -1311,6 +1311,19 @@ function numberField(label, name, value, hint = '', attrs = '') {
     ${hint ? `<p class="field-hint">${e(hint)}</p>` : ''}</div>`;
 }
 
+function listToText(value) {
+  if (Array.isArray(value)) return value.join(', ');
+  return value == null ? '' : String(value);
+}
+
+function expireStyleChecks(styles) {
+  const selected = new Set(Array.isArray(styles) ? styles : []);
+  const labels = { day: '天', hour: '小时', minute: '分钟', forever: '永久', count: '取件次数' };
+  return Object.entries(labels).map(([key, label]) =>
+    `<label class="check"><input type="checkbox" name="expire_style" value="${key}" ${selected.has(key) ? 'checked' : ''}> ${label}</label>`
+  ).join('');
+}
+
 function adminSettingsHtml(data) {
   const values = data.values || {};
   const bytesToMb = (value) => {
@@ -1346,6 +1359,20 @@ function adminSettingsHtml(data) {
           ${switchRow('oauth_register_enabled', 'OAuth 自动注册', '第三方账号首次登录时自动创建本地用户', Number(values.oauth_register_enabled) === 1)}
           ${switchRow('oauth_auto_link_email', '按邮箱自动绑定', '第三方邮箱与本地账号一致时自动绑定', Number(values.oauth_auto_link_email) === 1)}
           <div class="inline-note" style="margin-top:14px">OAuth 回调地址：<code>${e(String(values.public_url || location.origin).replace(/\/$/, '') + (data.oauth_callback_url || '/auth/oauth/callback'))}</code>，请在各 SSO 应用中登记。</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><div><h2>上传与存储</h2><p>全站生效；单用户配额不能突破这里的上限</p></div></div>
+        <div class="card-body">
+          <div class="form-grid">
+            ${numberField('单文件大小上限（MB）', 'upload_size', bytesToMb(values.upload_size), '超过会被拒绝', 'min="1" step="1" data-unit="mb"')}
+            ${numberField('站点存储总量上限（MB）', 'storage_limit', bytesToMb(values.storage_limit), '所有用户与游客共享；0 表示不限制', 'min="0" step="1" data-unit="mb"')}
+            <div class="field full"><label for="setting-allowed_file_types">允许的文件类型</label><input class="input" id="setting-allowed_file_types" name="allowed_file_types" value="${e(listToText(values.allowed_file_types))}" placeholder="* 或 .zip, image/*"><p class="field-hint">逗号分隔，* 表示不限制</p></div>
+          </div>
+          <label style="display:block;font-size:12.5px;font-weight:600;color:#3f3f46;margin:6px 0 0">允许的过期方式</label>
+          <div class="checks">${expireStyleChecks(values.expire_style)}</div>
+          ${switchRow('enable_chunk', '启用切片上传', '大文件分片上传；需要存储后端支持', Number(values.enable_chunk) === 1)}
         </div>
       </div>
 
@@ -2139,6 +2166,10 @@ async function saveAuthSettings(form) {
   const formData = new FormData(form);
   const values = {};
   for (const [name, raw] of formData.entries()) {
+    if (name === 'expire_style') {
+      (values[name] = values[name] || []).push(String(raw));
+      continue;
+    }
     const input = form.elements[name];
     let value = raw;
     if (input && input.dataset && input.dataset.unit === 'mb') {
@@ -2148,8 +2179,9 @@ async function saveAuthSettings(form) {
     }
     values[name] = value;
   }
-  // 未选中的复选框不会进入 FormData，需要显式补 0。
+  // 未选中的复选框不会进入 FormData，需要显式补 0；多选列表单独处理。
   form.querySelectorAll('input[type="checkbox"][name]').forEach((input) => {
+    if (input.name === 'expire_style') return;
     if (!(input.name in values)) values[input.name] = 0;
     else values[input.name] = input.checked ? 1 : 0;
   });

@@ -128,6 +128,42 @@ class TestAdminAccountApi:
         )
         assert duplicate.status_code == 409, duplicate.text
 
+    async def test_auth_settings_update_upload_and_storage_policy(
+        self, initialized_client
+    ):
+        token = await _admin_token(initialized_client)
+        response = await initialized_client.patch(
+            "/admin/auth-settings",
+            json={
+                "values": {
+                    "upload_size": 20 * 1024 * 1024,
+                    "storage_limit": 100 * 1024 * 1024,
+                    "allowed_file_types": ".zip, image/*",
+                    "expire_style": ["day", "count"],
+                    "enable_chunk": 1,
+                }
+            },
+            headers=_auth(token),
+        )
+        assert response.status_code == 200, response.text
+
+        fetched = await initialized_client.get(
+            "/admin/auth-settings", headers=_auth(token)
+        )
+        values = fetched.json()["detail"]["values"]
+        assert values["upload_size"] == 20 * 1024 * 1024
+        assert values["storage_limit"] == 100 * 1024 * 1024
+        assert values["allowed_file_types"] == [".zip", "image/*"]
+        assert values["expire_style"] == ["day", "count"]
+        assert values["enable_chunk"] == 1
+
+        empty = await initialized_client.patch(
+            "/admin/auth-settings",
+            json={"values": {"expire_style": []}},
+            headers=_auth(token),
+        )
+        assert empty.status_code == 400, empty.text
+
     async def test_auth_settings_requires_a_valid_registration_method(
         self, initialized_client
     ):

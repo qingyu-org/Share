@@ -58,6 +58,11 @@ PURPOSE_RESET = "reset"
 EMAIL_CODE_PURPOSES = {PURPOSE_REGISTER, PURPOSE_LOGIN, PURPOSE_RESET}
 EMAIL_CODE_MAX_ATTEMPTS = 5
 
+# 连续密码错误达到阈值后临时锁定账号。计数落在 app_users 上，重启/多进程
+# 都不会清零；成功登录或管理员重置密码会清除。
+LOGIN_MAX_FAILURES = 5
+LOGIN_LOCK_MINUTES = 15
+
 
 # ============================================================================
 # 基础工具
@@ -173,6 +178,8 @@ def serialize_user(user: User, *, include_admin_fields: bool = False) -> dict[st
                 "register_ip": user.register_ip,
                 "register_region": user.register_region,
                 "token_version": user.token_version,
+                "failed_login_count": user.failed_login_count or 0,
+                "locked_until": user.locked_until,
             }
         )
     return data
@@ -681,6 +688,40 @@ async def verify_admin_password(password: str) -> bool:
     return verify_password(password, str(getattr(settings, "admin_token", "") or ""))
 
 
+_DUMMY_PASSWORD_HASH: Optional[str] = None
+
+
+def _dummy_password_hash() -> str:
+    """账号不存在时也做一次等价的 scrypt 校验，避免用响应时间枚举账号。"""
+    global _DUMMY_PASSWORD_HASH
+    if _DUMMY_PASSWORD_HASH is None:
+        _DUMMY_PASSWORD_HASH = hash_password("fcb-timing-equalizer")
+    return _DUMMY_PASSWORD_HASH
+
+
+async def _register_login_failure(user: User, now: datetime.datetime) -> None:
+    attempts = int(user.failed_login_count or 0) + 1
+    if attempts >= LOGIN_MAX_FAILURES:
+        await User.filter(id=user.id).update(
+            failed_login_count=0,
+            locked_until=now + datetime.timedelta(minutes=LOGIN_LOCK_MINUTES),
+        )
+        raise HTTPException(
+            423, f"登录失败次数过多，账号已锁定 {LOGIN_LOCK_MINUTES} 分钟"
+        )
+    await User.filter(id=user.id).update(failed_login_count=attempts)
+
+
+def _lock_error_message(user: User, now: datetime.datetime) -> str:
+    locked_until = _aware(user.locked_until)
+    remaining = 1
+    if locked_until is not None:
+        remaining = max(
+            1, int((locked_until - now).total_seconds() // 60) + 1
+        )
+    return f"账号已临时锁定，请 {remaining} 分钟后再试"
+
+
 async def login_with_password(
     account: str, password: str, request: Request, *, record_ip: bool = True
 ) -> dict[str, Any]:
@@ -717,9 +758,20 @@ async def login_with_password(
     user = await User.filter(username=account).first()
     if not user and is_email_account:
         user = await User.filter(email=normalize_email(account)).first()
-    if not user or not user.password_hash or not verify_password(
-        password, user.password_hash
-    ):
+
+    now = await get_now()
+    if user and user.locked_until and (_aware(user.locked_until) or now) > now:
+        raise HTTPException(423, _lock_error_message(user, now))
+
+    if user and user.password_hash:
+        password_ok = verify_password(password, user.password_hash)
+    else:
+        # 账号不存在也执行一次哈希校验，响应时间不暴露账号是否存在。
+        verify_password(password, _dummy_password_hash())
+        password_ok = False
+    if not user or not password_ok:
+        if user:
+            await _register_login_failure(user, now)
         await write_log("login", request=request, status="fail", detail=f"账号: {account[:64]}")
         raise HTTPException(401, "账号或密码错误")
     if user.status != STATUS_ACTIVE:
@@ -727,10 +779,16 @@ async def login_with_password(
 
     expires_in = user_session_expire_seconds()
     token = create_user_token(user, expires_in=expires_in)
+    if user.failed_login_count or user.locked_until:
+        await User.filter(id=user.id).update(
+            failed_login_count=0, locked_until=None
+        )
+        user.failed_login_count = 0
+        user.locked_until = None
     if record_ip:
         ip = get_client_ip(request)
         await User.filter(id=user.id).update(
-            last_login_at=await get_now(),
+            last_login_at=now,
             last_login_ip=ip[:64],
             last_login_region=(await lookup_async(ip))[:255] or None,
         )
@@ -812,6 +870,9 @@ async def login_with_email_code(
     token = create_user_token(user)
     ip = get_client_ip(request)
     await User.filter(id=user.id).update(
+        # 邮箱验证码登录证明邮箱归属，同时解除密码失败锁定。
+        failed_login_count=0,
+        locked_until=None,
         last_login_at=await get_now(),
         last_login_ip=ip[:64],
         last_login_region=(await lookup_async(ip))[:255] or None,

@@ -543,12 +543,30 @@ async def admin_reset_password(
         password_hash=hash_password(password),
         must_change_password=bool(data.force_change),
         token_version=(user.token_version or 0) + 1,
+        # 管理员重置密码后解除连续失败锁定。
+        failed_login_count=0,
+        locked_until=None,
     )
     await write_log(
         "admin_password_reset",
         actor={"username": "admin"},
         request=request,
         detail=f"重置用户 {user.username} 的密码",
+    )
+    return APIResponse(detail={"ok": True})
+
+
+@admin_account_api.post("/users/{user_id}/unlock")
+async def admin_unlock_user(user_id: int, request: Request):
+    user = await User.filter(id=user_id).first()
+    if not user:
+        raise HTTPException(404, "用户不存在")
+    await User.filter(id=user_id).update(failed_login_count=0, locked_until=None)
+    await write_log(
+        "admin_user_unlock",
+        actor={"username": "admin"},
+        request=request,
+        detail=f"解除用户 {user.username} 的登录锁定",
     )
     return APIResponse(detail={"ok": True})
 

@@ -140,6 +140,9 @@ class User(models.Model):
     download_count_total = fields.BigIntField(default=0)
     # 修改密码/禁用/管理员强制下线时自增，使旧 JWT 立即失效
     token_version = fields.IntField(default=0)
+    # 连续密码错误次数与临时锁定时间（跨进程生效，重启不清零）
+    failed_login_count = fields.IntField(default=0)
+    locked_until = fields.DatetimeField(null=True)
     remark = fields.CharField(max_length=500, null=True)
     created_at = fields.DatetimeField(auto_now_add=True, index=True)
     updated_at = fields.DatetimeField(auto_now=True)

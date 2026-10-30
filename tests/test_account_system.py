@@ -351,6 +351,50 @@ class TestUserUploadAndQuota:
         response = await initialized_client.post("/share/select", json={"code": code})
         assert response.status_code == 403, response.text
 
+    async def test_repeated_password_failures_lock_the_account(
+        self, initialized_client
+    ):
+        admin_token = await _admin_token(initialized_client)
+        user = await _create_user(initialized_client, admin_token)
+
+        for _ in range(4):
+            wrong = await initialized_client.post(
+                "/auth/login",
+                json={"account": "alice", "password": "wrong-password"},
+            )
+            assert wrong.status_code == 401, wrong.text
+
+        fifth = await initialized_client.post(
+            "/auth/login",
+            json={"account": "alice", "password": "wrong-password"},
+        )
+        assert fifth.status_code == 423, fifth.text
+
+        # 锁定期间即使密码正确也不能登录。
+        locked = await initialized_client.post(
+            "/auth/login",
+            json={"account": "alice", "password": "alice-password"},
+        )
+        assert locked.status_code == 423, locked.text
+
+        # 管理员可以立即解锁。
+        unlocked = await initialized_client.post(
+            f"/admin/users/{user['id']}/unlock", headers=_auth(admin_token)
+        )
+        assert unlocked.status_code == 200, unlocked.text
+
+        ok = await initialized_client.post(
+            "/auth/login",
+            json={"account": "alice", "password": "alice-password"},
+        )
+        assert ok.status_code == 200, ok.text
+
+        from apps.base.models import User
+
+        stored = await User.get(id=user["id"])
+        assert stored.failed_login_count == 0
+        assert stored.locked_until is None
+
     async def test_renewal_cannot_exceed_max_valid_days(self, initialized_client):
         admin_token = await _admin_token(initialized_client)
         user = await _create_user(initialized_client, admin_token, expire_days=1)

@@ -134,6 +134,9 @@ class User(models.Model):
     daily_download_bytes = fields.BigIntField(null=True)
     daily_upload_count = fields.IntField(null=True)
     daily_download_count = fields.IntField(null=True)
+    # 累计上限：NULL=跟随全局，0=不限制，>0=具体字节数
+    download_bytes_limit = fields.BigIntField(null=True)
+    storage_bytes_limit = fields.BigIntField(null=True)
     upload_bytes_total = fields.BigIntField(default=0)
     download_bytes_total = fields.BigIntField(default=0)
     upload_count_total = fields.BigIntField(default=0)

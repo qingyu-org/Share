@@ -828,9 +828,10 @@ function kindBadge(kind) {
 
 function userOverviewHtml(data) {
   const account = data.user || {};
-  const usage = data.usage || { usage: {}, limits: {} };
+  const usage = data.usage || { usage: {}, limits: {}, lifetime: {} };
   const used = usage.usage || {};
   const limits = usage.limits || {};
+  const lifetime = usage.lifetime || {};
   const held = data.held_files || {};
   const expiry = data.expiry || {};
   const expireText = account.expire_at ? expiryLabel(account.expire_at) : '永久有效';
@@ -870,6 +871,9 @@ function userOverviewHtml(data) {
             ${quotaBar('下载流量', used.download_bytes, limits.download_bytes)}
             ${quotaBar('上传次数', used.upload_count, limits.upload_count, fmtCount)}
             ${quotaBar('下载次数', used.download_count, limits.download_count, fmtCount)}
+            <p class="field-hint" style="margin:14px 0 8px">累计限制（不受每日重置影响）</p>
+            ${quotaBar('累计下载流量', lifetime.download_bytes, lifetime.download_limit)}
+            ${quotaBar('当前存储占用', lifetime.storage_used ?? held.size, lifetime.storage_limit)}
           </div>
         </div>
         <div class="card">
@@ -929,7 +933,9 @@ function expiryFields(config) {
   const options = styles.map((style) => `<option value="${e(style)}">${e(EXPIRE_LABELS[style] || style)}</option>`).join('');
   const maxHint = Number(config.max_save_seconds) > 0
     ? `最长保存 ${fmtDuration(config.max_save_seconds)}（管理员限制）`
-    : '管理员未设置最长保存时间';
+    : '未设置最长保存时间时默认最多 7 天';
+  const maxCount = Number(config.max_expire_count) || 0;
+  const countHint = maxCount ? `取件次数最多 ${maxCount} 次` : '';
   return `
     <div class="form-grid">
       <div class="field">
@@ -938,8 +944,8 @@ function expiryFields(config) {
       </div>
       <div class="field">
         <label>有效期数值</label>
-        <input class="input" name="expire_value" type="number" min="1" value="1">
-        <p class="field-hint">选择「永久」时忽略此值 · ${e(maxHint)}</p>
+        <input class="input" name="expire_value" type="number" min="1" value="1" data-count-max="${maxCount}">
+        <p class="field-hint">选择「永久」时忽略此值 · ${e(maxHint)}${countHint ? ` · ${e(countHint)}` : ''}</p>
       </div>
     </div>`;
 }
@@ -1333,7 +1339,7 @@ function adminSettingsHtml(data) {
       </div>
 
       <div class="card">
-        <div class="card-head"><div><h2>用户与配额默认值</h2><p>用户级设置优先于这里的默认值；0 表示不限制</p></div></div>
+        <div class="card-head"><div><h2>用户与配额默认值</h2><p>这里是全局默认值，单个用户可在「用户管理 → 编辑」中覆盖；0 表示不限制</p></div></div>
         <div class="card-body">
           <div class="form-grid">
             ${numberField('新用户默认有效期（天）', 'default_user_valid_days', values.default_user_valid_days ?? 30, '0 表示永不过期', 'min="0" max="3650"')}
@@ -1346,6 +1352,9 @@ function adminSettingsHtml(data) {
             ${numberField('默认每日下载流量（MB）', 'default_daily_download_bytes', bytesToMb(values.default_daily_download_bytes), '0 表示不限', 'min="0" step="0.1" data-unit="mb"')}
             ${numberField('默认每日上传次数', 'default_daily_upload_count', values.default_daily_upload_count ?? 0, '0 表示不限', 'min="0"')}
             ${numberField('默认每日下载次数', 'default_daily_download_count', values.default_daily_download_count ?? 0, '0 表示不限', 'min="0"')}
+            ${numberField('默认累计下载流量（MB）', 'default_download_bytes_limit', bytesToMb(values.default_download_bytes_limit), '终身累计；0 表示不限', 'min="0" step="0.1" data-unit="mb"')}
+            ${numberField('默认用户存储空间（MB）', 'default_storage_bytes_limit', bytesToMb(values.default_storage_bytes_limit), '按当前持有文件计算；0 表示不限', 'min="0" step="0.1" data-unit="mb"')}
+            ${numberField('单次分享最多取件次数', 'max_expire_count', values.max_expire_count ?? 1000, '防止次数式分享变相永久保存', 'min="1" max="100000"')}
           </div>
           ${switchRow('self_renew_enabled', '允许用户自助续期', '关闭后只能由管理员续期', Number(values.self_renew_enabled) === 1)}
         </div>
@@ -1724,6 +1733,20 @@ async function sendEmailCode(button) {
 
 async function onChange(event) {
   const input = event.target;
+  // 次数式过期时把输入框上限切成管理员配置的 max_expire_count。
+  if (input.name === 'expire_style') {
+    const form = input.closest('form');
+    const valueInput = form && form.querySelector('input[name="expire_value"]');
+    if (valueInput) {
+      const maxCount = Number(valueInput.dataset.countMax || 0);
+      if (input.value === 'count') {
+        if (maxCount) valueInput.max = String(maxCount);
+        if (!valueInput.value || Number(valueInput.value) < 1) valueInput.value = '1';
+      } else {
+        valueInput.removeAttribute('max');
+      }
+    }
+  }
   // 筛选表单里的下拉框即时生效，省一次点击。
   if (input.tagName === 'SELECT') {
     const form = input.closest('form[data-filter]');
@@ -1948,6 +1971,8 @@ function openUserModal(user) {
         <div class="field"><label>每日下载流量（MB）</label><input class="input" name="daily_download_bytes" type="number" min="0" step="0.1" value="${quota.daily_download_bytes == null ? '' : bytesToMb(quota.daily_download_bytes)}" placeholder="跟随全局"><p class="field-hint">留空跟随全局；0 表示不限制</p></div>
         <div class="field"><label>每日上传次数</label><input class="input" name="daily_upload_count" type="number" min="0" value="${quota.daily_upload_count ?? ''}" placeholder="跟随全局"><p class="field-hint">留空跟随全局；0 表示不限制</p></div>
         <div class="field"><label>每日下载次数</label><input class="input" name="daily_download_count" type="number" min="0" value="${quota.daily_download_count ?? ''}" placeholder="跟随全局"><p class="field-hint">留空跟随全局；0 表示不限制</p></div>
+        <div class="field"><label>累计下载流量上限（MB）</label><input class="input" name="download_bytes_limit" type="number" min="0" step="0.1" value="${quota.download_bytes_limit == null ? '' : bytesToMb(quota.download_bytes_limit)}" placeholder="跟随全局"><p class="field-hint">终身累计，达到后不能再下载；留空跟随全局，0 不限</p></div>
+        <div class="field"><label>存储空间上限（MB）</label><input class="input" name="storage_bytes_limit" type="number" min="0" step="0.1" value="${quota.storage_bytes_limit == null ? '' : bytesToMb(quota.storage_bytes_limit)}" placeholder="跟随全局"><p class="field-hint">按当前持有文件计算；留空跟随全局，0 不限</p></div>
         <div class="field full"><label>备注</label><input class="input" name="remark" value="${e(user ? user.remark || '' : '')}" placeholder="用途、联系方式等"></div>
       </form>`,
     footer: `<button class="btn" type="button" data-close-modal>取消</button><button class="btn btn-primary" type="button" data-action="submit-user">保存</button>`,
@@ -1985,6 +2010,8 @@ async function saveUserModal(form) {
     daily_download_bytes: toBytes(raw.daily_download_bytes),
     daily_upload_count: toCount(raw.daily_upload_count),
     daily_download_count: toCount(raw.daily_download_count),
+    download_bytes_limit: toBytes(raw.download_bytes_limit),
+    storage_bytes_limit: toBytes(raw.storage_bytes_limit),
   };
   if (raw.expire_at !== undefined) body.expire_at = raw.expire_at || null;
   if (id) {

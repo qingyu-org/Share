@@ -72,6 +72,9 @@ class ConfigService:
         "default_daily_download_bytes",
         "default_daily_upload_count",
         "default_daily_download_count",
+        "default_download_bytes_limit",
+        "default_storage_bytes_limit",
+        "max_expire_count",
         "log_retention_days",
         "smtp_enabled",
         "smtp_port",
@@ -155,6 +158,21 @@ class ConfigService:
                 status_code=400,
                 detail="storage_limit 不能小于 0",
             )
+
+        if int(next_config.get("max_expire_count", 1000)) < 1:
+            raise HTTPException(
+                status_code=400,
+                detail="max_expire_count 必须大于 0",
+            )
+        for key in (
+            "default_download_bytes_limit",
+            "default_storage_bytes_limit",
+        ):
+            if int(next_config.get(key, 0) or 0) < 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{key} 不能小于 0",
+                )
 
         if int(next_config.get("smtp_enabled", 0) or 0):
             if not str(next_config.get("smtp_host", "") or "").strip():

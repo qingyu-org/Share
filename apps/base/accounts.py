@@ -31,6 +31,7 @@ from apps.base.models import (
     AuthTicket,
     DailyUsage,
     EmailCode,
+    FileCodes,
     KeyValue,
     OAuthAccount,
     OAuthProvider,
@@ -208,6 +209,8 @@ def serialize_user(user: User, *, include_admin_fields: bool = False) -> dict[st
             "daily_download_bytes": user.daily_download_bytes,
             "daily_upload_count": user.daily_upload_count,
             "daily_download_count": user.daily_download_count,
+            "download_bytes_limit": user.download_bytes_limit,
+            "storage_bytes_limit": user.storage_bytes_limit,
         },
         "totals": {
             "upload_bytes": user.upload_bytes_total or 0,
@@ -487,6 +490,18 @@ def effective_limit(actor: dict[str, Any] | None, key: str) -> int:
     return max(0, _int_setting(f"default_{key}", 0))
 
 
+async def owned_storage_bytes(user_id: int) -> int:
+    """该用户当前占用的存储字节数（不含 NAS 本地引用分享）。"""
+    from apps.base.quota import owned_storage_queryset
+
+    rows = (
+        await owned_storage_queryset(FileCodes.filter(owner_id=user_id))
+        .annotate(total=Sum("size"))
+        .values("total")
+    )
+    return int(rows[0]["total"] or 0) if rows else 0
+
+
 async def get_or_create_usage(user_id: int, day: Optional[datetime.date] = None) -> DailyUsage:
     now = await get_now()
     day = day or now.date()
@@ -520,16 +535,33 @@ async def get_usage_snapshot(user_id: int | None) -> dict[str, Any]:
                 "upload_count": 0,
                 "download_count": 0,
             },
+            "lifetime": {
+                "download_bytes": 0,
+                "download_limit": 0,
+                "storage_used": 0,
+                "storage_limit": 0,
+            },
         }
     usage = await get_or_create_usage(user_id)
-    actor = {"id": user_id, "is_guest": False, "user": await User.filter(id=user_id).first()}
+    actor: dict[str, Any] = {
+        "id": user_id,
+        "is_guest": False,
+        "user": await User.filter(id=user_id).first(),
+    }
     limits = {
         "upload_bytes": effective_limit(actor, "daily_upload_bytes"),
         "download_bytes": effective_limit(actor, "daily_download_bytes"),
         "upload_count": effective_limit(actor, "daily_upload_count"),
         "download_count": effective_limit(actor, "daily_download_count"),
     }
-    return {"usage": usage_to_dict(usage), "limits": limits}
+    user = actor.get("user")
+    lifetime = {
+        "download_bytes": int(user.download_bytes_total or 0) if user else 0,
+        "download_limit": effective_limit(actor, "download_bytes_limit"),
+        "storage_used": await owned_storage_bytes(user_id),
+        "storage_limit": effective_limit(actor, "storage_bytes_limit"),
+    }
+    return {"usage": usage_to_dict(usage), "limits": limits, "lifetime": lifetime}
 
 
 def _quota_error(label: str, limit: int) -> HTTPException:
@@ -557,6 +589,19 @@ async def enforce_upload_quota(actor: dict[str, Any] | None, size: int) -> None:
         raise _quota_error("上传流量", byte_limit)
     if count_limit and (usage.upload_count or 0) + 1 > count_limit:
         raise _quota_error("上传次数", count_limit)
+    storage_limit = effective_limit(actor, "storage_bytes_limit")
+    if storage_limit and await owned_storage_bytes(user.id) + max(0, size) > storage_limit:
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "code": "STORAGE_QUOTA_EXCEEDED",
+                "message": (
+                    f"当前账号的存储空间已达上限（{storage_limit} 字节），"
+                    "请删除部分文件或联系管理员"
+                ),
+                "limit": storage_limit,
+            },
+        )
 
 
 async def enforce_download_quota(actor: dict[str, Any] | None, size: int) -> None:
@@ -574,6 +619,19 @@ async def enforce_download_quota(actor: dict[str, Any] | None, size: int) -> Non
         raise _quota_error("下载流量", byte_limit)
     if count_limit and (usage.download_count or 0) + 1 > count_limit:
         raise _quota_error("下载次数", count_limit)
+    total_limit = effective_limit(actor, "download_bytes_limit")
+    if total_limit and (user.download_bytes_total or 0) + max(0, size) > total_limit:
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "code": "TOTAL_QUOTA_EXCEEDED",
+                "message": (
+                    f"当前账号的累计下载流量已达上限（{total_limit} 字节），"
+                    "请联系管理员调整"
+                ),
+                "limit": total_limit,
+            },
+        )
 
 
 async def _bump_usage(

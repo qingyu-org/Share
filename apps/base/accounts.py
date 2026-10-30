@@ -786,7 +786,14 @@ def _token_response(user: User | None, token: str, expires_in: int) -> dict[str,
 
 
 def _looks_like_admin_account(account: str) -> bool:
-    return bool(account.strip()) and account.strip().lower() == admin_username().lower()
+    value = account.strip().lower()
+    if not value:
+        return False
+    name = admin_username().lower()
+    if value == name:
+        return True
+    # 兼容旧别名：仅在管理员仍使用默认名称时生效，改名后不会留下后门。
+    return name == ADMIN_USERNAME and value == "administrator"
 
 
 async def verify_admin_password(password: str) -> bool:

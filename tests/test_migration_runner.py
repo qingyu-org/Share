@@ -1,5 +1,5 @@
 """Migration runner coverage: discovery order, registration, idempotency,
-and failure propagation. Runs the REAL migrations (001-009) against an
+and failure propagation. Runs the REAL migrations (001-010) against an
 in-memory database — the same code path a deployment upgrade takes.
 """
 import pytest
@@ -8,7 +8,7 @@ from tortoise import Tortoise
 from core.database import execute_migrations
 from tests.helpers import MEMORY_DB_CONFIG, close_db
 
-EXPECTED = [f"migrations_{i:03d}.py" for i in range(1, 10)]
+EXPECTED = [f"migrations_{i:03d}.py" for i in range(1, 11)]
 
 
 @pytest.fixture
@@ -60,8 +60,8 @@ class TestMigrationRunner:
         """部分已登记（模拟中途升级）：只执行缺口，顺序保持。"""
         conn = Tortoise.get_connection("default")
         await conn.execute_query("DELETE FROM migrates")
-        # 预登记 007/008/009（模拟已执行过末尾迁移的库），验证 runner 只跑缺口
-        # 001-006 且跳过已登记的 007/008/009（跳过语义 = 不再执行其 DDL）
+        # 预登记 008/009/010（模拟已执行过末尾迁移的库），验证 runner 只跑缺口
+        # 001-007 且跳过已登记的 008/009/010（跳过语义 = 不再执行其 DDL）
         for name in EXPECTED[-3:]:
             await conn.execute_query(
                 "INSERT INTO migrates (migration_file) VALUES (?)", [name]
@@ -103,6 +103,12 @@ class TestMigrationRunner:
             "storagereservation",
             "migrates",
         } <= tables
+        # 010 为存量库补登录锁定列
+        user_columns = {
+            row["name"]
+            for row in await conn.execute_query_dict("PRAGMA table_info(app_users)")
+        }
+        assert {"failed_login_count", "locked_until"} <= user_columns
 
     async def test_failure_propagates_and_halts(self, fresh_db, monkeypatch):
         """迁移执行失败必须向上抛（启动失败可见），不能静默吞掉。"""

@@ -776,6 +776,11 @@ function userStatusBadge(user) {
   return badge('正常', 'success');
 }
 
+function isLocked(user) {
+  const date = parseDate(user.locked_until);
+  return !!date && date.getTime() > Date.now();
+}
+
 function quotaBar(label, used, limit, formatter = fmtBytes) {
   const hasLimit = Number(limit) > 0;
   const percent = hasLimit ? Math.min(100, (Number(used || 0) / Number(limit)) * 100) : 0;
@@ -1192,7 +1197,7 @@ function adminUsersHtml(data) {
           return `<tr>
             <td><div class="cell-main">${e(user.username)}</div><div class="cell-sub">${e(user.email || '未设置邮箱')}</div></td>
             <td>${user.role === 'admin' ? badge('管理员', 'accent') : badge('用户', '')}</td>
-            <td>${userStatusBadge(user)}</td>
+            <td>${userStatusBadge(user)}${isLocked(user) ? ` ${badge('临时锁定', 'warning')}` : ''}</td>
             <td class="cell-sub">${e(expiryLabel(user.expire_at))}</td>
             <td class="cell-sub">↑ ${fmtBytes(today.upload_bytes)}<br>↓ ${fmtBytes(today.download_bytes)}</td>
             <td>${Number(user.file_count || 0)}</td>
@@ -1201,6 +1206,7 @@ function adminUsersHtml(data) {
               <button class="btn btn-sm" type="button" data-action="user-edit" data-id="${user.id}">${icon('edit')}编辑</button>
               <button class="btn btn-sm" type="button" data-action="user-renew" data-id="${user.id}" data-name="${e(user.username)}">续期</button>
               <button class="btn btn-sm" type="button" data-action="user-reset" data-id="${user.id}" data-name="${e(user.username)}">${icon('key')}密码</button>
+              ${isLocked(user) ? `<button class="btn btn-sm" type="button" data-action="user-unlock" data-id="${user.id}" data-name="${e(user.username)}">${icon('check')}解锁</button>` : ''}
               <button class="btn btn-sm" type="button" data-action="user-force-logout" data-id="${user.id}" data-name="${e(user.username)}">${icon('logout')}</button>
               <button class="btn btn-sm btn-danger" type="button" data-action="user-delete" data-id="${user.id}" data-name="${e(user.username)}">${icon('trash')}</button>
             </div></td>
@@ -1622,6 +1628,12 @@ async function runAction(action, el) {
   }
   if (action === 'user-reset') {
     openResetModal(el.dataset.id, el.dataset.name || '');
+    return;
+  }
+  if (action === 'user-unlock') {
+    await api(`/admin/users/${el.dataset.id}/unlock`, { method: 'POST' });
+    toast('已解除登录锁定', 'success');
+    renderRoute();
     return;
   }
   if (action === 'user-force-logout') {

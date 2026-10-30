@@ -1439,6 +1439,9 @@ function adminOAuthHtml(data) {
 function adminSystemHtml(overview, ip) {
   const files = overview.files || {};
   const users = overview.users || {};
+  // 只有环境管理员（uid=0）能修改站点管理员账号；数据库管理员看到自己的改名
+  // 入口没有意义，也不允许调用该接口。
+  const isRootAdmin = !!state.me && !!state.me.user && Number(state.me.user.id) === 0;
   return `
     <div class="grid-2">
       <div class="card">
@@ -1481,6 +1484,7 @@ function adminSystemHtml(overview, ip) {
         </form>
       </div>
     </div>
+    ${isRootAdmin ? `
     <div class="card">
       <div class="card-head"><div><h2>管理员账号</h2><p>修改后所有会话立即失效，需要用新账号重新登录</p></div></div>
       <div class="card-body">
@@ -1490,7 +1494,7 @@ function adminSystemHtml(overview, ip) {
           <button class="btn btn-primary" type="submit">更新管理员账号</button>
         </form>
       </div>
-    </div>`;
+    </div>` : ''}`;
 }
 
 /* ------------------------------ 事件 ------------------------------ */

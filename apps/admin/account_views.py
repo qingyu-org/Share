@@ -29,6 +29,7 @@ from apps.base.mailer import is_valid_email, normalize_email, send_email, smtp_c
 from apps.base.models import AccessLog, DailyUsage, FileCodes, KeyValue, OAuthAccount, OAuthProvider, User
 from apps.base.quota import owned_storage_queryset
 from core.response import APIResponse
+from core.security import normalize_public_url
 from core.settings import settings
 from core.utils import get_now, hash_password
 
@@ -41,6 +42,7 @@ AUTH_SETTING_KEYS = {
     "name",
     "description",
     "site_icon",
+    "public_url",
     "page_explain",
     "register_enabled",
     "password_login_enabled",
@@ -733,6 +735,12 @@ def _coerce_auth_settings(values: dict[str, Any]) -> dict[str, Any]:
                 raise HTTPException(400, f"{key} 必须是整数")
         else:
             next_values[key] = str(value or "")
+
+    if "public_url" in next_values:
+        try:
+            next_values["public_url"] = normalize_public_url(next_values["public_url"])
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
 
     checks = {
         "password_min_length": (6, 64),

@@ -1309,6 +1309,7 @@ function adminSettingsHtml(data) {
             <div class="field"><label for="setting-name">站点名称</label><input class="input" id="setting-name" name="name" value="${e(values.name || '')}" required></div>
             <div class="field"><label for="setting-site_icon">站点图标 URL</label><input class="input" id="setting-site_icon" name="site_icon" value="${e(values.site_icon || '')}" placeholder="/favicon.ico 或 https://..."></div>
             <div class="field full"><label for="setting-description">站点描述</label><input class="input" id="setting-description" name="description" value="${e(values.description || '')}"></div>
+            <div class="field full"><label for="setting-public_url">站点公开地址</label><input class="input" id="setting-public_url" name="public_url" value="${e(values.public_url || '')}" placeholder="https://files.example.com"><p class="field-hint">用于生成 OAuth 回调地址。反向代理或自定义域名部署时建议填写；留空则按请求 Host 推断</p></div>
             <div class="field full"><label for="setting-page_explain">分享页说明</label><textarea class="textarea" id="setting-page_explain" name="page_explain">${e(values.page_explain || '')}</textarea></div>
           </div>
         </div>
@@ -1327,7 +1328,7 @@ function adminSettingsHtml(data) {
           ${switchRow('oauth_login_enabled', 'OAuth 登录', '显示已启用服务商的登录入口', Number(values.oauth_login_enabled) === 1)}
           ${switchRow('oauth_register_enabled', 'OAuth 自动注册', '第三方账号首次登录时自动创建本地用户', Number(values.oauth_register_enabled) === 1)}
           ${switchRow('oauth_auto_link_email', '按邮箱自动绑定', '第三方邮箱与本地账号一致时自动绑定', Number(values.oauth_auto_link_email) === 1)}
-          <div class="inline-note" style="margin-top:14px">OAuth 回调地址：<code>${e(location.origin + (data.oauth_callback_url || '/auth/oauth/callback'))}</code>，请在各 SSO 应用中登记。</div>
+          <div class="inline-note" style="margin-top:14px">OAuth 回调地址：<code>${e(String(values.public_url || location.origin).replace(/\/$/, '') + (data.oauth_callback_url || '/auth/oauth/callback'))}</code>，请在各 SSO 应用中登记。</div>
         </div>
       </div>
 

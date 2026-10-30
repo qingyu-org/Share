@@ -23,6 +23,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "description": "轻量、安全的文件与文本中转站",
     # 站点图标：支持 http(s) 地址、站内路径或 data:image/*；留空使用默认字母图标。
     "site_icon": "",
+    # 站点对外根地址（如 https://files.example.com）。配置后用于生成 OAuth
+    # 回调地址，不信任请求 Host 头；留空则按请求推断（兼容旧部署）。
+    "public_url": "",
     "notify_title": "系统通知",
     "notify_content": '欢迎使用 FileCodeBox，本程序开源于 <a href="https://github.com/vastsa/FileCodeBox" target="_blank">Github</a> ，欢迎Star和Fork。',
     "page_explain": "请勿上传或分享违法内容。根据《中华人民共和国网络安全法》、《中华人民共和国刑法》、《中华人民共和国治安管理处罚法》等相关规定。 传播或存储违法、违规内容，会受到相关处罚，严重者将承担刑事责任。本站坚决配合相关部门，确保网络内容的安全，和谐，打造绿色网络环境。",

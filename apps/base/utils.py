@@ -128,4 +128,11 @@ ip_limit = {
     "metadata": IPRateLimit(count=settings.error_count, minutes=settings.error_minute),
     "upload": IPRateLimit(count=settings.upload_count, minutes=settings.upload_minute),
     "login": IPRateLimit(count=settings.login_count, minutes=settings.login_minute),
+    # 账户类端点的独立限流。与管理员可调的 upload/login 不同，这里用固定
+    # 的保守值：这些接口一旦被刷，直接消耗 SMTP 额度或产生大量账号，
+    # 正常用户几乎不会在 1 小时内注册 5 次或请求 10 次验证码。
+    "register": IPRateLimit(count=5, minutes=60),
+    "email_code": IPRateLimit(count=10, minutes=60),
+    "password_reset": IPRateLimit(count=5, minutes=60),
+    "oauth": IPRateLimit(count=20, minutes=10),
 }

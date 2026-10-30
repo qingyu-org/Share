@@ -51,6 +51,7 @@ from core.response import APIResponse
 from core.settings import settings
 from core.storage import storages
 from core.utils import get_now, hash_password
+from apps.base.utils import ip_limit
 
 auth_api = APIRouter(prefix="/auth", tags=["认证"])
 user_api = APIRouter(prefix="/user", tags=["用户中心"])
@@ -197,16 +198,21 @@ async def auth_public_config():
 
 @auth_api.post("/login")
 async def login(data: LoginRequest, request: Request):
-    from apps.base.utils import ip_limit
-
-    ip_limit["login"](request)
+    # 只把失败的登录计入窗口：正常登录不应消耗重试额度。
+    ip = ip_limit["login"](request)
     account = data.account or data.username
-    result = await login_with_password(account, data.password, request)
+    try:
+        result = await login_with_password(account, data.password, request)
+    except HTTPException as exc:
+        if exc.status_code in {400, 401, 403}:
+            ip_limit["login"].add_ip(ip)
+        raise
     return APIResponse(detail=result)
 
 
 @auth_api.post("/register")
 async def register(data: RegisterRequest, request: Request):
+    ip_limit["register"].hit(request)
     result = await register_user(
         username=data.username,
         email=data.email,
@@ -219,6 +225,7 @@ async def register(data: RegisterRequest, request: Request):
 
 @auth_api.post("/email-code")
 async def send_email_code(data: EmailCodeRequest, request: Request):
+    ip_limit["email_code"].hit(request)
     # 重置密码场景不暴露邮箱是否注册：统一返回成功，但只有已注册邮箱才真正发送。
     if data.purpose == "reset":
         email = str(data.email or "").strip().lower()
@@ -231,15 +238,19 @@ async def send_email_code(data: EmailCodeRequest, request: Request):
 
 @auth_api.post("/email-login")
 async def email_login(data: EmailLoginRequest, request: Request):
-    from apps.base.utils import ip_limit
-
-    ip_limit["login"](request)
-    result = await login_with_email_code(data.email, data.code, request)
+    ip = ip_limit["login"](request)
+    try:
+        result = await login_with_email_code(data.email, data.code, request)
+    except HTTPException as exc:
+        if exc.status_code in {400, 401, 403, 404}:
+            ip_limit["login"].add_ip(ip)
+        raise
     return APIResponse(detail=result)
 
 
 @auth_api.post("/reset-password")
-async def reset_password(data: ResetPasswordRequest):
+async def reset_password(data: ResetPasswordRequest, request: Request):
+    ip_limit["password_reset"].hit(request)
     from apps.base.accounts import validate_password
 
     new_password = validate_password(data.new_password)
@@ -325,6 +336,7 @@ def _request_is_https(request: Request) -> bool:
 
 @auth_api.get("/oauth/{slug}/start")
 async def oauth_start(slug: str, request: Request, mode: str = "login"):
+    ip_limit["oauth"].hit(request)
     actor = await resolve_actor(request)
     if mode not in {"login", "bind"}:
         raise HTTPException(400, "OAuth 模式不正确")
@@ -525,7 +537,8 @@ async def oauth_callback(request: Request, code: str = "", state: str = ""):
 
 
 @auth_api.post("/oauth/exchange")
-async def oauth_exchange(data: OAuthExchangeRequest):
+async def oauth_exchange(data: OAuthExchangeRequest, request: Request):
+    ip_limit["oauth"].hit(request)
     user = await consume_auth_ticket(data.ticket)
     if user is None:
         from apps.base.accounts import create_admin_token

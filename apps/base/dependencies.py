@@ -134,3 +134,14 @@ class IPRateLimit:
         if not self.check_ip(ip):
             raise HTTPException(status_code=423, detail="请求次数过多，请稍后再试")
         return ip
+
+    def hit(self, request: Request) -> str:
+        """Check the window and record this attempt.
+
+        For endpoints where every request counts (register, email codes,
+        OAuth start). Login uses ``__call__`` + ``add_ip`` on failure only,
+        so normal sign-ins do not consume the failure budget.
+        """
+        ip = self(request)
+        self.add_ip(ip)
+        return ip

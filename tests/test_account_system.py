@@ -92,6 +92,42 @@ class TestAdminAccountApi:
         listing = await initialized_client.get("/admin/users", headers=_auth(token))
         assert listing.json()["detail"]["total"] == 0
 
+    async def test_admin_can_rename_a_user(self, initialized_client):
+        token = await _admin_token(initialized_client)
+        user = await _create_user(initialized_client, token)
+
+        renamed = await initialized_client.patch(
+            f"/admin/users/{user['id']}",
+            json={"username": "alice2"},
+            headers=_auth(token),
+        )
+        assert renamed.status_code == 200, renamed.text
+        assert renamed.json()["detail"]["user"]["username"] == "alice2"
+
+        login = await initialized_client.post(
+            "/auth/login",
+            json={"account": "alice2", "password": "alice-password"},
+        )
+        assert login.status_code == 200, login.text
+        old = await initialized_client.post(
+            "/auth/login",
+            json={"account": "alice", "password": "alice-password"},
+        )
+        assert old.status_code == 401, old.text
+
+        other = await _create_user(
+            initialized_client,
+            token,
+            username="bob",
+            email="bob@example.com",
+        )
+        duplicate = await initialized_client.patch(
+            f"/admin/users/{other['id']}",
+            json={"username": "alice2"},
+            headers=_auth(token),
+        )
+        assert duplicate.status_code == 409, duplicate.text
+
     async def test_auth_settings_requires_a_valid_registration_method(
         self, initialized_client
     ):

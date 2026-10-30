@@ -46,6 +46,11 @@ AUTH_SETTING_KEYS = {
     "site_icon",
     "public_url",
     "page_explain",
+    "upload_size",
+    "storage_limit",
+    "allowed_file_types",
+    "expire_style",
+    "enable_chunk",
     "register_enabled",
     "password_login_enabled",
     "email_login_enabled",
@@ -69,6 +74,9 @@ AUTH_SETTING_KEYS = {
     "default_download_bytes_limit",
     "default_storage_bytes_limit",
     "max_expire_count",
+    "upload_size",
+    "storage_limit",
+    "enable_chunk",
     "log_retention_days",
     "smtp_enabled",
     "smtp_host",
@@ -112,6 +120,9 @@ INT_SETTING_KEYS = {
     "default_download_bytes_limit",
     "default_storage_bytes_limit",
     "max_expire_count",
+    "upload_size",
+    "storage_limit",
+    "enable_chunk",
     "log_retention_days",
     "smtp_enabled",
     "smtp_port",
@@ -776,6 +787,15 @@ def _coerce_auth_settings(values: dict[str, Any]) -> dict[str, Any]:
     for key, value in values.items():
         if key not in AUTH_SETTING_KEYS:
             continue
+        if key in {"allowed_file_types", "expire_style"}:
+            if isinstance(value, str):
+                items = [item.strip() for item in value.split(",") if item.strip()]
+            elif isinstance(value, list):
+                items = [str(item).strip() for item in value if str(item).strip()]
+            else:
+                items = []
+            next_values[key] = items
+            continue
         if key in INT_SETTING_KEYS:
             if value == "" or value is None:
                 continue
@@ -791,6 +811,22 @@ def _coerce_auth_settings(values: dict[str, Any]) -> dict[str, Any]:
             next_values["public_url"] = normalize_public_url(next_values["public_url"])
         except ValueError as exc:
             raise HTTPException(400, str(exc))
+    if "expire_style" in next_values:
+        if not next_values["expire_style"]:
+            raise HTTPException(400, "至少需要保留一种过期方式")
+        invalid = set(next_values["expire_style"]) - {
+            "day",
+            "hour",
+            "minute",
+            "forever",
+            "count",
+        }
+        if invalid:
+            raise HTTPException(400, "存在无效的过期方式")
+    if "allowed_file_types" in next_values and not next_values["allowed_file_types"]:
+        next_values["allowed_file_types"] = ["*"]
+    if "upload_size" in next_values and next_values["upload_size"] < 1:
+        raise HTTPException(400, "单文件大小上限必须大于 0")
 
     checks = {
         "password_min_length": (6, 64),

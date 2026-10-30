@@ -85,6 +85,7 @@ python -m uvicorn main:app --host 127.0.0.1 --port 12345
 - 反向代理后部署：设置 `FORWARDED_ALLOW_IPS` 为代理网段，并在后台「认证与站点 → 站点公开地址」填写外部域名；否则日志/限流只能看到代理 IP，OAuth 回调地址也可能不正确。
 - 健康检查：`GET /health`（初始化前也返回 200）。镜像与 `docker-compose.yml` 均内置健康检查，compose 另带代理变量。
 - 使用 Compose：`docker compose up -d`，数据保存在 `fcb-data` 卷；改版本号只需修改 `docker-compose.yml` 里的 `image`。
+- 使用本仓库代码自建镜像：`docker build -t filecodebox:local .`，再把 `docker-compose.yml` 的 `image` 改成 `filecodebox:local`，或直接写成 `build: .`。发布工作流会自动构建 `ghcr.io/<你的仓库>` 镜像。
 
 ## AI 客户端与 MCP
 

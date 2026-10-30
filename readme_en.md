@@ -82,6 +82,7 @@ For the full public site, use Docker (which builds the themes) or copy a build o
 - Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` to the proxy network and fill in **Public site URL** in the console. Otherwise logs and rate limits only see the proxy IP, and OAuth callbacks may be wrong.
 - Health check: `GET /health` (responds before setup too). Both the image and `docker-compose.yml` define one; compose also passes the proxy variable.
 - Compose: `docker compose up -d` (data in the `fcb-data` volume); change the version by editing `image`.
+- Build from this repository: `docker build -t filecodebox:local .`, then set `image` in `docker-compose.yml` to `filecodebox:local` (or use `build: .`). The release workflow publishes `ghcr.io/<your-repo>` images.
 
 ## MCP for AI clients
 

@@ -24,7 +24,9 @@ from apps.base.accounts import (
     get_usage_snapshot,
     is_user_expired,
     list_user_oauth_accounts,
-    SESSION_COOKIE,
+    clear_session_cookie,
+    request_is_https,
+    set_session_cookie,
     user_session_expire_seconds,
     login_with_email_code,
     login_with_password,
@@ -57,25 +59,6 @@ from apps.base.utils import ip_limit
 
 auth_api = APIRouter(prefix="/auth", tags=["认证"])
 user_api = APIRouter(prefix="/user", tags=["用户中心"])
-
-
-def _set_session_cookie(
-    response: Response, request: Request, token: str, max_age: int
-) -> None:
-    """登录态写入 HttpOnly Cookie，前端 JS 拿不到 token。"""
-    response.set_cookie(
-        SESSION_COOKIE,
-        token,
-        max_age=max(1, int(max_age)),
-        httponly=True,
-        samesite="lax",
-        secure=_request_is_https(request),
-        path="/",
-    )
-
-
-def _clear_session_cookie(response: Response) -> None:
-    response.delete_cookie(SESSION_COOKIE, path="/")
 
 
 # ============================================================================
@@ -228,7 +211,7 @@ async def login(data: LoginRequest, request: Request, response: Response):
         if exc.status_code in {400, 401, 403}:
             ip_limit["login"].add_ip(ip)
         raise
-    _set_session_cookie(
+    set_session_cookie(
         response,
         request,
         result["token"],
@@ -247,7 +230,7 @@ async def register(data: RegisterRequest, request: Request, response: Response):
         code=data.code,
         request=request,
     )
-    _set_session_cookie(
+    set_session_cookie(
         response,
         request,
         result["token"],
@@ -278,7 +261,7 @@ async def email_login(data: EmailLoginRequest, request: Request, response: Respo
         if exc.status_code in {400, 401, 403, 404}:
             ip_limit["login"].add_ip(ip)
         raise
-    _set_session_cookie(
+    set_session_cookie(
         response,
         request,
         result["token"],
@@ -307,7 +290,7 @@ async def reset_password(
     user = await User.get(id=user.id)
     token = create_user_token(user)
     expires_in = user_session_expire_seconds()
-    _set_session_cookie(response, request, token, expires_in)
+    set_session_cookie(response, request, token, expires_in)
     await write_log(
         "password_reset",
         actor={"user_id": user.id, "username": user.username},
@@ -336,7 +319,7 @@ async def auth_me(actor: dict = Depends(required_actor)):
 async def logout(request: Request, response: Response):
     # 清除浏览器会话 Cookie；JWT 本身无状态，需要让其它设备也失效时由
     # 管理员强制下线或修改密码（自增 token_version）。
-    _clear_session_cookie(response)
+    clear_session_cookie(response)
     return APIResponse(detail={"ok": True})
 
 
@@ -380,13 +363,6 @@ def _console_redirect(params: dict[str, str], path: str = "login") -> RedirectRe
     # 无论成功失败都清理一次性状态 Cookie。
     response.delete_cookie(OAUTH_STATE_COOKIE, path="/auth/oauth")
     return response
-
-
-def _request_is_https(request: Request) -> bool:
-    if request.url.scheme == "https":
-        return True
-    forwarded = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip()
-    return forwarded == "https"
 
 
 @auth_api.get("/oauth/{slug}/start")
@@ -436,7 +412,7 @@ async def oauth_start(slug: str, request: Request, mode: str = "login"):
         max_age=900,
         httponly=True,
         samesite="lax",
-        secure=_request_is_https(request),
+        secure=request_is_https(request),
         path="/auth/oauth",
     )
     return response
@@ -602,14 +578,14 @@ async def oauth_exchange(
         from apps.base.auth import get_admin_session_expire_seconds
 
         token = create_admin_token()
-        _set_session_cookie(
+        set_session_cookie(
             response, request, token, get_admin_session_expire_seconds()
         )
         return APIResponse(
             detail={"token": token, "user": admin_public_account(), "is_admin": True}
         )
     token = create_user_token(user)
-    _set_session_cookie(response, request, token, user_session_expire_seconds())
+    set_session_cookie(response, request, token, user_session_expire_seconds())
     return APIResponse(
         detail={"token": token, "user": serialize_user(user), "is_admin": user.role == ROLE_ADMIN}
     )

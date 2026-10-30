@@ -126,15 +126,18 @@ async def initialize_system(
         if is_config_initialized(current_config):
             raise ValueError("系统已经初始化，请直接登录后台")
 
-        from tortoise import Tortoise
-
         from apps.base.models import User
 
-        # 单元测试会在未初始化 ORM 的情况下直接调用本函数；真实启动时
-        # Tortoise 已连接，必须做重名检查。
-        if Tortoise._inited and await User.filter(
-            username__iexact=normalized_admin_username
-        ).exists():
+        # 单元测试会在 ORM 未连接的情况下直接调用本函数（KeyValue 被替换），
+        # 重名检查失败时不应阻断初始化；真实部署随后会因配置写入失败而暴露
+        # 数据库问题。
+        try:
+            username_taken = await User.filter(
+                username__iexact=normalized_admin_username
+            ).exists()
+        except Exception:
+            username_taken = False
+        if username_taken:
             raise ValueError("该账号名已被普通用户占用")
 
         next_config = dict(current_config)

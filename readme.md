@@ -83,7 +83,7 @@ python -m uvicorn main:app --host 127.0.0.1 --port 12345
 - 数据都在 `/app/data`：`filecodebox.db`、上传文件、`ip2region.xdb`。升级只换镜像并保留该卷即可。
 - 保持 `WORKERS=1`：限流计数与配置写锁是进程内状态，多 worker 会放大限流阈值。
 - 反向代理后部署：设置 `FORWARDED_ALLOW_IPS` 为代理网段，并在后台「认证与站点 → 站点公开地址」填写外部域名；否则日志/限流只能看到代理 IP，OAuth 回调地址也可能不正确。
-- 健康检查：`GET /health`。`docker-compose.yml` 已内置健康检查与代理变量。
+- 健康检查：`GET /health`（初始化前也返回 200）。镜像与 `docker-compose.yml` 均内置健康检查，compose 另带代理变量。
 - 使用 Compose：`docker compose up -d`，数据保存在 `fcb-data` 卷；改版本号只需修改 `docker-compose.yml` 里的 `image`。
 
 ## AI 客户端与 MCP

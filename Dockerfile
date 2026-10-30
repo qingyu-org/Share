@@ -79,6 +79,11 @@ ENV HOST="0.0.0.0" \
 
 EXPOSE 12345
 
+# 存活探针：/health 在初始化前也会返回 200（带 initialized 字段）。
+# 用 $PORT 读取运行时端口，避免自定义 PORT 时探针失效。
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ.get('PORT', '12345'), timeout=3)"
+
 # 生产环境启动命令
 # FORWARDED_ALLOW_IPS 默认为空：仅信任直连 IP，避免任意客户端伪造 X-Forwarded-*。
 # 若前面有反向代理，请显式设置为代理网段，例如 "10.0.0.0/8,172.16.0.0/12"。

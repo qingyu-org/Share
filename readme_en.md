@@ -80,7 +80,7 @@ For the full public site, use Docker (which builds the themes) or copy a build o
 - All data lives in `/app/data` (`filecodebox.db`, uploads, `ip2region.xdb`). Upgrading means swapping the image and keeping the volume.
 - Keep `WORKERS=1`: rate limiters and the config write lock are per-process.
 - Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` to the proxy network and fill in **Public site URL** in the console. Otherwise logs and rate limits only see the proxy IP, and OAuth callbacks may be wrong.
-- Health check: `GET /health`; `docker-compose.yml` ships one.
+- Health check: `GET /health` (responds before setup too). Both the image and `docker-compose.yml` define one; compose also passes the proxy variable.
 - Compose: `docker compose up -d` (data in the `fcb-data` volume); change the version by editing `image`.
 
 ## MCP for AI clients

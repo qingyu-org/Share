@@ -1967,7 +1967,7 @@ function openUserModal(user) {
     wide: true,
     body: `
       <form data-form="user-save" data-id="${isEdit ? user.id : ''}" class="form-grid">
-        <div class="field"><label>用户名</label><input class="input" name="username" value="${isEdit ? e(user.username) : ''}" ${isEdit ? 'disabled' : 'required'} placeholder="2-32 位"></div>
+        <div class="field"><label>用户名</label><input class="input" name="username" value="${isEdit ? e(user.username) : ''}" required placeholder="2-32 位"><p class="field-hint">修改后请用新用户名登录，历史日志保留旧名称</p></div>
         <div class="field"><label>邮箱</label><input class="input" name="email" type="email" value="${e(user ? user.email || '' : '')}" placeholder="可选"></div>
         ${isEdit ? '' : `<div class="field"><label>初始密码</label><input class="input" name="password" type="password" autocomplete="new-password" required></div>`}
         ${isEdit ? '' : `<div class="field"><label>角色</label><select class="select" name="role"><option value="user">普通用户</option><option value="admin">管理员</option></select></div>`}
@@ -2017,6 +2017,7 @@ async function saveUserModal(form) {
     return Number.isFinite(num) ? Math.max(0, Math.floor(num)) : null;
   };
   const body = {
+    username: raw.username,
     email: raw.email || '',
     status: raw.status || undefined,
     role: raw.role || undefined,

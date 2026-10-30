@@ -164,6 +164,7 @@ class AdminUserCreate(BaseModel):
 
 
 class AdminUserUpdate(BaseModel):
+    username: Optional[str] = None
     email: Optional[str] = None
     status: Optional[str] = None
     role: Optional[str] = None
@@ -480,6 +481,14 @@ async def admin_update_user(
     fields = data.model_fields_set
     update: dict[str, Any] = {}
 
+    if "username" in fields:
+        username = validate_username(data.username or "")
+        if username != user.username:
+            if await User.filter(username__iexact=username).exclude(
+                id=user_id
+            ).exists():
+                raise HTTPException(409, "用户名已被占用")
+            update["username"] = username
     if "email" in fields:
         email = normalize_email(data.email or "")
         if email and not is_valid_email(email):

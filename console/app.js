@@ -2185,6 +2185,8 @@ async function saveAuthSettings(form) {
     if (!(input.name in values)) values[input.name] = 0;
     else values[input.name] = input.checked ? 1 : 0;
   });
+  // 一个都不勾时 FormData 里没有该字段；显式传空数组让后端拒绝并提示。
+  if (!values.expire_style) values.expire_style = [];
   if (!values.smtp_password) delete values.smtp_password;
   await api('/admin/auth-settings', { method: 'PATCH', body: { values } });
   toast('设置已保存', 'success');

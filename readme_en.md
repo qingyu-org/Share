@@ -42,10 +42,10 @@ Open `http://localhost:12345` and complete first-run setup. Pin a version in pro
 FileCodeBox ships with **no default admin account or password**. On first start:
 
 1. Open `http://localhost:12345/setup`
-2. Set the admin password (at least 8 characters) and site name, and choose the guest upload/download policy
+2. Set the admin account name (defaults to `admin`), password (at least 8 characters) and site name
 3. You are redirected to `http://localhost:12345/console/`
 
-Sign in with account `admin` and the password you just set.
+Sign in with the admin account you set during setup (defaults to `admin`) and that password.
 
 - Admin console: `/console/` (the legacy `/#/admin` entry still works)
 - Regular users: create them under **Users**, or enable registration

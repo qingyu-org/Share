@@ -12,7 +12,7 @@ FileCodeBox does not ship with a default admin password. Open the site in your b
 
 Change the admin password through the console:
 
-1. Open `/console/` and sign in with account `admin`
+1. Open `/console/` and sign in with your admin account
 2. Switch to **Admin** in the top-left
 3. Open **System & IP database**
 4. Use the **Admin password** form with the current and new password

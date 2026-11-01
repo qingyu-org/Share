@@ -1372,6 +1372,9 @@ function adminSettingsHtml(data) {
           </div>
           <label style="display:block;font-size:12.5px;font-weight:600;color:#3f3f46;margin:6px 0 0">允许的过期方式</label>
           <div class="checks">${expireStyleChecks(values.expire_style)}</div>
+          <div style="max-width:340px">
+            ${numberField('次数式分享的取件上限', 'max_expire_count', values.max_expire_count ?? 1000, '选择「取件次数」时单次最多允许的次数，防止填超大值变相永久保存', 'min="1" max="100000"')}
+          </div>
           ${switchRow('enable_chunk', '启用切片上传', '大文件分片上传；需要存储后端支持', Number(values.enable_chunk) === 1)}
         </div>
       </div>
@@ -1392,7 +1395,6 @@ function adminSettingsHtml(data) {
             ${numberField('默认每日下载次数', 'default_daily_download_count', values.default_daily_download_count ?? 0, '0 表示不限', 'min="0"')}
             ${numberField('默认累计下载流量（MB）', 'default_download_bytes_limit', bytesToMb(values.default_download_bytes_limit), '终身累计；0 表示不限', 'min="0" step="0.1" data-unit="mb"')}
             ${numberField('默认用户存储空间（MB）', 'default_storage_bytes_limit', bytesToMb(values.default_storage_bytes_limit), '按当前持有文件计算；0 表示不限', 'min="0" step="0.1" data-unit="mb"')}
-            ${numberField('单次分享最多取件次数', 'max_expire_count', values.max_expire_count ?? 1000, '防止次数式分享变相永久保存', 'min="1" max="100000"')}
           </div>
           ${switchRow('self_renew_enabled', '允许用户自助续期', '关闭后只能由管理员续期', Number(values.self_renew_enabled) === 1)}
         </div>

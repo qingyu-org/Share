@@ -617,12 +617,14 @@ async def get_usage_snapshot(user_id: int | None) -> dict[str, Any]:
     return {"usage": usage_to_dict(usage), "limits": limits, "lifetime": lifetime}
 
 
-def _quota_error(label: str, limit: int) -> HTTPException:
+def _quota_error(label: str, limit: int, used: int = 0) -> HTTPException:
     return HTTPException(
         status_code=429,
         detail={
             "code": "QUOTA_EXCEEDED",
             "message": f"今日{label}额度已用完（上限 {limit}），请明日再试或联系管理员",
+            "limit": limit,
+            "used": max(0, int(used)),
         },
     )
 
@@ -639,9 +641,9 @@ async def enforce_upload_quota(actor: dict[str, Any] | None, size: int) -> None:
     byte_limit = effective_limit(actor, "daily_upload_bytes")
     count_limit = effective_limit(actor, "daily_upload_count")
     if byte_limit and (usage.upload_bytes or 0) + max(0, size) > byte_limit:
-        raise _quota_error("上传流量", byte_limit)
+        raise _quota_error("上传流量", byte_limit, usage.upload_bytes or 0)
     if count_limit and (usage.upload_count or 0) + 1 > count_limit:
-        raise _quota_error("上传次数", count_limit)
+        raise _quota_error("上传次数", count_limit, usage.upload_count or 0)
     storage_limit = effective_limit(actor, "storage_bytes_limit")
     if storage_limit and await owned_storage_bytes(user.id) + max(0, size) > storage_limit:
         raise HTTPException(
@@ -669,9 +671,9 @@ async def enforce_download_quota(actor: dict[str, Any] | None, size: int) -> Non
     byte_limit = effective_limit(actor, "daily_download_bytes")
     count_limit = effective_limit(actor, "daily_download_count")
     if byte_limit and (usage.download_bytes or 0) + max(0, size) > byte_limit:
-        raise _quota_error("下载流量", byte_limit)
+        raise _quota_error("下载流量", byte_limit, usage.download_bytes or 0)
     if count_limit and (usage.download_count or 0) + 1 > count_limit:
-        raise _quota_error("下载次数", count_limit)
+        raise _quota_error("下载次数", count_limit, usage.download_count or 0)
     total_limit = effective_limit(actor, "download_bytes_limit")
     if total_limit and (user.download_bytes_total or 0) + max(0, size) > total_limit:
         raise HTTPException(

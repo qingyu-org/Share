@@ -20,7 +20,6 @@ from core.utils import sanitize_filename
 router = APIRouter(tags=["MCP"])
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
-TEXT_SHARE_MAX_BYTES = 222 * 1024
 MAX_MCP_BODY_BYTES = 64 * 1024 * 1024
 
 
@@ -146,8 +145,9 @@ async def _call_tool(request: Request, tool_name: str, arguments: dict) -> dict:
         if not isinstance(text, str):
             raise ValueError("text 必须是字符串")
         text_size = len(text.encode("utf-8"))
-        if text_size > TEXT_SHARE_MAX_BYTES:
-            raise ValueError("内容过多，请改用文件分享")
+        if text_size > settings.upload_size:
+            max_size_mb = settings.upload_size / (1024 * 1024)
+            raise ValueError(f"内容超过限制，最大为 {max_size_mb:.2f} MB")
         expire_value = int(arguments.get("expire_value", 1))
         expire_style = str(arguments.get("expire_style", "day"))
         if expire_value < 1:

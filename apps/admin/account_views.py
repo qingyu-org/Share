@@ -874,12 +874,17 @@ def _coerce_auth_settings(values: dict[str, Any]) -> dict[str, Any]:
 async def _validate_auth_combination(next_values: dict[str, Any]) -> None:
     merged = {key: getattr(settings, key, None) for key in AUTH_SETTING_KEYS}
     merged.update(next_values)
-    if int(merged.get("register_enabled") or 0):
-        smtp_ready = bool(
-            int(merged.get("smtp_enabled") or 0)
-            and str(merged.get("smtp_host") or "").strip()
-            and str(merged.get("smtp_from") or "").strip()
+    smtp_ready = bool(
+        int(merged.get("smtp_enabled") or 0)
+        and str(merged.get("smtp_host") or "").strip()
+        and str(merged.get("smtp_from") or "").strip()
+    )
+    if int(merged.get("email_code_login_enabled") or 0) and not smtp_ready:
+        raise HTTPException(
+            400,
+            "开启邮箱验证码登录前必须先启用并完整配置 SMTP",
         )
+    if int(merged.get("register_enabled") or 0):
         email_ready = smtp_ready and bool(
             int(merged.get("email_register_verify") or 0)
         )
@@ -893,6 +898,18 @@ async def _validate_auth_combination(next_values: dict[str, Any]) -> None:
                 "开启注册前必须至少配置一种有效认证："
                 "启用 SMTP 并开启邮箱验证码，或启用 OAuth 注册并至少启用一个服务商",
             )
+
+    # 环境管理员始终可用密码登录作为恢复入口；这里防止普通用户被配置成
+    # “所有登录方式都不可用”而只能看到登录页。
+    password_login = bool(int(merged.get("password_login_enabled") or 0))
+    email_code_login = bool(int(merged.get("email_code_login_enabled") or 0)) and smtp_ready
+    oauth_login = bool(int(merged.get("oauth_login_enabled") or 0)) and await _oauth_ready()
+    if not (password_login or email_code_login or oauth_login):
+        raise HTTPException(
+            400,
+            "至少保留一种可用的普通用户登录方式：密码登录、已配置 SMTP 的邮箱验证码登录，"
+            "或已启用服务商的 OAuth 登录",
+        )
 
 
 @admin_account_api.patch("/auth-settings")

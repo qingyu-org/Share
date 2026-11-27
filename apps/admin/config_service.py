@@ -188,22 +188,45 @@ class ConfigService:
 
         # 旧管理端的 /admin/config/update 也必须遵守“注册至少一种有效认证”
         # 的约束，否则可绕过新控制台的校验。
+        smtp_ready = bool(
+            int(next_config.get("smtp_enabled", 0) or 0)
+            and str(next_config.get("smtp_host", "") or "").strip()
+            and str(next_config.get("smtp_from", "") or "").strip()
+        )
+        oauth_enabled = await OAuthProvider.filter(enabled=True).exists()
+        if int(next_config.get("email_code_login_enabled", 0) or 0) and not smtp_ready:
+            raise HTTPException(
+                status_code=400,
+                detail="开启邮箱验证码登录前必须先启用并完整配置 SMTP",
+            )
         if int(next_config.get("register_enabled", 0) or 0):
-            smtp_ready = bool(
-                int(next_config.get("smtp_enabled", 0) or 0)
-                and str(next_config.get("smtp_host", "") or "").strip()
-                and str(next_config.get("smtp_from", "") or "").strip()
-                and int(next_config.get("email_register_verify", 1) or 0)
+            email_ready = smtp_ready and bool(
+                int(next_config.get("email_register_verify", 1) or 0)
             )
             oauth_ready = bool(
                 int(next_config.get("oauth_register_enabled", 0) or 0)
-                and await OAuthProvider.filter(enabled=True).exists()
+                and oauth_enabled
             )
-            if not smtp_ready and not oauth_ready:
+            if not email_ready and not oauth_ready:
                 raise HTTPException(
                     status_code=400,
                     detail="开启注册前必须配置 SMTP 邮箱验证或启用 OAuth 注册服务商",
                 )
+        password_login = bool(
+            int(next_config.get("password_login_enabled", 1) or 0)
+        )
+        email_code_login = (
+            bool(int(next_config.get("email_code_login_enabled", 0) or 0))
+            and smtp_ready
+        )
+        oauth_login = bool(
+            int(next_config.get("oauth_login_enabled", 0) or 0)
+        ) and oauth_enabled
+        if not (password_login or email_code_login or oauth_login):
+            raise HTTPException(
+                status_code=400,
+                detail="至少保留一种可用的普通用户登录方式",
+            )
 
         # 只校验"发生变化"的值：升级前存入的旧格式 background（相对路径、含空格
         # 或括号）在旧版本是合法的，若每次保存都重新校验，存量部署会连无关设置项

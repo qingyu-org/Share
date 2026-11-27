@@ -54,6 +54,29 @@ ADMIN_USERNAME = "admin"  # 兼容旧引用；运行时以 admin_username() 为�
 # 控制台会话 Cookie：HttpOnly + SameSite=Lax，脚本不可读。
 SESSION_COOKIE = "fcb_session"
 
+# OAuth 首次注册后只签发“仅可设密”的短时会话；设密完成后才换发完整会话。
+SCOPE_FULL = "full"
+SCOPE_PASSWORD_SETUP = "password_setup"
+PASSWORD_SETUP_TTL_SECONDS = 15 * 60
+# 受限会话仍可访问的路径：读取自身资料、设置密码、退出。
+PASSWORD_SETUP_ALLOWED_PATHS = frozenset(
+    {"/auth/me", "/auth/password", "/auth/logout"}
+)
+
+
+def password_setup_required(actor: dict[str, Any] | None) -> bool:
+    return bool(actor and actor.get("scope") == SCOPE_PASSWORD_SETUP)
+
+
+def _password_setup_error() -> HTTPException:
+    return HTTPException(
+        status_code=403,
+        detail={
+            "code": "PASSWORD_SETUP_REQUIRED",
+            "message": "请先设置登录密码后再使用其他功能",
+        },
+    )
+
 
 def request_is_https(request: Request) -> bool:
     if request.url.scheme == "https":
@@ -265,18 +288,35 @@ def admin_public_account() -> dict[str, Any]:
 # ============================================================================
 
 
-def create_user_token(user: User, expires_in: Optional[int] = None) -> str:
-    return create_token(
-        {
-            "sub": str(user.id),
-            "uid": user.id,
-            "role": user.role,
-            "ver": user.token_version or 0,
-            "is_admin": user.role == ROLE_ADMIN,
-            "typ": "user",
-        },
-        expires_in=expires_in or user_session_expire_seconds(),
-    )
+def create_user_token(
+    user: User,
+    expires_in: Optional[int] = None,
+    *,
+    scope: Optional[str] = None,
+) -> str:
+    """Issue a user JWT.
+
+    OAuth-created accounts have no password yet; until they set one their
+    session is limited to the password-setup endpoints (short lived, and the
+    one-time exchange ticket behind it has already been consumed).
+    """
+    if scope is None:
+        needs_setup = bool(user.must_change_password and not user.password_hash)
+        scope = SCOPE_PASSWORD_SETUP if needs_setup else SCOPE_FULL
+    claims: dict[str, Any] = {
+        "sub": str(user.id),
+        "uid": user.id,
+        "role": user.role,
+        "ver": user.token_version or 0,
+        "is_admin": user.role == ROLE_ADMIN,
+        "typ": "user",
+    }
+    if scope != SCOPE_FULL:
+        claims["scope"] = scope
+    ttl = expires_in or user_session_expire_seconds()
+    if scope == SCOPE_PASSWORD_SETUP:
+        ttl = min(ttl, PASSWORD_SETUP_TTL_SECONDS)
+    return create_token(claims, expires_in=ttl)
 
 
 def create_admin_token(expires_in: Optional[int] = None) -> str:
@@ -313,6 +353,7 @@ async def _actor_from_payload(payload: dict, request: Request) -> dict[str, Any]
     ip = get_client_ip(request)
     region = await lookup_async(ip)
     uid = payload.get("uid")
+    scope = str(payload.get("scope") or SCOPE_FULL)
     if payload.get("is_admin") and (uid is None or str(uid) == "0"):
         return {
             "id": ADMIN_USER_ID,
@@ -325,6 +366,7 @@ async def _actor_from_payload(payload: dict, request: Request) -> dict[str, Any]
             "ip": ip,
             "region": region,
             "is_guest": False,
+            "scope": SCOPE_FULL,
         }
 
     if uid is None:
@@ -354,6 +396,7 @@ async def _actor_from_payload(payload: dict, request: Request) -> dict[str, Any]
         "ip": ip,
         "region": region,
         "is_guest": False,
+        "scope": scope,
     }
 
 
@@ -390,6 +433,7 @@ async def resolve_actor(request: Request, *, allow_expired: bool = False) -> dic
                     "region": await lookup_async(get_client_ip(request)),
                     "is_guest": False,
                     "is_expired": True,
+                    "scope": str(payload.get("scope") or SCOPE_FULL),
                 }
         raise
 
@@ -419,6 +463,10 @@ async def required_actor(request: Request) -> dict[str, Any]:
     actor = await resolve_actor(request, allow_expired=True)
     if not actor:
         raise _unauthorized()
+    if password_setup_required(actor) and (
+        request.url.path.rstrip("/") not in PASSWORD_SETUP_ALLOWED_PATHS
+    ):
+        raise _password_setup_error()
     return actor
 
 
@@ -437,6 +485,9 @@ async def share_required_login(request: Request):
             raise
         actor = None
     if actor:
+        # 受限会话（OAuth 新账号尚未设密）不能借游客上传绕过设密门控。
+        if password_setup_required(actor):
+            raise _password_setup_error()
         return actor
     if _bool_setting("open_upload", True):
         ip = get_client_ip(request)
@@ -459,6 +510,8 @@ async def download_actor(request: Request):
             raise
         actor = None
     if actor:
+        if password_setup_required(actor):
+            raise _password_setup_error()
         return actor
     if _bool_setting("download_require_login", False):
         raise HTTPException(
@@ -1320,7 +1373,13 @@ async def find_or_create_oauth_user(
     request: Request,
     *,
     allow_register: bool,
-) -> User:
+) -> tuple[User, bool]:
+    """Resolve the local account behind an OAuth identity.
+
+    Returns ``(user, created)``. Login of an already-bound identity is gated by
+    ``oauth_login_enabled`` even when the caller asked to register: an existing
+    binding must never become a back door around a disabled OAuth login.
+    """
     account = await OAuthAccount.filter(
         provider_id=provider.id, subject=subject
     ).first()
@@ -1328,7 +1387,9 @@ async def find_or_create_oauth_user(
         user = await User.filter(id=account.user_id).first()
         if not user or user.status != STATUS_ACTIVE:
             raise HTTPException(403, "绑定的账号不存在或已被禁用")
-        return user
+        if not _bool_setting("oauth_login_enabled", False):
+            raise HTTPException(403, "OAuth 登录未开启")
+        return user, False
 
     normalized_email = normalize_email(email)
     if normalized_email and _bool_setting("oauth_auto_link_email", True):
@@ -1336,13 +1397,17 @@ async def find_or_create_oauth_user(
         if user:
             if user.status != STATUS_ACTIVE:
                 raise HTTPException(403, "该邮箱绑定的账号已被禁用")
+            # Auto-linking signs the visitor into an existing account, so it is
+            # a login path and must respect the login switch.
+            if not _bool_setting("oauth_login_enabled", False):
+                raise HTTPException(403, "OAuth 登录未开启")
             await OAuthAccount.create(
                 provider_id=provider.id,
                 subject=subject,
                 user_id=user.id,
                 email=normalized_email,
             )
-            return user
+            return user, False
 
     if not allow_register or not _bool_setting("oauth_register_enabled", False):
         raise HTTPException(403, "该第三方账号尚未绑定本站账号，请联系管理员或先注册后绑定")
@@ -1371,6 +1436,8 @@ async def find_or_create_oauth_user(
         username=username,
         email=normalized_email or None,
         password_hash=None,
+        # OAuth 新账号创建后必须先设置本站密码，才能获得完整会话。
+        must_change_password=True,
         role=ROLE_USER,
         status=STATUS_ACTIVE,
         expire_at=(now + datetime.timedelta(days=valid_days)) if valid_days > 0 else None,
@@ -1392,7 +1459,7 @@ async def find_or_create_oauth_user(
         request=request,
         detail=f"OAuth 注册: {provider.name}",
     )
-    return user
+    return user, True
 
 
 async def list_user_oauth_accounts(user_id: int) -> list[dict]:

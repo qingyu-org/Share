@@ -379,7 +379,7 @@ def _console_redirect(params: dict[str, str], path: str = "login") -> RedirectRe
 async def oauth_start(slug: str, request: Request, mode: str = "login"):
     ip_limit["oauth"].hit(request)
     actor = await resolve_actor(request)
-    if mode not in {"login", "bind"}:
+    if mode not in {"login", "register", "bind"}:
         raise HTTPException(400, "OAuth 模式不正确")
     if mode == "bind":
         if not actor:
@@ -390,6 +390,11 @@ async def oauth_start(slug: str, request: Request, mode: str = "login"):
         _bool_setting("oauth_login_enabled") or _bool_setting("oauth_register_enabled")
     ):
         raise HTTPException(403, "OAuth 登录未开启")
+    if mode == "register":
+        if not _bool_setting("register_enabled"):
+            raise HTTPException(403, "本站未开放注册")
+        if not _bool_setting("oauth_register_enabled"):
+            raise HTTPException(403, "OAuth 注册未开启")
 
     provider = await OAuthProvider.filter(slug=slug).first()
     if not provider or not provider.enabled:
@@ -531,6 +536,15 @@ async def oauth_callback(request: Request, code: str = "", state: str = ""):
             raise HTTPException(502, "OAuth 服务商未返回用户唯一标识")
 
         if state_row.mode == "bind":
+            # 绑定是“当前已登录用户”的主动行为：回调时再次确认会话仍属于
+            # 发起授权的账号，避免 state 被挪用到另一个浏览器会话。
+            bind_actor = await resolve_actor(request)
+            if (
+                not bind_actor
+                or bind_actor.get("user_id") is None
+                or int(bind_actor.get("user_id")) != int(state_row.user_id)
+            ):
+                raise HTTPException(401, "请先登录后再绑定第三方账号")
             user = await User.filter(id=state_row.user_id).first()
             if not user:
                 raise HTTPException(404, "待绑定账号不存在")
@@ -556,7 +570,9 @@ async def oauth_callback(request: Request, code: str = "", state: str = ""):
                 {"ticket": ticket, "bound": "1"}, "oauth"
             )
 
-        user = await find_or_create_oauth_user(
+        if state_row.mode == "register" and not _bool_setting("register_enabled"):
+            raise HTTPException(403, "本站未开放注册")
+        user, _created = await find_or_create_oauth_user(
             provider,
             subject,
             email,

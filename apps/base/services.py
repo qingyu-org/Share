@@ -376,11 +376,36 @@ class FileUploadService:
         return code
 
     @staticmethod
+    async def discard_presigned_upload(
+        session: PresignUploadSession,
+        storage: FileStorageInterface,
+    ) -> None:
+        """Best-effort cleanup of a presigned session and its temporary object."""
+        try:
+            if await storage.file_exists(session.save_path):
+                await storage.delete_file(
+                    StoredFile(
+                        file_path=os.path.dirname(session.save_path),
+                        uuid_file_name=os.path.basename(session.save_path),
+                    )
+                )
+        except Exception:
+            logger.warning(
+                "预签名上传清理：删除临时文件失败 upload_id=%s",
+                session.upload_id,
+                exc_info=True,
+            )
+        finally:
+            await session.delete()
+            await release_storage(f"presign:{session.upload_id}")
+
+    @staticmethod
     async def confirm_direct_upload(session: PresignUploadSession) -> str:
-        """预签名直传确认：配额 → 文件存在性 → 建记录 → 会话清理。
+        """预签名直传确认：配额 → 对象大小复核 → 建记录 → 会话清理。
 
         预留失败说明配额已耗尽，此时清理远端临时文件与会话后原样抛出。
         """
+        storage = FileUploadService._storage()
         try:
             await reserve_storage(
                 f"presign:{session.upload_id}",
@@ -388,23 +413,25 @@ class FileUploadService:
                 ttl_seconds=PRESIGN_SESSION_EXPIRES,
             )
         except HTTPException:
-            storage = FileUploadService._storage()
-            try:
-                if await storage.file_exists(session.save_path):
-                    await storage.delete_file(
-                        StoredFile(
-                            file_path=os.path.dirname(session.save_path),
-                            uuid_file_name=os.path.basename(session.save_path),
-                        )
-                    )
-            finally:
-                await session.delete()
-                await release_storage(f"presign:{session.upload_id}")
+            await FileUploadService.discard_presigned_upload(session, storage)
             raise
 
-        storage = FileUploadService._storage()
         if not await storage.file_exists(session.save_path):
             raise HTTPException(404, "文件未上传或上传失败")
+
+        # 客户端声明的大小不可信：直传完成后按对象真实大小复核全局上限。
+        actual_size = await storage.get_file_size(session.save_path)
+        if actual_size is not None:
+            if actual_size > settings.upload_size:
+                await FileUploadService.discard_presigned_upload(session, storage)
+                max_size_mb = settings.upload_size / (1024 * 1024)
+                raise HTTPException(
+                    403, f"文件大小超过限制，最大为 {max_size_mb:.2f} MB"
+                )
+            if abs(actual_size - session.file_size) > 1024:
+                await FileUploadService.discard_presigned_upload(session, storage)
+                raise HTTPException(400, "文件大小与声明不符")
+            session.file_size = actual_size
 
         try:
             code = await FileUploadService.create_file_record(

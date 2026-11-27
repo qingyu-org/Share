@@ -181,4 +181,14 @@ class SystemFileStorage(FileStorageInterface):
             return False
         return file_path.exists()
 
+    async def get_file_size(self, save_path: str) -> Optional[int]:
+        try:
+            file_path = self._resolve_safe_path(save_path)
+        except ValueError:
+            return None
+        try:
+            return file_path.stat().st_size if file_path.is_file() else None
+        except OSError:
+            return None
+
 

@@ -341,4 +341,15 @@ class S3FileStorage(FileStorageInterface):
             logger.warning(f"S3文件确认失败 key={save_path}: {last_error}")
             return False
 
+    async def get_file_size(self, save_path: str) -> Optional[int]:
+        try:
+            async with self._client() as s3:
+                head = await s3.head_object(
+                    Bucket=self.bucket_name, Key=save_path
+                )
+            length = head.get("ContentLength")
+            return int(length) if length is not None else None
+        except Exception:
+            return None
+
 

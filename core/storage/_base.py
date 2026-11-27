@@ -178,6 +178,14 @@ class FileStorageInterface:
         """
         raise NotImplementedError
 
+    async def get_file_size(self, save_path: str) -> Optional[int]:
+        """Return the stored object's size in bytes, or None when unknown.
+
+        Used to re-check presigned (direct) uploads against ``upload_size``
+        after the client claims an upload finished.
+        """
+        return None
+
     async def clean_chunks(self, upload_id: str, save_path: str):
         """
         清理临时分片文件

@@ -78,9 +78,13 @@ async def share_text(
     actor = actor if isinstance(actor, dict) else None
     validate_expire_style(expire_style)
     text_size = len(text.encode("utf-8"))
-    max_txt_size = 222 * 1024
-    if text_size > max_txt_size:
-        raise HTTPException(status_code=403, detail="内容过多,建议采用文件形式")
+    # 文本与文件共用同一个全局单文件上限（upload_size，字节）。
+    if text_size > settings.upload_size:
+        max_size_mb = settings.upload_size / (1024 * 1024)
+        raise HTTPException(
+            status_code=403,
+            detail=f"内容超过限制，最大为 {max_size_mb:.2f} MB",
+        )
 
     await enforce_upload_quota(actor, text_size)
     code = await FileUploadService.create_text_share(

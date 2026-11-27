@@ -523,9 +523,10 @@ async def oauth_callback(request: Request, code: str = "", state: str = ""):
         info = await _fetch_userinfo(provider, access_token)
         subject = _pick_path(info, provider.id_field) or _pick_path(info, "id") or _pick_path(info, "sub")
         email = _pick_path(info, provider.email_field) or _pick_path(info, "email")
-        # 明确标记为未验证的邮箱不能用于自动绑定已有账号，避免账号接管。
-        if info.get("email_verified") is False:
-            email = ""
+        # 只有 provider 明确声明已验证的邮箱才可用于自动关联已有账号，
+        # 避免未验证邮箱造成账号接管；邮箱本身仍随绑定记录保存。
+        email_verified = info.get("email_verified") is True
+        link_email = email if email_verified else ""
         name = (
             _pick_path(info, provider.name_field)
             or _pick_path(info, "preferred_username")
@@ -579,6 +580,7 @@ async def oauth_callback(request: Request, code: str = "", state: str = ""):
             name or email.split("@")[0] if email else name,
             request,
             allow_register=True,
+            link_email=link_email,
         )
         await write_log(
             "login",

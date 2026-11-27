@@ -1,7 +1,7 @@
 'use strict';
 
 /* =========================================================================
- * 清羽中转站控制台
+ * 清羽中转（qingyu share）控制台
  * 单页、无构建依赖；管理端与用户端共用一套外壳，仅按角色显示导航。
  * ========================================================================= */
 
@@ -144,11 +144,12 @@ function isExpired(expireAt) {
 /* ------------------------------ 网络 ------------------------------ */
 
 class ApiError extends Error {
-  constructor(message, status, code) {
+  constructor(message, status, code, detail) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.detail = detail;
   }
 }
 
@@ -196,7 +197,7 @@ async function api(path, options = {}) {
         setTimeout(() => navigate('login'), 0);
       }
     }
-    throw new ApiError(message, response.status, code);
+    throw new ApiError(message, response.status, code, detail);
   }
   return payload && Object.prototype.hasOwnProperty.call(payload, 'detail') ? payload.detail : payload;
 }
@@ -221,6 +222,42 @@ function toast(message, type = '') {
 function errorMessage(error) {
   if (!error) return '未知错误';
   return error.message || String(error);
+}
+
+function isLimitError(error) {
+  if (!error) return false;
+  if (error.status === 429) return true;
+  return error.status === 403 && /超过限制|超出限制|内容过多/.test(error.message || '');
+}
+
+function isLoginRequiredError(error) {
+  return !!error && (error.code === 'LOGIN_REQUIRED' || error.code === 'PASSWORD_SETUP_REQUIRED');
+}
+
+/* 额度/登录门槛用可访问的对话框说明原因与下一步，而不是一闪而过的 toast。 */
+function handleActionError(error) {
+  if (isLimitError(error)) {
+    const detail = error.detail && typeof error.detail === 'object' ? error.detail : {};
+    const parts = [];
+    if (detail.limit) parts.push(`限制：${fmtBytes(detail.limit)}`);
+    if (detail.used !== undefined && detail.used !== null) parts.push(`今日已用：${fmtBytes(detail.used)}`);
+    openModal({
+      title: '超出使用限制',
+      body: `<p>${e(errorMessage(error))}</p>${parts.length ? `<div class="inline-note">${parts.map(e).join(' · ')}</div>` : ''}`,
+      footer: `<button class="btn btn-primary" type="button" data-close-modal>知道了</button>`,
+    });
+    return;
+  }
+  if (isLoginRequiredError(error)) {
+    const needsPassword = error.code === 'PASSWORD_SETUP_REQUIRED';
+    openModal({
+      title: needsPassword ? '请先设置登录密码' : '需要登录',
+      body: `<p>${e(errorMessage(error))}</p>`,
+      footer: `<button class="btn" type="button" data-close-modal>取消</button><button class="btn btn-primary" type="button" data-action="${needsPassword ? 'go-setup-password' : 'go-login'}">${needsPassword ? '去设置密码' : '去登录'}</button>`,
+    });
+    return;
+  }
+  toast(errorMessage(error), 'error');
 }
 
 /* ------------------------------ 路由 ------------------------------ */
@@ -258,8 +295,8 @@ function brandMark(size = 42) {
 }
 
 function brandCopy(subtitle) {
-  const site = (state.config && state.config.site) || { name: '清羽中转站', description: '轻量、安全的文件与文本中转站' };
-  return `<div class="brand-copy"><strong>${e(site.name || '清羽中转站')}</strong><span>${e(subtitle || site.description || '')}</span></div>`;
+  const site = (state.config && state.config.site) || { name: '清羽中转', description: 'qingyu share · 轻量、安全的文件与文本中转站' };
+  return `<div class="brand-copy"><strong>${e(site.name || '清羽中转')}</strong><span>${e(subtitle || site.description || '')}</span></div>`;
 }
 
 function authHeader(title, subtitle) {
@@ -334,7 +371,7 @@ function renderRegister() {
   const providers = (state.config && state.config.oauth_providers) || [];
   const oauthButtons = providers.length && auth.oauth_register_enabled
     ? `<div class="auth-divider">或使用第三方账号注册</div><div class="oauth-list">${providers.map((provider) => `
-        <button type="button" class="oauth-btn" data-action="oauth-start" data-slug="${e(provider.slug)}">
+        <button type="button" class="oauth-btn" data-action="oauth-start" data-mode="register" data-slug="${e(provider.slug)}">
           ${icon('globe')} 使用 ${e(provider.name)} 注册
         </button>`).join('')}</div>`
     : '';
@@ -433,6 +470,33 @@ function renderForgot() {
     </div>`;
 }
 
+function renderSetupPassword() {
+  const auth = (state.config && state.config.auth) || {};
+  const minLength = Number(auth.password_min_length || 8);
+  app.innerHTML = `
+    <div class="auth-page">
+      <div class="auth-card">
+        ${authHeader('设置登录密码', '第三方账号注册成功。设置密码后，也可以使用用户名或邮箱登录')}
+        <div class="alert alert-info" role="status">
+          为保护账号安全，完成设置前只能访问本页面。
+        </div>
+        <form data-form="setup-password">
+          <div class="field">
+            <label for="setup-new">新密码</label>
+            <input class="input" id="setup-new" name="new_password" type="password" autocomplete="new-password" minlength="${minLength}" required>
+            <p class="field-hint">至少 ${minLength} 位</p>
+          </div>
+          <div class="field">
+            <label for="setup-confirm">确认新密码</label>
+            <input class="input" id="setup-confirm" name="confirm" type="password" autocomplete="new-password" minlength="${minLength}" required>
+          </div>
+          <button class="btn btn-primary btn-block" type="submit">保存密码并进入控制台</button>
+        </form>
+        <div class="auth-links"><a href="#" data-action="logout">退出登录</a><a href="/">返回站点</a></div>
+      </div>
+    </div>`;
+}
+
 async function renderOAuth(params) {
   const ticket = params.get('ticket');
   const bound = params.get('bound');
@@ -450,6 +514,11 @@ async function renderOAuth(params) {
     const detail = await api('/auth/oauth/exchange', { method: 'POST', body: { ticket }, auth: false });
     state.me = { user: detail.user, is_admin: detail.is_admin };
     history.replaceState(null, '', '#/login');
+    if (detail.user && detail.user.must_change_password && !detail.user.has_password) {
+      toast('账号已创建，请设置一个登录密码', 'success');
+      navigate('setup-password');
+      return;
+    }
     if (bound) {
       toast('第三方账号已绑定', 'success');
       navigate('user/settings');
@@ -501,7 +570,7 @@ const TITLES = {
 function shell(mode, view, content) {
   const me = state.me || { user: {}, is_admin: false };
   const user = me.user || {};
-  const site = (state.config && state.config.site) || { name: '清羽中转站' };
+  const site = (state.config && state.config.site) || { name: '清羽中转' };
   const nav = NAV[mode] || NAV.user;
   const [title, subtitle] = TITLES[`${mode}/${view}`] || ['控制台', ''];
   const initial = (user.username || '?').slice(0, 1).toUpperCase();
@@ -625,6 +694,19 @@ async function renderRoute() {
       renderConfigError();
       return;
     }
+  }
+  if (path === 'setup-password') {
+    const me = await ensureMe();
+    if (!me) {
+      renderLogin(new URLSearchParams({ oauth_error: '登录状态已失效，请重新登录' }));
+      return;
+    }
+    if (!me.user || !me.user.must_change_password || me.user.has_password) {
+      navigate(me.is_admin ? 'admin/overview' : 'user/overview');
+      return;
+    }
+    renderSetupPassword();
+    return;
   }
   if (['login', 'register', 'forgot', 'email-login'].includes(path)) {
     // Cookie 有效时直接跳过登录页；未登录时 ensureMe 返回 null。
@@ -959,7 +1041,10 @@ function expiryFields(config) {
 
 function userUploadHtml(config) {
   const tab = state.uploadTab === 'text' ? 'text' : 'file';
-  const maxSize = fmtBytes(config.upload_size || 0);
+  const maxBytes = Number(config.upload_size || 0);
+  const maxSize = fmtBytes(maxBytes);
+  const textLimit = maxBytes > 0 ? `maxlength="${maxBytes}"` : '';
+  const textHint = maxBytes > 0 ? `最多 ${maxSize}（按 UTF-8 字节计）` : '按全局单文件上限计';
   return `
     <div class="card">
       <div class="card-head"><div><h2>上传</h2><p>登录状态下上传会自动归属到你的账号，并计入每日额度</p></div>
@@ -981,7 +1066,7 @@ function userUploadHtml(config) {
         <form data-form="upload-text">
           <div class="field">
             <label for="upload-text-input">文本内容</label>
-            <textarea class="textarea" id="upload-text-input" name="text" rows="8" maxlength="227328" required placeholder="粘贴要分享的文本，最多约 222 KB"></textarea>
+            <textarea class="textarea" id="upload-text-input" name="text" rows="8" ${textLimit} required placeholder="粘贴要分享的文本，${e(textHint)}"></textarea>
           </div>
           ${expiryFields(config)}
           <button class="btn btn-primary" type="submit">${icon('upload')}创建文本分享</button>
@@ -1353,8 +1438,8 @@ function adminSettingsHtml(data) {
           ${switchRow('register_enabled', '开放注册', '开启前必须配置 SMTP 邮箱验证或 OAuth 注册', Number(values.register_enabled) === 1)}
           ${switchRow('password_login_enabled', '允许密码登录', '关闭后普通用户只能使用 OAuth 登录（管理员始终可密码登录）', Number(values.password_login_enabled) === 1)}
           ${switchRow('email_login_enabled', '允许邮箱 + 密码登录', '关闭后仍可用用户名 + 密码登录，只是不能用邮箱作为账号', Number(values.email_login_enabled) === 1)}
-          ${switchRow('email_register_verify', '注册邮箱验证', '注册时必须填写邮箱验证码', Number(values.email_register_verify) === 1)}
-          ${switchRow('email_code_login_enabled', '邮箱验证码登录', '允许用户不输入密码，用邮箱验证码登录', Number(values.email_code_login_enabled) === 1)}
+          ${switchRow('email_register_verify', '注册邮箱验证', '注册时必须填写邮箱验证码；需先完整配置 SMTP，否则只能走 OAuth 注册', Number(values.email_register_verify) === 1)}
+          ${switchRow('email_code_login_enabled', '邮箱验证码登录', '允许用户不输入密码，用邮箱验证码登录；未配置 SMTP 时不能开启', Number(values.email_code_login_enabled) === 1)}
           ${switchRow('oauth_login_enabled', 'OAuth 登录', '显示已启用服务商的登录入口', Number(values.oauth_login_enabled) === 1)}
           ${switchRow('oauth_register_enabled', 'OAuth 自动注册', '第三方账号首次登录时自动创建本地用户', Number(values.oauth_register_enabled) === 1)}
           ${switchRow('oauth_auto_link_email', '按邮箱自动绑定', '第三方邮箱与本地账号一致时自动绑定', Number(values.oauth_auto_link_email) === 1)}
@@ -1581,7 +1666,7 @@ async function onClick(event) {
   try {
     await runAction(action, actionEl);
   } catch (error) {
-    toast(errorMessage(error), 'error');
+    handleActionError(error);
   }
 }
 
@@ -1600,6 +1685,16 @@ async function runAction(action, el) {
     renderRoute();
     return;
   }
+  if (action === 'go-login') {
+    closeModal();
+    navigate('login');
+    return;
+  }
+  if (action === 'go-setup-password') {
+    closeModal();
+    navigate('setup-password');
+    return;
+  }
   if (action === 'copy') {
     const value = el.dataset.value || '';
     try {
@@ -1611,7 +1706,8 @@ async function runAction(action, el) {
     return;
   }
   if (action === 'oauth-start') {
-    location.href = `/auth/oauth/${encodeURIComponent(el.dataset.slug)}/start`;
+    const mode = el.dataset.mode === 'register' ? 'register' : 'login';
+    location.href = `/auth/oauth/${encodeURIComponent(el.dataset.slug)}/start?mode=${mode}`;
     return;
   }
   if (action === 'bind-oauth') {
@@ -1832,7 +1928,7 @@ async function onSubmit(event) {
   try {
     await handleForm(kind, form);
   } catch (error) {
-    toast(errorMessage(error), 'error');
+    handleActionError(error);
   } finally {
     if (submit) {
       submit.disabled = false;
@@ -1892,6 +1988,17 @@ async function handleForm(kind, form) {
     const endpoint = kind === 'upload-file' ? '/share/file/' : '/share/text/';
     const result = await api(endpoint, { method: 'POST', body: payload });
     showShareResult(result.code, kind === 'upload-file' ? result.name : 'Text');
+    return;
+  }
+  if (kind === 'setup-password') {
+    if (data.new_password !== data.confirm) throw new Error('两次输入的新密码不一致');
+    const result = await api('/auth/password', {
+      method: 'POST',
+      body: { current_password: '', new_password: data.new_password },
+    });
+    state.me = { user: result.user || (state.me && state.me.user), is_admin: !!(result.is_admin || (state.me && state.me.is_admin)) };
+    toast('密码已设置，现在可以使用用户名或邮箱登录', 'success');
+    navigate(state.me.is_admin ? 'admin/overview' : 'user/overview');
     return;
   }
   if (kind === 'password') {
@@ -1966,6 +2073,11 @@ async function handleForm(kind, form) {
 function acceptLogin(detail) {
   state.me = { user: detail.user, is_admin: !!detail.is_admin };
   state.configError = null;
+  if (detail.user && detail.user.must_change_password && !detail.user.has_password) {
+    toast('请先设置登录密码', 'success');
+    navigate('setup-password');
+    return;
+  }
   toast('登录成功', 'success');
   navigate(detail.is_admin ? 'admin/overview' : 'user/overview');
 }

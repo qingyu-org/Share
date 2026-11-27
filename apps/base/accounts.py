@@ -1375,12 +1375,17 @@ async def find_or_create_oauth_user(
     request: Request,
     *,
     allow_register: bool,
+    link_email: str | None = None,
 ) -> tuple[User, bool]:
     """Resolve the local account behind an OAuth identity.
 
     Returns ``(user, created)``. Login of an already-bound identity is gated by
     ``oauth_login_enabled`` even when the caller asked to register: an existing
     binding must never become a back door around a disabled OAuth login.
+
+    ``link_email`` is the provider-declared *verified* email (empty/None when
+    the provider did not assert it); only that address may auto-link an
+    existing local account.
     """
     account = await OAuthAccount.filter(
         provider_id=provider.id, subject=subject
@@ -1394,8 +1399,9 @@ async def find_or_create_oauth_user(
         return user, False
 
     normalized_email = normalize_email(email)
-    if normalized_email and _bool_setting("oauth_auto_link_email", True):
-        user = await User.filter(email=normalized_email).first()
+    verified_email = normalize_email(link_email or "")
+    if verified_email and _bool_setting("oauth_auto_link_email", True):
+        user = await User.filter(email=verified_email).first()
         if user:
             if user.status != STATUS_ACTIVE:
                 raise HTTPException(403, "该邮箱绑定的账号已被禁用")
@@ -1407,7 +1413,7 @@ async def find_or_create_oauth_user(
                 provider_id=provider.id,
                 subject=subject,
                 user_id=user.id,
-                email=normalized_email,
+                email=verified_email,
             )
             return user, False
 
@@ -1429,7 +1435,9 @@ async def find_or_create_oauth_user(
         suffix += 1
         username = f"{base[:24]}_{suffix}"
     if normalized_email and await User.filter(email=normalized_email).exists():
-        raise HTTPException(409, "该邮箱已被其他账号使用")
+        raise HTTPException(
+            409, "无法使用该邮箱创建账号，请直接登录或在账户设置中绑定第三方账号"
+        )
 
     now = await get_now()
     valid_days = _int_setting("default_user_valid_days", 30)

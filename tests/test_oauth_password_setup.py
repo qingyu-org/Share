@@ -1,0 +1,276 @@
+"""OAuth intent gates and the forced first password after OAuth signup.
+
+Complements ``test_pin_auth_policy``: it covers the new behaviour the plan
+introduces (intent-aware callback, restricted post-signup session), while the
+pin tests keep their assertions on the pre-existing switch semantics.
+"""
+
+import urllib.parse
+
+import pytest
+
+import apps.base.account_views as account_views
+from apps.base.models import KeyValue, OAuthAccount, OAuthProvider, User
+from core.settings import settings
+from tests.conftest import TEST_ADMIN_PASSWORD
+
+USER_PASSWORD = "alice-test-password"
+NEW_PASSWORD = "{{SECRET_n3wpasswd}}"
+PROVIDER = {
+    "slug": "test-sso",
+    "name": "Test SSO",
+    "enabled": True,
+    "client_id": "client",
+    "client_secret": "test-client-secret",
+    "auth_url": "https://sso.example.com/authorize",
+    "token_url": "https://sso.example.com/token",
+    "userinfo_url": "https://sso.example.com/userinfo",
+}
+
+
+async def _set_db_config(key: str, value):
+    record = await KeyValue.filter(key="settings").first()
+    config = dict(record.value or {})
+    config[key] = value
+    record.value = config
+    await record.save()
+    settings.user_config = config
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def _admin_token(client) -> str:
+    response = await client.post(
+        "/auth/login",
+        json={"account": "admin", "password": TEST_ADMIN_PASSWORD},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["detail"]["token"]
+
+
+async def _create_user(client, token, **overrides) -> dict:
+    payload = {
+        "username": "alice",
+        "email": "alice@example.com",
+        "password": USER_PASSWORD,
+        "expire_days": 30,
+        **overrides,
+    }
+    response = await client.post("/admin/users", json=payload, headers=_auth(token))
+    assert response.status_code == 200, response.text
+    return response.json()["detail"]["user"]
+
+
+async def _provider(**overrides) -> OAuthProvider:
+    return await OAuthProvider.create(**{**PROVIDER, **overrides})
+
+
+async def _begin_oauth(
+    client, monkeypatch, userinfo: dict, mode: str = "login", headers=None
+) -> str:
+    start = await client.get(
+        "/auth/oauth/test-sso/start",
+        params={"mode": mode},
+        headers=headers or {},
+        follow_redirects=False,
+    )
+    assert start.status_code == 302, start.text
+    return urllib.parse.parse_qs(
+        urllib.parse.urlparse(start.headers["location"]).query
+    )["state"][0]
+
+
+def _patch_userinfo(monkeypatch, userinfo: dict) -> None:
+    async def fake_exchange(provider, code, redirect_uri):
+        return {"access_token": "access-token"}
+
+    async def fake_userinfo(provider, access_token):
+        return userinfo
+
+    monkeypatch.setattr(account_views, "_exchange_token", fake_exchange)
+    monkeypatch.setattr(account_views, "_fetch_userinfo", fake_userinfo)
+
+
+async def _callback(client, state: str):
+    return await client.get(
+        "/auth/oauth/callback",
+        params={"code": "auth-code", "state": state},
+        follow_redirects=False,
+    )
+
+
+def _redirect_params(response) -> dict[str, str]:
+    location = response.headers["location"]
+    if "?" not in location:
+        return {}
+    return {
+        key: values[0]
+        for key, values in urllib.parse.parse_qs(
+            location.split("?", 1)[1]
+        ).items()
+    }
+
+
+@pytest.mark.usefixtures("initialized_client")
+class TestOAuthIntent:
+    async def test_register_intent_requires_the_registration_switch(
+        self, initialized_client
+    ):
+        response = await initialized_client.get(
+            "/auth/oauth/test-sso/start",
+            params={"mode": "register"},
+            follow_redirects=False,
+        )
+        assert response.status_code == 403, response.text
+        assert "未开放注册" in response.json()["detail"]
+
+    async def test_bound_identity_cannot_bypass_disabled_login(
+        self, initialized_client, monkeypatch
+    ):
+        admin = await _admin_token(initialized_client)
+        user = await _create_user(initialized_client, admin)
+        provider = await _provider()
+        await OAuthAccount.create(
+            provider_id=provider.id, subject="subject-bound", user_id=user["id"]
+        )
+        await _set_db_config("oauth_login_enabled", 0)
+        await _set_db_config("oauth_register_enabled", 1)
+        await _set_db_config("register_enabled", 1)
+
+        state = await _begin_oauth(
+            initialized_client,
+            monkeypatch,
+            {"sub": "subject-bound", "email": "alice@example.com"},
+        )
+        _patch_userinfo(
+            monkeypatch, {"sub": "subject-bound", "email": "alice@example.com"}
+        )
+        response = await _callback(initialized_client, state)
+        assert response.status_code == 303, response.text
+        params = _redirect_params(response)
+        assert "oauth_error" in params
+        assert "OAuth 登录未开启" in params["oauth_error"]
+
+    async def test_bind_callback_requires_the_initiating_session(
+        self, initialized_client, monkeypatch
+    ):
+        admin = await _admin_token(initialized_client)
+        await _create_user(initialized_client, admin)
+        await _provider()
+        login = await initialized_client.post(
+            "/auth/login", json={"account": "alice", "password": USER_PASSWORD}
+        )
+        assert login.status_code == 200, login.text
+
+        state = await _begin_oauth(
+            initialized_client, monkeypatch, {"sub": "subject-bind"}, mode="bind"
+        )
+        _patch_userinfo(monkeypatch, {"sub": "subject-bind"})
+        initialized_client.cookies.delete("fcb_session")
+        response = await _callback(initialized_client, state)
+        assert response.status_code == 303, response.text
+        assert "oauth_error" in _redirect_params(response)
+
+
+@pytest.mark.usefixtures("initialized_client")
+class TestOAuthFirstPassword:
+    async def test_new_oauth_user_must_set_a_password_before_using_the_api(
+        self, initialized_client, monkeypatch
+    ):
+        await _set_db_config("oauth_login_enabled", 1)
+        await _set_db_config("oauth_register_enabled", 1)
+        await _set_db_config("register_enabled", 1)
+        await _provider()
+
+        userinfo = {
+            "sub": "subject-new",
+            "email": "oauth@example.com",
+            "name": "OAuth User",
+        }
+        state = await _begin_oauth(
+            initialized_client, monkeypatch, userinfo, mode="register"
+        )
+        _patch_userinfo(monkeypatch, userinfo)
+        response = await _callback(initialized_client, state)
+        ticket = _redirect_params(response)["ticket"]
+
+        exchange = await initialized_client.post(
+            "/auth/oauth/exchange", json={"ticket": ticket}
+        )
+        assert exchange.status_code == 200, exchange.text
+        detail = exchange.json()["detail"]
+        assert detail["user"]["must_change_password"] is True
+        assert detail["user"]["has_password"] is False
+        restricted = detail["token"]
+
+        me = await initialized_client.get("/auth/me", headers=_auth(restricted))
+        assert me.status_code == 200, me.text
+        assert me.json()["detail"]["user"]["must_change_password"] is True
+
+        blocked = await initialized_client.post(
+            "/share/text/",
+            data={"text": "hello", "expire_value": "1", "expire_style": "day"},
+            headers=_auth(restricted),
+        )
+        assert blocked.status_code == 403, blocked.text
+        assert blocked.json()["detail"]["code"] == "PASSWORD_SETUP_REQUIRED"
+
+        changed = await initialized_client.post(
+            "/auth/password",
+            json={"current_password": "", "new_password": NEW_PASSWORD},
+            headers=_auth(restricted),
+        )
+        assert changed.status_code == 200, changed.text
+        changed_detail = changed.json()["detail"]
+        assert changed_detail["user"]["must_change_password"] is False
+        assert changed_detail["user"]["has_password"] is True
+
+        full_token = changed_detail["token"]
+        allowed = await initialized_client.post(
+            "/share/text/",
+            data={"text": "hello", "expire_value": "1", "expire_style": "day"},
+            headers=_auth(full_token),
+        )
+        assert allowed.status_code == 200, allowed.text
+
+        # 设密会轮换 token_version，受限会话必须立刻失效。
+        replay = await initialized_client.get("/auth/me", headers=_auth(restricted))
+        assert replay.status_code == 401, replay.text
+
+        user = await User.filter(email="oauth@example.com").first()
+        assert user is not None
+        assert user.must_change_password is False
+        assert user.password_hash
+
+
+@pytest.mark.usefixtures("initialized_client")
+class TestAuthSettingDependencies:
+    async def test_email_code_login_cannot_be_enabled_without_smtp(
+        self, initialized_client
+    ):
+        admin = await _admin_token(initialized_client)
+        response = await initialized_client.patch(
+            "/admin/auth-settings",
+            json={"values": {"email_code_login_enabled": 1}},
+            headers=_auth(admin),
+        )
+        assert response.status_code == 400, response.text
+        assert "SMTP" in response.json()["detail"]
+
+    async def test_all_login_methods_off_is_refused(self, initialized_client):
+        admin = await _admin_token(initialized_client)
+        response = await initialized_client.patch(
+            "/admin/auth-settings",
+            json={
+                "values": {
+                    "password_login_enabled": 0,
+                    "email_code_login_enabled": 0,
+                    "oauth_login_enabled": 0,
+                }
+            },
+            headers=_auth(admin),
+        )
+        assert response.status_code == 400, response.text
+        assert "至少保留一种" in response.json()["detail"]

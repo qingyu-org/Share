@@ -45,6 +45,8 @@ Registration can only be enabled when at least one valid method exists:
 
 Otherwise saving auth settings returns 400. When SMTP is missing, the email registration endpoint is rejected and only OAuth registration is offered.
 
+Email-code login cannot be enabled without a complete SMTP setup. A site must keep at least one ordinary login method (password, SMTP-backed email code, or OAuth with an enabled provider); the environment administrator can always sign in with the admin password as a recovery path.
+
 ## OAuth2 callback
 
 Register this callback URL in your SSO application:
@@ -56,6 +58,11 @@ https://your-domain/auth/oauth/callback
 Set **Public site URL** (`public_url`) under Auth & Site so the callback is derived from configuration rather than the request Host header. Without it the request host is used, matching older deployments.
 
 The callback exchanges a one-time ticket for a session, so the long-lived token never appears in the address bar.
+
+- Login and registration are separate entry points: **Register** requires both the master registration switch and OAuth registration; an already-bound identity still obeys the OAuth login switch.
+- Only an address the provider explicitly marks `email_verified: true` may auto-link an existing local account. Unverified or missing markers never merge accounts.
+- A new OAuth account must set a local password first. Until then its session can only read its own profile and set the password; uploads, downloads and other APIs return `PASSWORD_SETUP_REQUIRED`. Setting the password issues a full session.
+- Binding a provider requires a logged-in user, and the callback verifies that the browser session still belongs to the account that started the bind, so a state value cannot be moved to another session.
 
 ## Quotas and expiry
 

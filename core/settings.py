@@ -19,8 +19,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "file_storage": "local",
     "storage_path": "",
     "storage_limit": 0,
-    "name": "清羽中转站",
-    "description": "轻量、安全的文件与文本中转站",
+    "name": "清羽中转",
+    "description": "qingyu share · 轻量、安全的文件与文本中转站",
     # 站点图标：支持 http(s) 地址、站内路径或 data:image/*；留空使用默认字母图标。
     "site_icon": "",
     # 站点对外根地址（如 https://files.example.com）。配置后用于生成 OAuth

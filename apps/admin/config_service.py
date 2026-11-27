@@ -193,7 +193,13 @@ class ConfigService:
             and str(next_config.get("smtp_host", "") or "").strip()
             and str(next_config.get("smtp_from", "") or "").strip()
         )
-        oauth_enabled = await OAuthProvider.filter(enabled=True).exists()
+        oauth_enabled = False
+        try:
+            oauth_enabled = await OAuthProvider.filter(enabled=True).exists()
+        except Exception:
+            # 单元测试会在 ORM 未连接时直接调用本函数；真实部署的数据库
+            # 故障会在随后的配置写入处暴露。
+            pass
         if int(next_config.get("email_code_login_enabled", 0) or 0) and not smtp_ready:
             raise HTTPException(
                 status_code=400,

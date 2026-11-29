@@ -147,6 +147,9 @@ class TestOAuthIntent:
     async def test_register_intent_requires_the_registration_switch(
         self, initialized_client
     ):
+        # 即使 OAuth 注册开着，站点总注册开关关闭也不能从注册入口创建账号。
+        await _set_db_config("register_enabled", 0)
+        await _set_db_config("oauth_register_enabled", 1)
         response = await initialized_client.get(
             "/auth/oauth/test-sso/start",
             params={"mode": "register"},
@@ -155,12 +158,27 @@ class TestOAuthIntent:
         assert response.status_code == 403, response.text
         assert "未开放注册" in response.json()["detail"]
 
+    async def test_register_intent_requires_the_oauth_register_switch(
+        self, initialized_client
+    ):
+        await _set_db_config("register_enabled", 1)
+        await _set_db_config("oauth_register_enabled", 0)
+        response = await initialized_client.get(
+            "/auth/oauth/test-sso/start",
+            params={"mode": "register"},
+            follow_redirects=False,
+        )
+        assert response.status_code == 403, response.text
+        assert "OAuth 注册未开启" in response.json()["detail"]
+
     async def test_login_intent_requires_the_oauth_login_switch(
         self, initialized_client
     ):
+        # 评审报告的绕过组合：注册总开关关闭、OAuth 登录关闭、仅 OAuth 注册
+        # 打开。登录入口不能发起，因此无法在回调里创建新账号。
         await _set_db_config("oauth_login_enabled", 0)
         await _set_db_config("oauth_register_enabled", 1)
-        await _set_db_config("register_enabled", 1)
+        await _set_db_config("register_enabled", 0)
         response = await initialized_client.get(
             "/auth/oauth/test-sso/start",
             params={"mode": "login"},
@@ -168,20 +186,20 @@ class TestOAuthIntent:
         )
         assert response.status_code == 403, response.text
         assert "OAuth 登录未开启" in response.json()["detail"]
+        assert await OAuthState.all().count() == 0
 
-    async def test_login_intent_cannot_create_account_with_registration_closed(
+    async def test_login_intent_callback_rechecks_the_login_switch(
         self, initialized_client, monkeypatch
     ):
-        # OAuth 登录开关与注册开关独立：登录入口只能登录已绑定账号，
-        # 不能因为 oauth_register_enabled 开着就绕过关闭的站点注册。
+        # 发起授权后关闭 OAuth 登录：回调不能继续创建/登录账号。
         await _set_db_config("oauth_login_enabled", 1)
         await _set_db_config("oauth_register_enabled", 1)
-        await _set_db_config("register_enabled", 0)
         await _provider()
         userinfo = {"sub": "subject-new", "email": "new@example.com"}
         state = await _begin_oauth(
             initialized_client, monkeypatch, userinfo, mode="login"
         )
+        await _set_db_config("oauth_login_enabled", 0)
         _patch_userinfo(monkeypatch, userinfo)
         response = await _callback(initialized_client, state)
         assert response.status_code == 303, response.text

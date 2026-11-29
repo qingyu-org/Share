@@ -540,11 +540,8 @@ async def oauth_callback(request: Request, code: str = "", state: str = ""):
             # 绑定是“当前已登录用户”的主动行为：回调时再次确认会话仍属于
             # 发起授权的账号，避免 state 被挪用到另一个浏览器会话。
             bind_actor = await resolve_actor(request)
-            if (
-                not bind_actor
-                or bind_actor.get("user_id") is None
-                or int(bind_actor.get("user_id")) != int(state_row.user_id)
-            ):
+            bind_uid = bind_actor.get("user_id") if bind_actor else None
+            if bind_uid is None or int(bind_uid) != int(state_row.user_id):
                 raise HTTPException(401, "请先登录后再绑定第三方账号")
             user = await User.filter(id=state_row.user_id).first()
             if not user:

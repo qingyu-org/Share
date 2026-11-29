@@ -194,6 +194,7 @@ class TestOAuthIntent:
         # 发起授权后关闭 OAuth 登录：回调不能继续创建/登录账号。
         await _set_db_config("oauth_login_enabled", 1)
         await _set_db_config("oauth_register_enabled", 1)
+        await _set_db_config("register_enabled", 1)
         await _provider()
         userinfo = {"sub": "subject-new", "email": "new@example.com"}
         state = await _begin_oauth(
@@ -206,6 +207,33 @@ class TestOAuthIntent:
         assert "oauth_error" in _redirect_params(response)
         assert await User.all().count() == 0
         assert await OAuthAccount.all().count() == 0
+
+    async def test_login_intent_does_not_create_when_registration_closed(
+        self, initialized_client, monkeypatch
+    ):
+        # 评审组合：OAuth 登录与 OAuth 注册开启，但站点总注册关闭。
+        await _set_db_config("oauth_login_enabled", 1)
+        await _set_db_config("oauth_register_enabled", 1)
+        await _set_db_config("register_enabled", 0)
+        await _provider()
+        userinfo = {"sub": "subject-new", "email": "new@example.com"}
+        state = await _begin_oauth(
+            initialized_client, monkeypatch, userinfo, mode="login"
+        )
+        _patch_userinfo(monkeypatch, userinfo)
+        response = await _callback(initialized_client, state)
+        assert response.status_code == 303, response.text
+        params = _redirect_params(response)
+        # 不创建账号；ticket 只是“注册已关闭”的拒绝票据。
+        assert "ticket" in params
+        assert await User.all().count() == 0
+        assert await OAuthAccount.all().count() == 0
+
+        exchange = await initialized_client.post(
+            "/auth/oauth/exchange", json={"ticket": params["ticket"]}
+        )
+        assert exchange.status_code == 403, exchange.text
+        assert "未开放注册" in exchange.json()["detail"]
 
     async def test_bound_identity_cannot_bypass_disabled_login(
         self, initialized_client, monkeypatch

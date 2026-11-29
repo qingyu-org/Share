@@ -18,6 +18,7 @@ from apps.base.accounts import (
     consume_auth_ticket,
     create_and_send_email_code,
     create_auth_ticket,
+    create_oauth_registration_closed_ticket,
     create_oauth_state,
     create_user_token,
     find_or_create_oauth_user,
@@ -595,6 +596,12 @@ async def oauth_callback(request: Request, code: str = "", state: str = ""):
         ticket = await create_auth_ticket(user.id)
         return _console_redirect({"ticket": ticket}, "oauth")
     except HTTPException as exc:
+        if isinstance(exc.detail, str) and exc.detail == "本站未开放注册":
+            # 不创建账号，但保持一次性 state 流程以 ticket 形式回到控制台；
+            # exchange 会明确返回“未开放注册”，不会签发会话。
+            return _console_redirect(
+                {"ticket": create_oauth_registration_closed_ticket()}, "oauth"
+            )
         if isinstance(exc.detail, str):
             detail = exc.detail
         elif isinstance(exc.detail, dict):

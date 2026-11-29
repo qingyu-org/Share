@@ -342,14 +342,28 @@ class S3FileStorage(FileStorageInterface):
             return False
 
     async def get_file_size(self, save_path: str) -> Optional[int]:
+        """Return the stored object size; fail closed if HEAD cannot prove it.
+
+        Direct uploads rely on this to re-check ``upload_size`` after the
+        client claims an upload finished. Returning ``None`` on a transient
+        HEAD failure would let an oversized object through, so any failure
+        (permission, network, missing Content-Length) is surfaced instead.
+        """
         try:
             async with self._client() as s3:
                 head = await s3.head_object(
                     Bucket=self.bucket_name, Key=save_path
                 )
             length = head.get("ContentLength")
-            return int(length) if length is not None else None
-        except Exception:
-            return None
+            if length is None:
+                raise StorageError(502, "S3 未返回对象大小")
+            return int(length)
+        except StorageError:
+            raise
+        except Exception as exc:
+            logger.warning(
+                "S3 对象大小复核失败 key=%s", save_path, exc_info=True
+            )
+            raise StorageError(502, "无法确认 S3 对象大小，请稍后重试") from exc
 
 

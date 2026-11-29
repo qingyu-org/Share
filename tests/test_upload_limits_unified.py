@@ -9,8 +9,9 @@ from starlette.requests import Request
 from apps.base import mcp
 from apps.base.models import FileCodes, KeyValue, PresignUploadSession
 from apps.base.services import FileUploadService
+from core.errors import StorageError
 from core.settings import settings
-from core.storage import storages
+from core.storage import S3FileStorage, storages
 from core.utils import get_now
 from tests.conftest import TEST_ADMIN_PASSWORD
 
@@ -127,14 +128,18 @@ class TestMcpTextSize:
 
 
 class _FakeDirectStorage:
-    def __init__(self, size):
+    def __init__(self, size=None, error=None, exists=True):
         self.size = size
+        self.error = error
+        self.exists = exists
         self.deleted = False
 
     async def file_exists(self, save_path: str) -> bool:
-        return True
+        return self.exists
 
     async def get_file_size(self, save_path: str):
+        if self.error is not None:
+            raise self.error
         return self.size
 
     async def delete_file(self, file_code) -> None:
@@ -160,8 +165,10 @@ def fake_direct_storage(monkeypatch):
     original = dict(storages)
     holder = {}
 
-    def install(size: int) -> _FakeDirectStorage:
-        storage = _FakeDirectStorage(size)
+    def install(
+        size: int | None = None, error=None, exists: bool = True
+    ) -> _FakeDirectStorage:
+        storage = _FakeDirectStorage(size, error, exists)
         storages["local"] = lambda: storage
         holder["storage"] = storage
         return storage
@@ -192,6 +199,50 @@ class TestPresignedDirectSize:
         assert storage.deleted is True
         assert await PresignUploadSession.filter(upload_id=session.upload_id).exists() is False
         assert await FileCodes.filter(uuid_file_name="a.bin").count() == 0
+
+    async def test_unreadable_object_size_is_rejected_and_removed(
+        self, fake_direct_storage
+    ):
+        storage = fake_direct_storage(error=RuntimeError("head failed"))
+        session = await _direct_session(declared_size=5)
+        original = dict(settings.user_config)
+        settings.user_config = {**original, "upload_size": 100}
+        try:
+            with pytest.raises(HTTPException) as excinfo:
+                await FileUploadService.confirm_direct_upload(session)
+        finally:
+            settings.user_config = original
+        assert excinfo.value.status_code == 503
+        assert "无法确认" in str(excinfo.value.detail)
+        assert storage.deleted is True
+        assert await PresignUploadSession.filter(upload_id=session.upload_id).exists() is False
+        assert await FileCodes.filter(uuid_file_name="a.bin").count() == 0
+
+    async def test_unknown_object_size_is_rejected_and_removed(
+        self, fake_direct_storage
+    ):
+        storage = fake_direct_storage()  # backend cannot report a size
+        session = await _direct_session(declared_size=5)
+        original = dict(settings.user_config)
+        settings.user_config = {**original, "upload_size": 100}
+        try:
+            with pytest.raises(HTTPException) as excinfo:
+                await FileUploadService.confirm_direct_upload(session)
+        finally:
+            settings.user_config = original
+        assert excinfo.value.status_code == 503
+        assert storage.deleted is True
+        assert await FileCodes.filter(uuid_file_name="a.bin").count() == 0
+
+    async def test_missing_object_cleans_up_the_session(
+        self, fake_direct_storage
+    ):
+        fake_direct_storage(exists=False)
+        session = await _direct_session(declared_size=5)
+        with pytest.raises(HTTPException) as excinfo:
+            await FileUploadService.confirm_direct_upload(session)
+        assert excinfo.value.status_code == 404
+        assert await PresignUploadSession.filter(upload_id=session.upload_id).exists() is False
 
     async def test_declared_size_must_match_the_real_object(
         self, fake_direct_storage
@@ -226,3 +277,54 @@ class TestPresignedDirectSize:
         assert record is not None
         assert record.size == 8
         assert await PresignUploadSession.filter(upload_id=session.upload_id).exists() is False
+
+
+class _FakeS3Client:
+    def __init__(self, length=None, error=None):
+        self.length = length
+        self.error = error
+
+    async def head_object(self, **kwargs):
+        if self.error is not None:
+            raise self.error
+        return {"ContentLength": self.length}
+
+
+class _FakeClientContext:
+    def __init__(self, client):
+        self.client = client
+
+    async def __aenter__(self):
+        return self.client
+
+    async def __aexit__(self, *args):
+        return False
+
+
+class TestS3FileSize:
+    async def test_returns_head_content_length(self, monkeypatch):
+        storage = S3FileStorage()
+        monkeypatch.setattr(
+            storage, "_client", lambda: _FakeClientContext(_FakeS3Client(123))
+        )
+        assert await storage.get_file_size("share/a.bin") == 123
+
+    async def test_head_failure_is_not_swallowed(self, monkeypatch):
+        storage = S3FileStorage()
+        monkeypatch.setattr(
+            storage,
+            "_client",
+            lambda: _FakeClientContext(
+                _FakeS3Client(error=RuntimeError("AccessDenied"))
+            ),
+        )
+        with pytest.raises(StorageError, match="无法确认"):
+            await storage.get_file_size("share/a.bin")
+
+    async def test_missing_content_length_fails_closed(self, monkeypatch):
+        storage = S3FileStorage()
+        monkeypatch.setattr(
+            storage, "_client", lambda: _FakeClientContext(_FakeS3Client(None))
+        )
+        with pytest.raises(StorageError):
+            await storage.get_file_size("share/a.bin")

@@ -10,7 +10,13 @@ import urllib.parse
 import pytest
 
 import apps.base.account_views as account_views
-from apps.base.models import KeyValue, OAuthAccount, OAuthProvider, User
+from apps.base.models import (
+    KeyValue,
+    OAuthAccount,
+    OAuthProvider,
+    OAuthState,
+    User,
+)
 from core.settings import settings
 from tests.conftest import TEST_ADMIN_PASSWORD
 
@@ -93,10 +99,11 @@ def _patch_userinfo(monkeypatch, userinfo: dict) -> None:
     monkeypatch.setattr(account_views, "_fetch_userinfo", fake_userinfo)
 
 
-async def _callback(client, state: str):
+async def _callback(client, state: str, headers=None):
     return await client.get(
         "/auth/oauth/callback",
         params={"code": "auth-code", "state": state},
+        headers=headers or {},
         follow_redirects=False,
     )
 
@@ -113,6 +120,28 @@ def _redirect_params(response) -> dict[str, str]:
     }
 
 
+async def _restricted_oauth_token(
+    client,
+    monkeypatch,
+    *,
+    subject: str = "subject-restricted",
+    email: str = "restricted@example.com",
+) -> str:
+    """Create a new OAuth user and return its password-setup session token."""
+    await _set_db_config("oauth_login_enabled", 1)
+    await _set_db_config("oauth_register_enabled", 1)
+    await _set_db_config("register_enabled", 1)
+    await _provider()
+    userinfo = {"sub": subject, "email": email, "name": "Restricted"}
+    state = await _begin_oauth(client, monkeypatch, userinfo, mode="register")
+    _patch_userinfo(monkeypatch, userinfo)
+    response = await _callback(client, state)
+    ticket = _redirect_params(response)["ticket"]
+    exchange = await client.post("/auth/oauth/exchange", json={"ticket": ticket})
+    assert exchange.status_code == 200, exchange.text
+    return exchange.json()["detail"]["token"]
+
+
 @pytest.mark.usefixtures("initialized_client")
 class TestOAuthIntent:
     async def test_register_intent_requires_the_registration_switch(
@@ -126,6 +155,40 @@ class TestOAuthIntent:
         assert response.status_code == 403, response.text
         assert "未开放注册" in response.json()["detail"]
 
+    async def test_login_intent_requires_the_oauth_login_switch(
+        self, initialized_client
+    ):
+        await _set_db_config("oauth_login_enabled", 0)
+        await _set_db_config("oauth_register_enabled", 1)
+        await _set_db_config("register_enabled", 1)
+        response = await initialized_client.get(
+            "/auth/oauth/test-sso/start",
+            params={"mode": "login"},
+            follow_redirects=False,
+        )
+        assert response.status_code == 403, response.text
+        assert "OAuth 登录未开启" in response.json()["detail"]
+
+    async def test_login_intent_cannot_create_account_with_registration_closed(
+        self, initialized_client, monkeypatch
+    ):
+        # OAuth 登录开关与注册开关独立：登录入口只能登录已绑定账号，
+        # 不能因为 oauth_register_enabled 开着就绕过关闭的站点注册。
+        await _set_db_config("oauth_login_enabled", 1)
+        await _set_db_config("oauth_register_enabled", 1)
+        await _set_db_config("register_enabled", 0)
+        await _provider()
+        userinfo = {"sub": "subject-new", "email": "new@example.com"}
+        state = await _begin_oauth(
+            initialized_client, monkeypatch, userinfo, mode="login"
+        )
+        _patch_userinfo(monkeypatch, userinfo)
+        response = await _callback(initialized_client, state)
+        assert response.status_code == 303, response.text
+        assert "oauth_error" in _redirect_params(response)
+        assert await User.all().count() == 0
+        assert await OAuthAccount.all().count() == 0
+
     async def test_bound_identity_cannot_bypass_disabled_login(
         self, initialized_client, monkeypatch
     ):
@@ -135,7 +198,7 @@ class TestOAuthIntent:
         await OAuthAccount.create(
             provider_id=provider.id, subject="subject-bound", user_id=user["id"]
         )
-        await _set_db_config("oauth_login_enabled", 0)
+        await _set_db_config("oauth_login_enabled", 1)
         await _set_db_config("oauth_register_enabled", 1)
         await _set_db_config("register_enabled", 1)
 
@@ -144,6 +207,9 @@ class TestOAuthIntent:
             monkeypatch,
             {"sub": "subject-bound", "email": "alice@example.com"},
         )
+        # 发起授权后管理员关闭 OAuth 登录：回调必须重新校验，不能因为
+        # 账号早已绑定就继续登录。
+        await _set_db_config("oauth_login_enabled", 0)
         _patch_userinfo(
             monkeypatch, {"sub": "subject-bound", "email": "alice@example.com"}
         )
@@ -255,6 +321,63 @@ class TestOAuthFirstPassword:
         assert user is not None
         assert user.must_change_password is False
         assert user.password_hash
+
+
+@pytest.mark.usefixtures("initialized_client")
+class TestRestrictedSessionCannotBind:
+    async def test_restricted_session_cannot_start_bind(
+        self, initialized_client, monkeypatch
+    ):
+        restricted = await _restricted_oauth_token(
+            initialized_client,
+            monkeypatch,
+            subject="subject-restricted-bind",
+            email="bind@example.com",
+        )
+        response = await initialized_client.get(
+            "/auth/oauth/test-sso/start",
+            params={"mode": "bind"},
+            headers=_auth(restricted),
+            follow_redirects=False,
+        )
+        assert response.status_code == 403, response.text
+        assert response.json()["detail"]["code"] == "PASSWORD_SETUP_REQUIRED"
+        assert await OAuthState.all().count() == 0
+
+    async def test_restricted_session_cannot_complete_bind_callback(
+        self, initialized_client, monkeypatch
+    ):
+        admin = await _admin_token(initialized_client)
+        await _create_user(initialized_client, admin)
+        restricted = await _restricted_oauth_token(
+            initialized_client,
+            monkeypatch,
+            subject="subject-restricted-callback",
+            email="callback@example.com",
+        )
+        login = await initialized_client.post(
+            "/auth/login", json={"account": "alice", "password": USER_PASSWORD}
+        )
+        assert login.status_code == 200, login.text
+        alice_token = login.json()["detail"]["token"]
+
+        userinfo = {"sub": "subject-bind", "email_verified": True}
+        state = await _begin_oauth(
+            initialized_client,
+            monkeypatch,
+            userinfo,
+            mode="bind",
+            headers=_auth(alice_token),
+        )
+        _patch_userinfo(monkeypatch, userinfo)
+        response = await _callback(
+            initialized_client, state, headers=_auth(restricted)
+        )
+        assert response.status_code == 303, response.text
+        params = _redirect_params(response)
+        assert "oauth_error" in params
+        assert "设置登录密码" in params["oauth_error"]
+        assert await OAuthAccount.filter(subject="subject-bind").count() == 0
 
 
 @pytest.mark.usefixtures("initialized_client")

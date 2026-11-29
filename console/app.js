@@ -327,7 +327,7 @@ function renderLogin(params) {
   const auth = (state.config && state.config.auth) || {};
   const providers = (state.config && state.config.oauth_providers) || [];
   const oauthError = params.get('oauth_error') || '';
-  const oauthList = providers.length && (auth.oauth_login_enabled || auth.oauth_register_enabled)
+  const oauthList = providers.length && auth.oauth_login_enabled
     ? `<div class="auth-divider">或使用第三方账号</div><div class="oauth-list">${providers.map((provider) => `
         <button type="button" class="oauth-btn" data-action="oauth-start" data-slug="${e(provider.slug)}">
           ${icon('globe')} 使用 ${e(provider.name)} 登录
@@ -718,6 +718,10 @@ async function renderRoute() {
     // Cookie 有效时直接跳过登录页；未登录时 ensureMe 返回 null。
     const me = await ensureMe();
     if (me) {
+      if (me.user && me.user.must_change_password && !me.user.has_password) {
+        navigate('setup-password');
+        return;
+      }
       navigate(me.is_admin ? 'admin/overview' : 'user/overview');
       return;
     }

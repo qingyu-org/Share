@@ -249,6 +249,8 @@ class TestOAuthFlow:
     ):
         await _set_db_config("oauth_login_enabled", 1)
         await _set_db_config("oauth_register_enabled", 1)
+        # OAuth 新用户创建也要求站点开放注册（评审要求）。
+        await _set_db_config("register_enabled", 1)
         await OAuthProvider.create(
             slug="test-sso",
             name="Test SSO",

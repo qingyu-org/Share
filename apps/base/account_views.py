@@ -31,6 +31,8 @@ from apps.base.accounts import (
     login_with_email_code,
     login_with_password,
     oauth_redirect_uri,
+    password_setup_error,
+    password_setup_required,
     register_user,
     renew_user,
     required_actor,
@@ -381,14 +383,16 @@ async def oauth_start(slug: str, request: Request, mode: str = "login"):
     actor = await resolve_actor(request)
     if mode not in {"login", "register", "bind"}:
         raise HTTPException(400, "OAuth 模式不正确")
+    # 受限会话（OAuth 新账号尚未设密）只能访问 /auth/me、/auth/password、
+    # /auth/logout，不能发起登录/注册/绑定流程。
+    if actor and password_setup_required(actor):
+        raise password_setup_error()
     if mode == "bind":
         if not actor:
             raise HTTPException(401, "请先登录后再绑定第三方账号")
         if actor.get("is_admin") and actor.get("user") is None:
             raise HTTPException(400, "管理员账号不支持绑定第三方登录")
-    if mode == "login" and not (
-        _bool_setting("oauth_login_enabled") or _bool_setting("oauth_register_enabled")
-    ):
+    if mode == "login" and not _bool_setting("oauth_login_enabled"):
         raise HTTPException(403, "OAuth 登录未开启")
     if mode == "register":
         if not _bool_setting("register_enabled"):
@@ -540,6 +544,8 @@ async def oauth_callback(request: Request, code: str = "", state: str = ""):
             # 绑定是“当前已登录用户”的主动行为：回调时再次确认会话仍属于
             # 发起授权的账号，避免 state 被挪用到另一个浏览器会话。
             bind_actor = await resolve_actor(request)
+            if bind_actor and password_setup_required(bind_actor):
+                raise password_setup_error()
             bind_uid = bind_actor.get("user_id") if bind_actor else None
             if bind_uid is None or int(bind_uid) != int(state_row.user_id):
                 raise HTTPException(401, "请先登录后再绑定第三方账号")
@@ -588,7 +594,13 @@ async def oauth_callback(request: Request, code: str = "", state: str = ""):
         ticket = await create_auth_ticket(user.id)
         return _console_redirect({"ticket": ticket}, "oauth")
     except HTTPException as exc:
-        detail = exc.detail if isinstance(exc.detail, str) else "OAuth 登录失败"
+        if isinstance(exc.detail, str):
+            detail = exc.detail
+        elif isinstance(exc.detail, dict):
+            # 受限会话等门控返回 {"code", "message"}，把可操作信息带到登录页。
+            detail = str(exc.detail.get("message") or "OAuth 登录失败")
+        else:
+            detail = "OAuth 登录失败"
         return _console_redirect({"oauth_error": detail})
 
 

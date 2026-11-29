@@ -68,7 +68,7 @@ def password_setup_required(actor: dict[str, Any] | None) -> bool:
     return bool(actor and actor.get("scope") == SCOPE_PASSWORD_SETUP)
 
 
-def _password_setup_error() -> HTTPException:
+def password_setup_error() -> HTTPException:
     return HTTPException(
         status_code=403,
         detail={
@@ -466,7 +466,7 @@ async def required_actor(request: Request) -> dict[str, Any]:
     if password_setup_required(actor) and (
         request.url.path.rstrip("/") not in PASSWORD_SETUP_ALLOWED_PATHS
     ):
-        raise _password_setup_error()
+        raise password_setup_error()
     return actor
 
 
@@ -487,7 +487,7 @@ async def share_required_login(request: Request):
     if actor:
         # 受限会话（OAuth 新账号尚未设密）不能借游客上传绕过设密门控。
         if password_setup_required(actor):
-            raise _password_setup_error()
+            raise password_setup_error()
         return actor
     if _bool_setting("open_upload", True):
         ip = get_client_ip(request)
@@ -511,7 +511,7 @@ async def download_actor(request: Request):
         actor = None
     if actor:
         if password_setup_required(actor):
-            raise _password_setup_error()
+            raise password_setup_error()
         return actor
     if _bool_setting("download_require_login", False):
         raise HTTPException(
@@ -1417,7 +1417,13 @@ async def find_or_create_oauth_user(
             )
             return user, False
 
-    if not allow_register or not _bool_setting("oauth_register_enabled", False):
+    # 新账号创建必须同时满足“开放注册”总开关和 OAuth 注册开关。登录入口
+    # （mode=login）只能登录已绑定账号，不能因为 OAuth 注册开关开着就绕过
+    # 站点关闭注册的策略。
+    if not allow_register or not (
+        _bool_setting("register_enabled", False)
+        and _bool_setting("oauth_register_enabled", False)
+    ):
         raise HTTPException(403, "该第三方账号尚未绑定本站账号，请联系管理员或先注册后绑定")
 
     # 用第三方昵称/邮箱前缀生成唯一用户名。

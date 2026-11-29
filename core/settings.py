@@ -9,6 +9,13 @@ ADMIN_SESSION_EXPIRE_DEFAULT = 30 * 24 * 60 * 60
 ADMIN_SESSION_EXPIRE_MIN = 24 * 60 * 60
 ADMIN_SESSION_EXPIRE_MAX = 365 * 24 * 60 * 60
 
+# 管理端是否保存过认证设置（内部键，不对外暴露）。用于区分“部署者已在控制台
+# 明确配置注册/登录策略”的站点与升级前或直接写入配置的旧站点：前者总注册
+# 开关对所有 OAuth 新建账号入口生效，后者沿用旧行为，避免升级后既有部署
+# 突然无法用 OAuth 登录创建账号。启用 OAuth 登录/注册只能通过管理端保存认证
+# 设置完成，因此真实站点一旦可用 OAuth，本标记必然已置位。
+AUTH_POLICY_SAVED_KEY = "auth_policy_saved"
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 data_root = BASE_DIR / "data"
 
@@ -101,6 +108,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
     # ---------------- 账户 / 认证 ----------------
     "register_enabled": 0,
+    # 管理端保存认证设置后置 1，见文件顶部 AUTH_POLICY_SAVED_KEY 说明。
+    AUTH_POLICY_SAVED_KEY: 0,
     "password_login_enabled": 1,
     "email_login_enabled": 1,
     # 邮箱验证码直接登录（无密码），默认关闭。

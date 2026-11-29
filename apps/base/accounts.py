@@ -41,7 +41,7 @@ from apps.base.models import (
 from apps.base.auth import create_token, verify_token
 from core.logger import logger
 from core.security import normalize_admin_username
-from core.settings import settings
+from core.settings import AUTH_POLICY_SAVED_KEY, settings
 from core.utils import get_now, hash_password, verify_password
 
 ROLE_ADMIN = "admin"
@@ -1406,12 +1406,19 @@ async def find_or_create_oauth_user(
     existing local account.
 
     ``intent`` distinguishes the two entry points for *new* accounts:
-    - every creation requires the master ``register_enabled`` switch and
-      ``oauth_register_enabled``;
+    - every creation requires ``oauth_register_enabled``;
+    - once an administrator has saved auth settings
+      (``AUTH_POLICY_SAVED_KEY``), the master ``register_enabled`` switch is
+      authoritative for every entry, including login-intent auto-registration;
     - ``register`` intent additionally comes through the explicit register
       entry, while ``login`` intent additionally requires
       ``oauth_login_enabled``. The callback re-checks the switches, so
       disabling them after start still blocks creation.
+
+    Legacy configurations written before the master switch became binding for
+    OAuth auto-registration have no ``AUTH_POLICY_SAVED_KEY``; they keep the
+    previous behaviour until an administrator saves auth settings, which is
+    also the only supported way to enable OAuth in the first place.
     """
     account = await OAuthAccount.filter(
         provider_id=provider.id, subject=subject
@@ -1443,12 +1450,16 @@ async def find_or_create_oauth_user(
             )
             return user, False
 
-    # 新账号创建先要求 OAuth 注册开关，再要求站点总注册开关——任何入口都
-    # 不能绕过“关闭注册时不创建新账号”。登录入口还要求 OAuth 登录开启。
-    # 回调会再次执行这里，因此发起后关闭开关也能拦住。
+    # 新账号创建先要求 OAuth 注册开关；管理端保存过认证设置后，站点总注册
+    # 开关对所有入口生效——登录入口也不能在关闭注册时创建账号。旧配置（升级
+    # 前或直接写入配置、从未在管理端保存过认证设置）没有该标记，沿用旧行为，
+    # 避免升级后既有 OAuth 部署突然无法登录；而启用 OAuth 的唯一受支持路径
+    # 就是保存认证设置，因此真实站点进入可用状态时总开关必然已经生效。
     if not allow_register or not _bool_setting("oauth_register_enabled", False):
         raise HTTPException(403, "该第三方账号尚未绑定本站账号，请联系管理员或先注册后绑定")
-    if not _bool_setting("register_enabled", False):
+    if _bool_setting(AUTH_POLICY_SAVED_KEY, False) and not _bool_setting(
+        "register_enabled", False
+    ):
         raise HTTPException(403, "本站未开放注册")
     if intent != "register" and not _bool_setting("oauth_login_enabled", False):
         raise HTTPException(403, "OAuth 登录未开启")

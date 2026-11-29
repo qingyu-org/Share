@@ -217,6 +217,18 @@ class TestOAuthFirstPassword:
         assert blocked.status_code == 403, blocked.text
         assert blocked.json()["detail"]["code"] == "PASSWORD_SETUP_REQUIRED"
 
+        mcp_blocked = await initialized_client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "share_text", "arguments": {"text": "hello"}},
+            },
+            headers=_auth(restricted),
+        )
+        assert mcp_blocked.status_code == 403, mcp_blocked.text
+
         changed = await initialized_client.post(
             "/auth/password",
             json={"current_password": "", "new_password": NEW_PASSWORD},

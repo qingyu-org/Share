@@ -10,10 +10,10 @@ A lightweight, modern, self-hosted file sharing service. No account required—u
 
 [Live Demo](https://share.lanol.cn)　·　[Documentation](https://fcb-docs.aiuo.net/en/)　·　[简体中文](./readme.md)
 
-[![Release](https://img.shields.io/github/v/release/vastsa/FileCodeBox?style=flat-square&color=111111)](https://github.com/vastsa/FileCodeBox/releases/latest)
-[![Docker Pulls](https://img.shields.io/docker/pulls/lanol/filecodebox?style=flat-square&logo=docker&color=111111)](https://hub.docker.com/r/lanol/filecodebox)
-[![Stars](https://img.shields.io/github/stars/vastsa/FileCodeBox?style=flat-square&logo=github&color=111111)](https://github.com/vastsa/FileCodeBox/stargazers)
-[![License](https://img.shields.io/github/license/vastsa/FileCodeBox?style=flat-square&color=111111)](./LICENSE)
+[![Release](https://img.shields.io/github/v/release/qingyu-org/Share?style=flat-square&color=111111)](https://github.com/qingyu-org/Share/releases/latest)
+[![Container](https://img.shields.io/badge/GHCR-qingyu--org%2Fshare-111111?style=flat-square&logo=github)](https://github.com/qingyu-org/Share/pkgs/container/share)
+[![Stars](https://img.shields.io/github/stars/qingyu-org/Share?style=flat-square&logo=github&color=111111)](https://github.com/qingyu-org/Share/stargazers)
+[![License](https://img.shields.io/github/license/qingyu-org/Share?style=flat-square&color=111111)](./LICENSE)
 
 <br />
 
@@ -32,7 +32,7 @@ docker run -d --restart unless-stopped \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
   --name filecodebox \
-  lanol/filecodebox:2.9.0 # x-release-please-version
+  ghcr.io/qingyu-org/share:2.9.1 # x-release-please-version
 ```
 
 Open `http://localhost:12345` and complete first-run setup. Pin a version in production; `latest` tracks the newest stable release.

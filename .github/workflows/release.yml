@@ -1,152 +1,176 @@
-name: Release
+name: Publish release
 
-# 手动发布：只需要输入版本号，工作流会：
-#   1. 同步 VERSION / manifest / compose / readme 中的版本号并提交到 master
-#   2. 创建并推送 vX.Y.Z 标签
-#   3. 创建 GitHub Release（自动生成变更说明）
-#   4. 触发 docker-image.yml 构建并推送多架构镜像
-#
-# 之所以用 workflow_dispatch 显式触发镜像构建，而不是依赖 tag push：
-# GitHub 使用 GITHUB_TOKEN 推送的 tag 不会触发其它 workflow。这样也能让
-# 镜像构建失败时在 Actions 页面单独重跑，不影响已创建的 Release。
+run-name: Publish Qingyu Share ${{ inputs.version || 'manual' }} from ${{ github.ref_name }}
+
+# 手动发布：输入版本号后，工作流会校验版本与 VERSION 文件一致、运行测试、
+# 构建 linux/amd64 + linux/arm64 镜像并推送到 GHCR，最后创建 GitHub Release。
+# 镜像地址固定为 ghcr.io/qingyu-org/share，公开部署无需额外 registry secret。
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "版本号，例如 2.9.0 或 v2.9.0"
+        description: "Release version, for example v2.9.1"
         required: true
         type: string
       prerelease:
-        description: "标记为预发布（不更新 latest 镜像）"
+        description: "Mark as prerelease (does not move the latest tag)"
         required: false
         default: false
         type: boolean
 
-run-name: 发布 ${{ inputs.version }}
-
 permissions:
-  contents: write
-  actions: write
+  contents: read
 
 concurrency:
-  group: manual-release
+  group: qingyu-share-release
   cancel-in-progress: false
 
+env:
+  # GHCR names the package after the repository, and Docker only accepts
+  # lowercase image names. Spelled out rather than derived from
+  # github.repository so the address is greppable and a fork changes one line.
+  IMAGE: ghcr.io/qingyu-org/share
+
 jobs:
-  release:
-    name: 发布版本
+  validate:
+    name: Validate release ${{ inputs.version }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
-      - name: 检出代码
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: 确认从 master 发布
-        shell: bash
-        run: |
-          if [[ "$GITHUB_REF" != "refs/heads/master" ]]; then
-            echo "请从 master 分支运行发布工作流（当前：$GITHUB_REF）" >&2
-            exit 1
-          fi
-
-      - name: 规范化并校验版本号
-        id: version
-        shell: bash
+      - id: version
         env:
           RAW_VERSION: ${{ inputs.version }}
+          PRERELEASE_INPUT: ${{ inputs.prerelease }}
         run: |
           version="${RAW_VERSION#v}"
           version="${version#V}"
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "版本号格式不正确：$RAW_VERSION（示例：2.9.0 或 v2.9.0）" >&2
+            echo "invalid version: $RAW_VERSION (example: 2.9.1 or v2.9.1)" >&2
             exit 1
           fi
-          tag="v${version}"
-          if git rev-parse "$tag" >/dev/null 2>&1; then
-            echo "标签 $tag 已存在，请使用新的版本号" >&2
+          source_version="$(tr -d '[:space:]' < VERSION)"
+          if [[ "$source_version" != "$version" ]]; then
+            echo "VERSION is $source_version, release input is $version; update VERSION first" >&2
             exit 1
+          fi
+          tag="v$version"
+          if git show-ref --tags --verify --quiet "refs/tags/$tag"; then
+            tag_sha="$(git rev-list -n 1 "$tag")"
+            if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
+              echo "tag $tag already points to $tag_sha, not $GITHUB_SHA" >&2
+              exit 1
+            fi
+          fi
+          prerelease=false
+          if [[ "$PRERELEASE_INPUT" == "true" || "$version" == *-* ]]; then
+            prerelease=true
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "发布版本：$tag"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
 
-      - name: 同步版本号
+  publish:
+    name: Build and publish Qingyu Share ${{ needs.validate.outputs.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    needs: validate
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # The hashed lockfile is the deploy artifact; install from it with
+          # --require-hashes so the release fails on lockfile drift.
+          pip install --require-hashes -r requirements.lock.txt
+          pip install pytest pytest-asyncio httpx 'moto[s3,server]'
+      - name: Ruff
+        run: pipx run ruff==0.16.6 check .
+      - name: Check console JavaScript syntax
+        run: node --check console/app.js
+      - name: Test
+        run: pytest -q
+      # 前端产物与镜像架构无关，但 Dockerfile 需要固定主题仓库的提交。
+      - name: Resolve frontend revisions
+        id: frontend
+        shell: bash
+        run: |
+          frontend_2024_ref="$(git ls-remote https://github.com/vastsa/FileCodeBoxFronted.git HEAD | cut -f1)"
+          frontend_2023_ref="$(git ls-remote https://github.com/vastsa/FileCodeBoxFronted2023.git HEAD | cut -f1)"
+          test -n "$frontend_2024_ref"
+          test -n "$frontend_2023_ref"
+          echo "frontend_2024=$frontend_2024_ref" >> "$GITHUB_OUTPUT"
+          echo "frontend_2023=$frontend_2023_ref" >> "$GITHUB_OUTPUT"
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Resolve image tags
+        id: tags
         shell: bash
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          PRERELEASE: ${{ needs.validate.outputs.prerelease }}
         run: |
-          python - "$VERSION" <<'PY'
-          import json
-          import pathlib
-          import re
-          import sys
-
-          version = sys.argv[1]
-          root = pathlib.Path(".")
-          (root / "VERSION").write_text(version + "\n", encoding="utf-8")
-
-          manifest_path = root / ".release-please-manifest.json"
-          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-          manifest["."] = version
-          manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-
-          # 只替换带 x-release-please-version 标记的镜像版本，避免误伤文档中的
-          # 其它数字。release-please 历史版本使用同样的标记。
-          pattern = re.compile(r"(image:\s*lanol/filecodebox:)([0-9]+\.[0-9]+\.[0-9]+)(\s*#\s*x-release-please-version)")
-          for name in ("docker-compose.yml", "readme.md", "readme_en.md", "docs/index.md", "docs/en/index.md"):
-              path = root / name
-              if not path.exists():
-                  continue
-              text = path.read_text(encoding="utf-8")
-              text = pattern.sub(rf"\g<1>{version}\g<3>", text)
-              path.write_text(text, encoding="utf-8")
-          PY
-
-      - name: 提交版本变更并创建标签
-        shell: bash
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-          TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add VERSION .release-please-manifest.json docker-compose.yml readme.md readme_en.md docs/index.md docs/en/index.md
-          if git diff --cached --quiet; then
-            echo "版本号已是最新，跳过提交"
-          else
-            git commit -m "chore(release): ${TAG}"
-            git push origin HEAD:master
+          tags="$IMAGE:$VERSION"
+          if [[ "$PRERELEASE" != "true" ]]; then
+            tags+=$'\n'"$IMAGE:latest"
           fi
-          git tag -a "$TAG" -m "Release $TAG"
-          git push origin "$TAG"
-
-      - name: 创建 GitHub Release
-        shell: bash
+          echo "list<<EOF" >> "$GITHUB_OUTPUT"
+          echo "$tags" >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+      - name: Build and push Docker image ${{ needs.validate.outputs.version }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.list }}
+          build-args: |
+            APP_VERSION=${{ needs.validate.outputs.version }}
+            VCS_REF=${{ github.sha }}
+            FRONTEND_2024_REF=${{ steps.frontend.outputs.frontend_2024 }}
+            FRONTEND_2023_REF=${{ steps.frontend.outputs.frontend_2023 }}
+          cache-from: type=gha,scope=qingyu-share-release
+          cache-to: type=gha,mode=max,scope=qingyu-share-release
+          provenance: false
+      - name: Publish GitHub Release ${{ needs.validate.outputs.tag }}
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ steps.version.outputs.tag }}
-          VERSION: ${{ steps.version.outputs.version }}
-          PRERELEASE: ${{ inputs.prerelease }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          PRERELEASE: ${{ needs.validate.outputs.prerelease }}
         run: |
-          args=(release create "$TAG" --title "$TAG" --generate-notes --verify-tag)
+          release_title="清羽中转 $TAG · qingyu share"
+          create_args=(
+            --target "$GITHUB_SHA"
+            --title "$release_title"
+            --generate-notes
+          )
           if [[ "$PRERELEASE" == "true" ]]; then
-            args+=(--prerelease)
+            create_args+=(--prerelease)
           fi
-          gh "${args[@]}"
-
-      - name: 触发多架构镜像构建
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ steps.version.outputs.tag }}
-          PRERELEASE: ${{ inputs.prerelease }}
-        run: |
-          gh workflow run docker-image.yml --ref master \
-            -f release_tag="$TAG" \
-            -f prerelease="$PRERELEASE"
-          echo "已触发 docker-image.yml，镜像将在 Actions 中构建并推送。"
+          if git show-ref --tags --verify --quiet "refs/tags/$TAG"; then
+            create_args+=(--verify-tag)
+          fi
+          gh release create "$TAG" "${create_args[@]}"

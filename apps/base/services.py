@@ -380,15 +380,19 @@ class FileUploadService:
         session: PresignUploadSession,
         storage: FileStorageInterface,
     ) -> None:
-        """Best-effort cleanup of a presigned session and its temporary object."""
+        """Best-effort cleanup of a presigned session and its temporary object.
+
+        Delete without a preceding existence probe: the probe is a HEAD, and a
+        HEAD failure is exactly one reason this cleanup runs. Storage deletes
+        are idempotent or raise; either outcome is handled here.
+        """
         try:
-            if await storage.file_exists(session.save_path):
-                await storage.delete_file(
-                    StoredFile(
-                        file_path=os.path.dirname(session.save_path),
-                        uuid_file_name=os.path.basename(session.save_path),
-                    )
+            await storage.delete_file(
+                StoredFile(
+                    file_path=os.path.dirname(session.save_path),
+                    uuid_file_name=os.path.basename(session.save_path),
                 )
+            )
         except Exception:
             logger.warning(
                 "预签名上传清理：删除临时文件失败 upload_id=%s",
@@ -417,21 +421,34 @@ class FileUploadService:
             raise
 
         if not await storage.file_exists(session.save_path):
+            await FileUploadService.discard_presigned_upload(session, storage)
             raise HTTPException(404, "文件未上传或上传失败")
 
         # 客户端声明的大小不可信：直传完成后按对象真实大小复核全局上限。
-        actual_size = await storage.get_file_size(session.save_path)
-        if actual_size is not None:
-            if actual_size > settings.upload_size:
-                await FileUploadService.discard_presigned_upload(session, storage)
-                max_size_mb = settings.upload_size / (1024 * 1024)
-                raise HTTPException(
-                    403, f"文件大小超过限制，最大为 {max_size_mb:.2f} MB"
-                )
-            if abs(actual_size - session.file_size) > 1024:
-                await FileUploadService.discard_presigned_upload(session, storage)
-                raise HTTPException(400, "文件大小与声明不符")
-            session.file_size = actual_size
+        # 大小无法可靠取得时必须拒绝（fail closed），不能用声明值继续建分享。
+        try:
+            actual_size = await storage.get_file_size(session.save_path)
+        except Exception:
+            await FileUploadService.discard_presigned_upload(session, storage)
+            logger.warning(
+                "预签名确认：无法读取对象大小 upload_id=%s",
+                session.upload_id,
+                exc_info=True,
+            )
+            raise HTTPException(503, "无法确认上传对象大小，请稍后重试")
+        if actual_size is None:
+            await FileUploadService.discard_presigned_upload(session, storage)
+            raise HTTPException(503, "无法确认上传对象大小，请稍后重试")
+        if actual_size > settings.upload_size:
+            await FileUploadService.discard_presigned_upload(session, storage)
+            max_size_mb = settings.upload_size / (1024 * 1024)
+            raise HTTPException(
+                403, f"文件大小超过限制，最大为 {max_size_mb:.2f} MB"
+            )
+        if abs(actual_size - session.file_size) > 1024:
+            await FileUploadService.discard_presigned_upload(session, storage)
+            raise HTTPException(400, "文件大小与声明不符")
+        session.file_size = actual_size
 
         try:
             code = await FileUploadService.create_file_record(

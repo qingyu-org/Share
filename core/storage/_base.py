@@ -179,10 +179,12 @@ class FileStorageInterface:
         raise NotImplementedError
 
     async def get_file_size(self, save_path: str) -> Optional[int]:
-        """Return the stored object's size in bytes, or None when unknown.
+        """Return the stored object's size in bytes, or None when this backend
+        cannot report it.
 
-        Used to re-check presigned (direct) uploads against ``upload_size``
-        after the client claims an upload finished.
+        Presigned direct confirmation treats ``None`` as "size unverifiable"
+        and rejects the upload, because the client-declared size is not
+        trusted for the global ``upload_size`` limit.
         """
         return None
 

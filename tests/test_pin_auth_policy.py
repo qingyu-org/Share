@@ -383,6 +383,8 @@ class TestOAuthCallbackGates:
     async def test_state_is_single_use(self, initialized_client, monkeypatch):
         await _set_db_config("oauth_login_enabled", 1)
         await _set_db_config("oauth_register_enabled", 1)
+        # 新账号创建同时受“开放注册”总开关约束（评审要求）。
+        await _set_db_config("register_enabled", 1)
         await _provider()
         state = await _begin_oauth(
             initialized_client,

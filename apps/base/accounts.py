@@ -1376,6 +1376,7 @@ async def find_or_create_oauth_user(
     *,
     allow_register: bool,
     link_email: str | None = None,
+    intent: str = "login",
 ) -> tuple[User, bool]:
     """Resolve the local account behind an OAuth identity.
 
@@ -1386,6 +1387,13 @@ async def find_or_create_oauth_user(
     ``link_email`` is the provider-declared *verified* email (empty/None when
     the provider did not assert it); only that address may auto-link an
     existing local account.
+
+    ``intent`` distinguishes the two entry points for *new* accounts:
+    - ``register``: the visitor explicitly chose registration, so the site's
+      master ``register_enabled`` switch must also be open.
+    - ``login``: the visitor chose OAuth login; auto-registration is governed
+      by ``oauth_login_enabled`` + ``oauth_register_enabled``. The callback
+      re-checks both switches, so disabling them after start still blocks it.
     """
     account = await OAuthAccount.filter(
         provider_id=provider.id, subject=subject
@@ -1417,14 +1425,16 @@ async def find_or_create_oauth_user(
             )
             return user, False
 
-    # 新账号创建必须同时满足“开放注册”总开关和 OAuth 注册开关。登录入口
-    # （mode=login）只能登录已绑定账号，不能因为 OAuth 注册开关开着就绕过
-    # 站点关闭注册的策略。
-    if not allow_register or not (
-        _bool_setting("register_enabled", False)
-        and _bool_setting("oauth_register_enabled", False)
-    ):
+    # 新账号创建先要求 OAuth 注册开关；两种入口再各自校验自己的开关：
+    # 注册入口必须开放站点注册，登录入口必须开放 OAuth 登录。回调会再次
+    # 执行这里，因此发起后关闭开关也能拦住。
+    if not allow_register or not _bool_setting("oauth_register_enabled", False):
         raise HTTPException(403, "该第三方账号尚未绑定本站账号，请联系管理员或先注册后绑定")
+    if intent == "register":
+        if not _bool_setting("register_enabled", False):
+            raise HTTPException(403, "本站未开放注册")
+    elif not _bool_setting("oauth_login_enabled", False):
+        raise HTTPException(403, "OAuth 登录未开启")
 
     # 用第三方昵称/邮箱前缀生成唯一用户名。
     base = re.sub(r"[^A-Za-z0-9_\-一-龥]", "", display or "")

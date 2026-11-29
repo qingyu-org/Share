@@ -59,7 +59,7 @@ Set **Public site URL** (`public_url`) under Auth & Site so the callback is deri
 
 The callback exchanges a one-time ticket for a session, so the long-lived token never appears in the address bar.
 
-- Login and registration are separate entry points: **Login** only signs in an already-bound identity and obeys the OAuth login switch; every new account creation requires both the master registration switch and OAuth registration.
+- Login and registration are separate entry points: **Login** requires OAuth login and, when OAuth auto-registration is on, creates a first-time provider account through the login flow; **Register** additionally requires the master registration switch. The callback re-checks the matching switches, so turning them off after the redirect still blocks the request.
 - Only an address the provider explicitly marks `email_verified: true` may auto-link an existing local account. Unverified or missing markers never merge accounts.
 - A new OAuth account must set a local password first. Until then its session can only read its own profile and set the password; uploads, downloads and other APIs return `PASSWORD_SETUP_REQUIRED`. Setting the password issues a full session.
 - Binding a provider requires a logged-in user, and the callback verifies that the browser session still belongs to the account that started the bind, so a state value cannot be moved to another session.

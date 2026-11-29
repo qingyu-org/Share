@@ -584,6 +584,7 @@ async def oauth_callback(request: Request, code: str = "", state: str = ""):
             request,
             allow_register=True,
             link_email=link_email,
+            intent=state_row.mode,
         )
         await write_log(
             "login",

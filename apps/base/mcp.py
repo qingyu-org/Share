@@ -126,6 +126,7 @@ async def _call_tool(request: Request, tool_name: str, arguments: dict) -> dict:
     from apps.base.accounts import (
         enforce_upload_quota,
         guest_actor,
+        password_setup_required,
         record_upload,
         resolve_actor,
     )
@@ -136,6 +137,15 @@ async def _call_tool(request: Request, tool_name: str, arguments: dict) -> dict:
         # 下线的管理员，旧 token 不能继续通过 MCP 上传。
         if not actor or not actor.get("is_admin"):
             raise HTTPException(status_code=401, detail="未授权或授权校验失败")
+    if actor is not None and password_setup_required(actor):
+        # OAuth 新账号设密前不能借 MCP 上传。
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "PASSWORD_SETUP_REQUIRED",
+                "message": "请先设置登录密码后再使用其他功能",
+            },
+        )
     if actor is None:
         actor = guest_actor(request)
     ip = ip_limit["upload"](request)

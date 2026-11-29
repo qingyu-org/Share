@@ -32,7 +32,7 @@ from apps.base.models import AccessLog, DailyUsage, FileCodes, KeyValue, OAuthAc
 from apps.base.quota import owned_storage_queryset
 from core.response import APIResponse
 from core.security import normalize_public_url
-from core.settings import settings
+from core.settings import AUTH_POLICY_SAVED_KEY, settings
 from core.utils import get_now, hash_password
 
 admin_account_api = APIRouter(
@@ -926,6 +926,9 @@ async def update_auth_settings(data: AuthSettingsUpdate, request: Request):
             if key == "smtp_password" and value in {"", "••••••••"}:
                 continue
             stored[key] = value
+        # 管理端显式保存认证设置后，总注册开关成为所有 OAuth 新建账号入口
+        # （含登录入口的自动注册）的权威策略；升级前的旧配置没有该标记。
+        stored[AUTH_POLICY_SAVED_KEY] = 1
         record.value = stored
         await record.save()
     await refresh_settings(force=True)

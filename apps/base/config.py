@@ -9,7 +9,7 @@ from core.security import (
     normalize_admin_username,
     prepare_security_config,
 )
-from core.settings import DEFAULT_CONFIG, settings
+from core.settings import AUTH_POLICY_SAVED_KEY, DEFAULT_CONFIG, settings
 from core.utils import hash_password
 
 
@@ -62,6 +62,39 @@ async def ensure_security_settings() -> None:
     if security_config.jwt_secret_rotated:
         logger.info("已生成独立 JWT 签名密钥")
     await refresh_settings(force=True)
+
+
+def _enabled(value) -> bool:
+    try:
+        return bool(int(value or 0))
+    except (TypeError, ValueError):
+        return False
+
+
+async def ensure_auth_policy_marker() -> None:
+    """升级迁移：旧版本可能已启用 OAuth 但没有认证策略标记。
+
+    总注册开关对所有 OAuth 新建账号入口生效；启动时为“已启用 OAuth、但
+    从未在管理端保存过认证设置”的旧配置补写标记，使升级前的站点也进入严格
+    模式。测试不运行 lifespan（见 tests/conftest.py），直接写入配置的测试
+    环境因此继续沿用旧的 OAuth 行为。
+    """
+    config_record = await KeyValue.filter(key="settings").first()
+    if not config_record:
+        return
+    config = dict(config_record.value or {})
+    if _enabled(config.get(AUTH_POLICY_SAVED_KEY)):
+        return
+    if not (
+        _enabled(config.get("oauth_login_enabled"))
+        or _enabled(config.get("oauth_register_enabled"))
+    ):
+        return
+    config[AUTH_POLICY_SAVED_KEY] = 1
+    config_record.value = config
+    await config_record.save()
+    await refresh_settings(force=True)
+    logger.info("已为启用 OAuth 的旧配置补写认证策略标记")
 
 
 def _sync_ip_limits() -> None:

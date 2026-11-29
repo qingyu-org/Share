@@ -18,6 +18,7 @@ from apps.admin.account_views import admin_account_api
 from apps.base.account_views import auth_api, user_api
 from apps.base.accounts import SESSION_COOKIE
 from apps.base.config import (
+    ensure_auth_policy_marker,
     ensure_security_settings,
     ensure_settings_row,
     is_runtime_initialized,
@@ -89,6 +90,9 @@ async def load_config():
     # missing the metadata limiter.
     await refresh_settings(force=True)
     await ensure_security_settings()
+    # 升级迁移：旧版本已启用 OAuth 的配置补写认证策略标记，使总注册开关
+    # 对旧部署的新账号创建同样生效（见 ensure_auth_policy_marker）。
+    await ensure_auth_policy_marker()
 
     # Rate limiters keep per-process state (apps.base.dependencies.IPRateLimit).
     # With multiple workers each process counts independently, so the effective

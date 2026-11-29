@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from core.settings import (
     ADMIN_SESSION_EXPIRE_MAX,
     ADMIN_SESSION_EXPIRE_MIN,
+    AUTH_POLICY_SAVED_KEY,
     settings,
 )
 from apps.base.config import refresh_settings
@@ -127,6 +128,15 @@ class ConfigService:
                     next_config[key] = value
             except (TypeError, ValueError):
                 raise HTTPException(status_code=400, detail=f"{key} 配置值格式错误")
+
+        # 旧管理端的通用配置保存也可能改动注册/登录策略；保存过一次之后，
+        # 总注册开关即对所有 OAuth 新建账号入口生效（含登录入口自动注册）。
+        if {
+            "register_enabled",
+            "oauth_login_enabled",
+            "oauth_register_enabled",
+        } & update_data.keys():
+            next_config[AUTH_POLICY_SAVED_KEY] = 1
 
         try:
             session_expire = int(str(next_config.get("admin_session_expire")))

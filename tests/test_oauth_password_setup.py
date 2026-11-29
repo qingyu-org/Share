@@ -211,11 +211,22 @@ class TestOAuthIntent:
     async def test_login_intent_does_not_create_when_registration_closed(
         self, initialized_client, monkeypatch
     ):
-        # 评审组合：OAuth 登录与 OAuth 注册开启，但站点总注册关闭。
-        await _set_db_config("oauth_login_enabled", 1)
-        await _set_db_config("oauth_register_enabled", 1)
-        await _set_db_config("register_enabled", 0)
+        # 评审组合：OAuth 登录与 OAuth 注册开启，但站点总注册关闭。通过管理端
+        # 保存认证设置（真实站点启用 OAuth 的唯一路径），总开关随即生效。
+        admin = await _admin_token(initialized_client)
         await _provider()
+        configured = await initialized_client.patch(
+            "/admin/auth-settings",
+            json={
+                "values": {
+                    "register_enabled": 0,
+                    "oauth_login_enabled": 1,
+                    "oauth_register_enabled": 1,
+                }
+            },
+            headers=_auth(admin),
+        )
+        assert configured.status_code == 200, configured.text
         userinfo = {"sub": "subject-new", "email": "new@example.com"}
         state = await _begin_oauth(
             initialized_client, monkeypatch, userinfo, mode="login"
@@ -229,6 +240,35 @@ class TestOAuthIntent:
         assert await User.all().count() == 0
         assert await OAuthAccount.all().count() == 0
 
+        exchange = await initialized_client.post(
+            "/auth/oauth/exchange", json={"ticket": params["ticket"]}
+        )
+        assert exchange.status_code == 403, exchange.text
+        assert "未开放注册" in exchange.json()["detail"]
+
+    async def test_legacy_oauth_config_gets_the_policy_marker_on_upgrade(
+        self, initialized_client, monkeypatch
+    ):
+        # 升级前的配置可能已启用 OAuth 却没有策略标记；启动迁移补写后，
+        # 总注册开关立即对登录入口的新账号创建生效。
+        from apps.base.config import ensure_auth_policy_marker
+
+        await _set_db_config("oauth_login_enabled", 1)
+        await _set_db_config("oauth_register_enabled", 1)
+        await _set_db_config("register_enabled", 0)
+        await _provider()
+        await ensure_auth_policy_marker()
+        assert int(getattr(settings, "auth_policy_saved", 0) or 0) == 1
+
+        userinfo = {"sub": "subject-new", "email": "new@example.com"}
+        state = await _begin_oauth(
+            initialized_client, monkeypatch, userinfo, mode="login"
+        )
+        _patch_userinfo(monkeypatch, userinfo)
+        response = await _callback(initialized_client, state)
+        params = _redirect_params(response)
+        assert "ticket" in params
+        assert await User.all().count() == 0
         exchange = await initialized_client.post(
             "/auth/oauth/exchange", json={"ticket": params["ticket"]}
         )

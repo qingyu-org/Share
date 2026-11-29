@@ -13,7 +13,8 @@ from core.utils import hash_password, is_password_hashed, verify_password
 
 JWT_SECRET_MIN_LENGTH = 32
 # admin_username 通过专用接口修改（需要校验重复与密码），不走通用配置写入。
-INTERNAL_CONFIG_KEYS = {"jwt_secret", "admin_username"}
+# auth_policy_saved 由认证设置保存路径维护，客户端不得通过通用配置改写。
+INTERNAL_CONFIG_KEYS = {"jwt_secret", "admin_username", "auth_policy_saved"}
 LEGACY_DEFAULT_ADMIN_TOKEN = "FileCodeBox" + "2023"
 
 

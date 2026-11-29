@@ -350,6 +350,7 @@ a:hover { text-decoration: underline; }
 .content { padding: 24px 26px 56px; max-width: 1500px; }
 
 .card {
+  min-width: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--panel-solid);

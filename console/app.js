@@ -335,7 +335,7 @@ function renderLogin(params) {
     : '';
   const links = [];
   if (auth.register_enabled) links.push(`<a href="#/register">注册账号</a>`);
-  if (auth.email_code_login_enabled) links.push(`<a href="#/email-login">邮箱验证码登录</a>`);
+  if (auth.email_code_login_enabled && auth.smtp_configured) links.push(`<a href="#/email-login">邮箱验证码登录</a>`);
   if (auth.smtp_configured) links.push(`<a href="#/forgot">忘记密码</a>`);
 
   app.innerHTML = `
@@ -367,7 +367,7 @@ function renderRegister() {
     return;
   }
   const verify = auth.email_register_verify;
-  const emailAvailable = auth.email_register_available !== false && (auth.smtp_configured || !verify);
+  const emailAvailable = auth.email_register_available !== false && !!auth.smtp_configured && !!verify;
   const providers = (state.config && state.config.oauth_providers) || [];
   const oauthButtons = providers.length && auth.oauth_register_enabled
     ? `<div class="auth-divider">或使用第三方账号注册</div><div class="oauth-list">${providers.map((provider) => `
@@ -415,7 +415,7 @@ function renderRegister() {
 
 function renderEmailLogin() {
   const auth = (state.config && state.config.auth) || {};
-  if (!auth.email_code_login_enabled) {
+  if (!auth.email_code_login_enabled || !auth.smtp_configured) {
     navigate('login');
     return;
   }
@@ -443,6 +443,11 @@ function renderEmailLogin() {
 }
 
 function renderForgot() {
+  const auth = (state.config && state.config.auth) || {};
+  if (!auth.smtp_configured) {
+    navigate('login');
+    return;
+  }
   app.innerHTML = `
     <div class="auth-page">
       <div class="auth-card">
@@ -643,6 +648,7 @@ async function boot() {
   document.addEventListener('click', onClick);
   document.addEventListener('submit', onSubmit);
   document.addEventListener('change', onChange);
+  document.addEventListener('keydown', onKeyDown);
   window.addEventListener('hashchange', () => renderRoute());
   try {
     state.config = await api('/auth/config', { auth: false });
@@ -1631,6 +1637,10 @@ function closeSidebar() {
   if (overlay) overlay.hidden = true;
 }
 
+function onKeyDown(event) {
+  if (event.key === 'Escape' && modalRoot.innerHTML) closeModal();
+}
+
 function openSidebar() {
   const sidebar = document.getElementById('sidebar');
   const overlay = document.querySelector('.sidebar-overlay');
@@ -2084,19 +2094,28 @@ function acceptLogin(detail) {
 
 /* ------------------------------ 弹窗 ------------------------------ */
 
+let lastFocusedElement = null;
+
 function openModal({ title, body, footer = '', wide = false }) {
+  lastFocusedElement = document.activeElement;
   modalRoot.innerHTML = `
     <div class="modal-backdrop" data-modal-backdrop>
-      <div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true">
+      <div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" tabindex="-1">
         <div class="modal-head"><h3>${e(title)}</h3><button class="icon-btn" type="button" data-close-modal aria-label="关闭">${icon('x')}</button></div>
         <div class="modal-body">${body}</div>
         <div class="modal-foot">${footer}</div>
       </div>
     </div>`;
+  const dialog = modalRoot.querySelector('.modal');
+  if (dialog) dialog.focus();
 }
 
 function closeModal() {
   modalRoot.innerHTML = '';
+  if (lastFocusedElement && typeof lastFocusedElement.focus === 'function') {
+    lastFocusedElement.focus();
+  }
+  lastFocusedElement = null;
 }
 
 function openUserModal(user) {

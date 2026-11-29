@@ -124,6 +124,18 @@ a:hover { text-decoration: underline; }
   box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.08);
 }
 .textarea { min-height: 92px; resize: vertical; }
+.input[type="file"] { padding: 9px 12px; cursor: pointer; }
+.input[type="file"]::file-selector-button {
+  margin-right: 12px;
+  padding: 7px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel-soft);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.input[type="file"]::file-selector-button:hover { background: var(--line); }
 .input-row { display: flex; gap: 8px; }
 .input-row .input { flex: 1; min-width: 0; }
 
@@ -659,6 +671,14 @@ tbody tr:last-child td { border-bottom: none; }
   body { background: var(--bg); }
   .sidebar, .topbar { background: rgba(11, 11, 13, .82); }
   .input, .select, .textarea, .btn, .icon-btn, .oauth-btn, .modal, .modal-head, .modal-foot, .check { background: #18181b; }
+  /* 上面的通用背景规则与按钮变体同权重且在文件后面，必须在这里恢复
+     语义色，否则深色模式下主按钮会变成深底深字。 */
+  .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
+  .btn-primary:hover { background: #e4e4e7; border-color: #e4e4e7; }
+  .btn-ghost { background: transparent; }
+  .btn-link { background: transparent; }
+  .btn-danger { background: var(--danger-soft); }
+  .field > label { color: #d4d4d8; }
   th { background: #1b1b1f; }
   tbody tr:hover { background: #1b1b1f; }
   td { border-bottom-color: #27272a; }

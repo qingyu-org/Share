@@ -20,12 +20,27 @@ from apps.base.accounts import (
     enforce_upload_quota,
     record_download,
     record_upload,
+    release_download_quota,
+    release_upload_quota,
+    upload_storage_limit,
 )
 from apps.base.models import FileCodes, UploadChunk, PresignUploadSession
+from apps.base import upload_state as _upload_state
+from apps.base.upload_state import (
+    _begin_chunk_upload,
+    _claim_cancel_finalization,
+    _clear_upload_cancelling,
+    _end_chunk_upload,
+    _has_active_chunk_uploads,
+    _is_upload_cancelling,
+    _mark_upload_cancelling,
+    is_chunk_completion_active,
+)
 from apps.base.quota import release_storage, reserve_storage
 from apps.base.services import (
     PRESIGN_SESSION_EXPIRES,
     FileUploadService,
+    delete_stored_object,
     get_stored_download,
     response_from_download,
     stored_file_of,
@@ -87,10 +102,18 @@ async def share_text(
             detail=f"内容超过限制，最大为 {max_size_mb:.2f} MB",
         )
 
-    await enforce_upload_quota(actor, text_size)
-    code = await FileUploadService.create_text_share(
-        text, expire_value, expire_style, owner_id=actor.get("user_id")
-    )
+    reservation = await enforce_upload_quota(actor, text_size)
+    try:
+        code = await FileUploadService.create_text_share(
+            text,
+            expire_value,
+            expire_style,
+            owner_id=actor.get("user_id"),
+            storage_limit=upload_storage_limit(actor),
+        )
+    except Exception:
+        await release_upload_quota(reservation)
+        raise
     await record_upload(
         actor,
         request=request,
@@ -98,6 +121,7 @@ async def share_text(
         file_name="Text",
         size=text_size,
         file_type="text",
+        quota_reservation=reservation,
     )
     ip_limit["upload"].add_ip(ip)
     return APIResponse(detail={"code": code})
@@ -116,14 +140,19 @@ async def share_file(
     file_size = await validate_file_size(file, settings.upload_size)
     await validate_upload_file(file)
     validate_expire_style(expire_style)
-    await enforce_upload_quota(actor, file_size)
-    detail = await FileUploadService.create_file_share(
-        file,
-        size=file_size,
-        expire_value=expire_value,
-        expire_style=expire_style,
-        owner_id=actor.get("user_id"),
-    )
+    reservation = await enforce_upload_quota(actor, file_size)
+    try:
+        detail = await FileUploadService.create_file_share(
+            file,
+            size=file_size,
+            expire_value=expire_value,
+            expire_style=expire_style,
+            owner_id=actor.get("user_id"),
+            storage_limit=upload_storage_limit(actor),
+        )
+    except Exception:
+        await release_upload_quota(reservation)
+        raise
     await record_upload(
         actor,
         request=request,
@@ -131,6 +160,7 @@ async def share_file(
         file_name=detail["name"],
         size=file_size,
         file_type="file",
+        quota_reservation=reservation,
     )
     ip_limit["upload"].add_ip(ip)
     return APIResponse(detail=detail)
@@ -168,6 +198,12 @@ async def consume_file_usage(file_code: FileCodes) -> bool:
     if not updated:
         return False
     await file_code.refresh_from_db()
+    if file_code.expired_count == 0:
+        # 次数耗尽立即标记到期，保留过期清理任务的即时回收语义；这也让
+        # 上传占位记录（expired_count=0 + 未来 expired_at）不会被提前清理。
+        await FileCodes.filter(id=file_code.id, expired_count=0).update(
+            expired_at=now
+        )
     return True
 
 
@@ -258,8 +294,43 @@ async def get_code_file(
         if file_code.text is not None
         else int(file_code.size or 0)
     )
-    await enforce_download_quota(actor, size)
-    if not await consume_file_usage(file_code):
+    reservation = await enforce_download_quota(actor, size)
+    if file_code.text is not None:
+        try:
+            consumed = await consume_file_usage(file_code)
+        except Exception:
+            await release_download_quota(reservation)
+            raise
+        if not consumed:
+            await release_download_quota(reservation)
+            return APIResponse(code=404, detail="文件已过期")
+        await record_download(
+            actor,
+            request=request,
+            file_code=file_code.code,
+            file_name=f"{file_code.prefix}{file_code.suffix}",
+            size=size,
+            file_type="text",
+            quota_reservation=reservation,
+        )
+        filename = f"{file_code.prefix or 'Text'}{file_code.suffix or '.txt'}"
+        return Response(
+            content=file_code.text,
+            media_type="text/plain",
+            headers=build_attachment_headers(filename),
+        )
+    try:
+        download = await get_stored_download(file_code, file_storage)
+    except Exception:
+        await release_download_quota(reservation)
+        raise
+    try:
+        consumed = await consume_file_usage(file_code)
+    except Exception:
+        await release_download_quota(reservation)
+        raise
+    if not consumed:
+        await release_download_quota(reservation)
         return APIResponse(code=404, detail="文件已过期")
     await record_download(
         actor,
@@ -267,16 +338,10 @@ async def get_code_file(
         file_code=file_code.code,
         file_name=f"{file_code.prefix}{file_code.suffix}",
         size=size,
-        file_type="text" if file_code.text is not None else "file",
+        file_type="file",
+        quota_reservation=reservation,
     )
-    if file_code.text is not None:
-        filename = f"{file_code.prefix or 'Text'}{file_code.suffix or '.txt'}"
-        return Response(
-            content=file_code.text,
-            media_type="text/plain",
-            headers=build_attachment_headers(filename),
-        )
-    return response_from_download(await get_stored_download(file_code, file_storage))
+    return response_from_download(download)
 
 
 @share_api.post("/select/")
@@ -305,8 +370,14 @@ async def select_file(
             if file_code.text is not None
             else int(file_code.size or 0)
         )
-        await enforce_download_quota(actor, size)
-        if not await consume_file_usage(file_code):
+        reservation = await enforce_download_quota(actor, size)
+        try:
+            consumed = await consume_file_usage(file_code)
+        except Exception:
+            await release_download_quota(reservation)
+            raise
+        if not consumed:
+            await release_download_quota(reservation)
             return APIResponse(code=404, detail="文件已过期")
         await record_download(
             actor,
@@ -315,6 +386,7 @@ async def select_file(
             file_name=f"{file_code.prefix}{file_code.suffix}",
             size=size,
             file_type="text" if file_code.text is not None else "file",
+            quota_reservation=reservation,
         )
         detail.update(build_file_metadata(file_code))
     return APIResponse(detail=detail)
@@ -352,8 +424,38 @@ async def download_file(
         if file_code.text is not None
         else int(file_code.size or 0)
     )
-    await enforce_download_quota(actor, size)
-    if not await consume_file_usage(file_code):
+    reservation = await enforce_download_quota(actor, size)
+    if file_code.text:
+        try:
+            consumed = await consume_file_usage(file_code)
+        except Exception:
+            await release_download_quota(reservation)
+            raise
+        if not consumed:
+            await release_download_quota(reservation)
+            return APIResponse(code=404, detail="文件已过期")
+        await record_download(
+            actor,
+            request=request,
+            file_code=file_code.code,
+            file_name=f"{file_code.prefix}{file_code.suffix}",
+            size=size,
+            file_type="text",
+            quota_reservation=reservation,
+        )
+        return APIResponse(detail=file_code.text)
+    try:
+        download = await get_stored_download(file_code, file_storage)
+    except Exception:
+        await release_download_quota(reservation)
+        raise
+    try:
+        consumed = await consume_file_usage(file_code)
+    except Exception:
+        await release_download_quota(reservation)
+        raise
+    if not consumed:
+        await release_download_quota(reservation)
         return APIResponse(code=404, detail="文件已过期")
     await record_download(
         actor,
@@ -361,16 +463,86 @@ async def download_file(
         file_code=file_code.code,
         file_name=f"{file_code.prefix}{file_code.suffix}",
         size=size,
-        file_type="text" if file_code.text is not None else "file",
+        file_type="file",
+        quota_reservation=reservation,
     )
-    return (
-        APIResponse(detail=file_code.text)
-        if file_code.text
-        else response_from_download(await get_stored_download(file_code, file_storage))
-    )
+    return response_from_download(download)
 
 
 chunk_api = APIRouter(prefix="/chunk", tags=["切片"])
+
+# 进程内协调状态别名（供诊断与测试隔离清理）。
+_ACTIVE_CHUNK_UPLOADS = _upload_state._ACTIVE_CHUNK_UPLOADS
+_CANCELLING_UPLOADS = _upload_state._CANCELLING_UPLOADS
+_FINALIZING_CANCELLED_UPLOADS = _upload_state._FINALIZING_CANCELLED_UPLOADS
+
+
+async def _delete_unpublished_final_object(
+    upload_id: str, save_path: str | None, storage
+) -> bool:
+    """取消未完成上传时清理可能已合并但尚未发布成品的对象。"""
+    if not save_path:
+        return True
+    if await FileCodes.filter(upload_id=upload_id).exists():
+        return True
+    final_name = os.path.basename(save_path)
+    if not final_name:
+        return True
+    try:
+        await delete_stored_object(
+            storage,
+            StoredFile(
+                file_path=os.path.dirname(save_path),
+                uuid_file_name=final_name,
+            ),
+        )
+    except Exception:
+        logger.warning(
+            "取消分片上传：清理未发布成品失败 upload_id=%s",
+            upload_id,
+            exc_info=True,
+        )
+        return False
+    return True
+
+
+async def _finalize_cancelled_upload(
+    upload_id: str, save_path: str | None
+) -> bool:
+    """完成已取消上传的清理；任何存储清理失败都保留会话/预留供重试。"""
+    storage = storages[settings.file_storage]()
+    if not await _delete_unpublished_final_object(upload_id, save_path, storage):
+        return False
+    if save_path:
+        try:
+            await storage.clean_chunks(upload_id, save_path)
+        except Exception:
+            logger.warning(
+                "取消分片上传：清理分片文件失败 upload_id=%s",
+                upload_id,
+                exc_info=True,
+            )
+            return False
+    try:
+        await UploadChunk.filter(upload_id=upload_id).delete()
+    except Exception:
+        logger.warning(
+            "取消分片上传：删除上传会话失败 upload_id=%s",
+            upload_id,
+            exc_info=True,
+        )
+        return False
+    _clear_upload_cancelling(upload_id)
+    try:
+        await release_storage(f"chunk:{upload_id}")
+    except Exception:
+        # 会话已删除后，过期清理任务会回收遗留预留，不再阻塞取消结果。
+        logger.warning(
+            "取消分片上传：释放容量预留失败 upload_id=%s",
+            upload_id,
+            exc_info=True,
+        )
+    return True
 
 
 def _actor_owner_id(actor: dict | None) -> int | None:
@@ -383,6 +555,27 @@ def _assert_upload_owner(owner_id: int | None, actor: dict | None) -> None:
     actual = None if owner_id is None else int(owner_id)
     if actual != _actor_owner_id(actor):
         raise HTTPException(403, "无权操作该上传会话")
+
+
+async def _completed_share_for_upload(
+    upload_id: str, actor: dict | None
+) -> FileCodes | None:
+    """已完成分片上传对应的分享记录（仅限同一上传者查询/重试）。"""
+    existing = await FileCodes.filter(upload_id=upload_id).first()
+    if existing is None:
+        return None
+    actual = None if existing.owner_id is None else int(existing.owner_id)
+    if actual != _actor_owner_id(actor):
+        return None
+    return existing
+
+
+def _completed_share_detail(existing: FileCodes) -> dict[str, str]:
+    return {
+        "code": existing.code,
+        "name": existing.uuid_file_name
+        or f"{existing.prefix or ''}{existing.suffix or ''}",
+    }
 
 
 async def parse_body_model(request: Request, model_class: type[BaseModel]):
@@ -415,18 +608,19 @@ async def init_chunk_upload(
     actor = actor if isinstance(actor, dict) else None
     safe_file_name = await sanitize_filename(unquote(data.file_name or ""))
     validate_file_type(safe_file_name)
-    if data.file_size < 0 or data.chunk_size <= 0:
-        raise HTTPException(400, "无效的文件大小或分片大小")
+    if data.file_size <= 0 or data.chunk_size <= 0:
+        raise HTTPException(status_code=400, detail="文件大小和分片大小必须大于 0")
+    # 按声明的实际文件大小校验，尾片较小但总大小未超限时允许上传。
     if data.file_size > settings.upload_size:
         max_size_mb = settings.upload_size / (1024 * 1024)
         raise HTTPException(
             status_code=403, detail=f"文件大小超过限制，最大为 {max_size_mb:.2f} MB"
         )
-
     total_chunks = (data.file_size + data.chunk_size - 1) // data.chunk_size
 
     owner_id = _actor_owner_id(actor)
-    await enforce_upload_quota(actor, data.file_size)
+    storage_limit = upload_storage_limit(actor)
+    await enforce_upload_quota(actor, data.file_size, reserve=False)
 
     # 断点续传：检查是否存在相同文件、同一归属的未完成上传会话
     existing_session = await UploadChunk.filter(
@@ -450,6 +644,8 @@ async def init_chunk_upload(
                     1, int(getattr(settings, "chunk_expire_hours", 24))
                 )
                 * 3600,
+                owner_id=owner_id,
+                user_limit=storage_limit,
             )
             uploaded_chunks = await UploadChunk.filter(
                 upload_id=existing_session.upload_id, completed=True, chunk_index__gte=0
@@ -469,7 +665,11 @@ async def init_chunk_upload(
     reservation_token = f"chunk:{upload_id}"
     chunk_expire_seconds = max(1, int(getattr(settings, "chunk_expire_hours", 24))) * 3600
     await reserve_storage(
-        reservation_token, data.file_size, ttl_seconds=chunk_expire_seconds
+        reservation_token,
+        data.file_size,
+        ttl_seconds=chunk_expire_seconds,
+        owner_id=owner_id,
+        user_limit=storage_limit,
     )
     _, _, _, safe_file_name, save_path = await get_chunk_file_path_name(
         data.file_name, upload_id
@@ -507,6 +707,7 @@ async def upload_chunk(
     chunk: UploadFile = File(...),
     actor: dict = Depends(share_required_login),
 ):
+    actor = actor if isinstance(actor, dict) else None
     # 获取上传会话信息
     chunk_info = await UploadChunk.filter(upload_id=upload_id, chunk_index=-1).first()
     if not chunk_info:
@@ -514,21 +715,53 @@ async def upload_chunk(
     _assert_upload_owner(chunk_info.owner_id, actor)
     if chunk_info.completed:
         raise HTTPException(409, "上传会话已完成，仅待清理")
-    if chunk_info.file_size > settings.upload_size:
-        max_size_mb = settings.upload_size / (1024 * 1024)
-        raise HTTPException(
-            status_code=403, detail=f"文件大小超过限制，最大为 {max_size_mb:.2f} MB"
+    if _is_upload_cancelling(upload_id):
+        raise HTTPException(409, "上传会话正在取消")
+    if is_chunk_completion_active(upload_id):
+        raise HTTPException(409, "上传正在完成合并，请稍后再试")
+    save_path = chunk_info.save_path
+    _begin_chunk_upload(upload_id)
+    try:
+        return await _process_upload_chunk(
+            upload_id, chunk_index, chunk, actor, chunk_info
         )
+    finally:
+        _end_chunk_upload(upload_id)
+        if (
+            _is_upload_cancelling(upload_id)
+            and not _has_active_chunk_uploads(upload_id)
+            and _claim_cancel_finalization(upload_id)
+        ):
+            try:
+                await _finalize_cancelled_upload(upload_id, save_path)
+            finally:
+                _FINALIZING_CANCELLED_UPLOADS.discard(upload_id)
 
+
+async def _process_upload_chunk(
+    upload_id: str,
+    chunk_index: int,
+    chunk: UploadFile,
+    actor: dict | None,
+    chunk_info: UploadChunk,
+) -> APIResponse:
     await reserve_storage(
         f"chunk:{upload_id}",
         chunk_info.file_size,
         ttl_seconds=max(1, int(getattr(settings, "chunk_expire_hours", 24))) * 3600,
+        owner_id=chunk_info.owner_id,
+        user_limit=upload_storage_limit(actor),
     )
 
     # 检查分片索引有效性
     if chunk_index < 0 or chunk_index >= chunk_info.total_chunks:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="无效的分片索引")
+    if int(chunk_info.file_size) > settings.upload_size:
+        max_size_mb = settings.upload_size / (1024 * 1024)
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail=f"文件大小超过限制，最大为 {max_size_mb:.2f} MB",
+        )
 
     # 检查是否已上传（支持断点续传）
     existing_chunk = await UploadChunk.filter(
@@ -542,10 +775,14 @@ async def upload_chunk(
     expected_size = chunk_byte_count(chunk_info.file_size, chunk_info.chunk_size, chunk_index)
     # 校验当前分片的准确长度，最后一片可以短于约定的分片大小。
     chunk_data = await chunk.read(expected_size + 1)
-    if len(chunk_data) != expected_size:
+    chunk_size = len(chunk_data)
+    if chunk_size != expected_size:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
-            detail=f"分片大小不符: 期望 {expected_size}",
+            detail=(
+                f"分片大小不符: 分片{chunk_index} 预期 {expected_size} 字节，"
+                f"实际 {chunk_size} 字节"
+            ),
         )
     if chunk_index == 0:
         validate_header_bytes(chunk_info.file_name, None, chunk_data[:64])
@@ -565,6 +802,30 @@ async def upload_chunk(
             status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"分片保存失败: {str(e)}"
         )
 
+    async def discard_saved_chunk() -> None:
+        await UploadChunk.filter(
+            upload_id=upload_id, chunk_index=chunk_index
+        ).delete()
+        try:
+            await storage.clean_chunks(upload_id, save_path)
+        except Exception:
+            logger.warning(
+                "取消/完成竞态：清理迟到分片文件失败 upload_id=%s",
+                upload_id,
+                exc_info=True,
+            )
+
+    # save_chunk 是异步 I/O；期间会话可能已被取消或开始合并。写入后必须
+    # 重新核对主会话，避免把分片记录写回已删除/已终止的会话。
+    fresh_session = await UploadChunk.filter(
+        upload_id=upload_id, chunk_index=-1
+    ).first()
+    if not fresh_session or _is_upload_cancelling(upload_id):
+        await discard_saved_chunk()
+        raise HTTPException(409, "上传会话已取消或已完成")
+    if fresh_session.completed:
+        raise HTTPException(409, "上传会话已完成，仅待清理")
+
     # 更新或创建分片记录（保存成功后再记录）
     await UploadChunk.update_or_create(
         upload_id=upload_id,
@@ -579,6 +840,19 @@ async def upload_chunk(
             "save_path": chunk_info.save_path,
         },
     )
+    final_session = await UploadChunk.filter(
+        upload_id=upload_id, chunk_index=-1
+    ).first()
+    if not final_session or _is_upload_cancelling(upload_id):
+        await discard_saved_chunk()
+        raise HTTPException(409, "上传会话已取消或已完成")
+    if final_session.completed:
+        # 合并在更新记录期间启动/完成：删除刚写入的分片记录，文件交给
+        # 合并流程或会话清理任务处理，不能在合并读取分片时清理整个目录。
+        await UploadChunk.filter(
+            upload_id=upload_id, chunk_index=chunk_index
+        ).delete()
+        raise HTTPException(409, "上传会话已完成，仅待清理")
     return APIResponse(detail={"chunk_hash": chunk_hash})
 
 
@@ -589,22 +863,52 @@ async def cancel_upload(upload_id: str, actor: dict = Depends(share_required_log
     if not chunk_info:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="上传会话不存在")
     _assert_upload_owner(chunk_info.owner_id, actor)
+    if chunk_info.completed:
+        raise HTTPException(409, "上传会话已完成，仅待清理")
+    if is_chunk_completion_active(upload_id):
+        raise HTTPException(409, "上传正在完成，无法取消")
 
-    save_path = chunk_info.save_path
-
-    # 清理存储中的临时文件
+    _mark_upload_cancelling(upload_id)
+    fresh_session = await UploadChunk.filter(
+        upload_id=upload_id, chunk_index=-1
+    ).first()
+    if fresh_session is None:
+        _clear_upload_cancelling(upload_id)
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="上传会话不存在")
+    if fresh_session.completed:
+        _clear_upload_cancelling(upload_id)
+        raise HTTPException(409, "上传会话已完成，仅待清理")
+    save_path = fresh_session.save_path
     storage = storages[settings.file_storage]()
-    if save_path:
-        try:
-            await storage.clean_chunks(upload_id, save_path)
-        except Exception:
-            logger.warning("取消分片上传：清理分片文件失败 upload_id=%s", upload_id, exc_info=True)
+
+    if _has_active_chunk_uploads(upload_id):
+        # 仍有分片正在写入：先尽力清理当前文件，但保留会话/预留与取消标记，
+        # 由迟到请求结束后的 finally 完成最终收尾；失败时仍可重试取消或由
+        # 过期会话清理任务继续追踪。
+        if not await _delete_unpublished_final_object(
+            upload_id, save_path, storage
+        ):
             raise HTTPException(503, "分片清理失败，请稍后重试")
+        if save_path:
+            try:
+                await storage.clean_chunks(upload_id, save_path)
+            except Exception:
+                logger.warning(
+                    "取消分片上传：清理分片文件失败 upload_id=%s",
+                    upload_id,
+                    exc_info=True,
+                )
+                raise HTTPException(503, "分片清理失败，请稍后重试")
+        return APIResponse(detail={"message": "上传正在取消，迟到分片将自动清理"})
 
-    # 清理数据库记录
-    await UploadChunk.filter(upload_id=upload_id).delete()
-    await release_storage(f"chunk:{upload_id}")
-
+    if not _claim_cancel_finalization(upload_id):
+        return APIResponse(detail={"message": "上传正在取消"})
+    try:
+        finalized = await _finalize_cancelled_upload(upload_id, save_path)
+    finally:
+        _FINALIZING_CANCELLED_UPLOADS.discard(upload_id)
+    if not finalized:
+        raise HTTPException(503, "分片清理失败，请稍后重试")
     return APIResponse(detail={"message": "上传已取消"})
 
 
@@ -612,9 +916,27 @@ async def cancel_upload(upload_id: str, actor: dict = Depends(share_required_log
 async def get_upload_status(
     upload_id: str, actor: dict = Depends(share_required_login)
 ):
-    """获取上传状态"""
+    """获取上传状态；已完成并清理会话的上传仍可用 upload_id 找回分享结果。"""
+    actor = actor if isinstance(actor, dict) else None
     chunk_info = await UploadChunk.filter(upload_id=upload_id, chunk_index=-1).first()
     if not chunk_info:
+        existing = await _completed_share_for_upload(upload_id, actor)
+        if existing:
+            completed_share = _completed_share_detail(existing)
+            return APIResponse(
+                detail={
+                    "upload_id": upload_id,
+                    "file_name": completed_share["name"],
+                    "file_size": int(existing.size or 0),
+                    "chunk_size": 0,
+                    "total_chunks": 0,
+                    "uploaded_chunks": [],
+                    "progress": 100,
+                    "completed": True,
+                    "share_code": completed_share["code"],
+                    "share_name": completed_share["name"],
+                }
+            )
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="上传会话不存在")
     _assert_upload_owner(chunk_info.owner_id, actor)
 
@@ -622,18 +944,23 @@ async def get_upload_status(
     uploaded_chunks = await UploadChunk.filter(
         upload_id=upload_id, completed=True, chunk_index__gte=0
     ).values_list("chunk_index", flat=True)
-
-    return APIResponse(
-        detail={
-            "upload_id": upload_id,
-            "file_name": chunk_info.file_name,
-            "file_size": chunk_info.file_size,
-            "chunk_size": chunk_info.chunk_size,
-            "total_chunks": chunk_info.total_chunks,
-            "uploaded_chunks": list(uploaded_chunks),
-            "progress": len(uploaded_chunks) / chunk_info.total_chunks * 100,
-        }
-    )
+    detail: dict[str, object] = {
+        "upload_id": upload_id,
+        "file_name": chunk_info.file_name,
+        "file_size": chunk_info.file_size,
+        "chunk_size": chunk_info.chunk_size,
+        "total_chunks": chunk_info.total_chunks,
+        "uploaded_chunks": list(uploaded_chunks),
+        "progress": len(uploaded_chunks) / chunk_info.total_chunks * 100,
+        "completed": bool(chunk_info.completed),
+    }
+    if chunk_info.completed:
+        existing = await _completed_share_for_upload(upload_id, actor)
+        if existing:
+            completed_detail = _completed_share_detail(existing)
+            detail["share_code"] = completed_detail["code"]
+            detail["share_name"] = completed_detail["name"]
+    return APIResponse(detail=detail)
 
 
 @chunk_api.post("/upload/complete/{upload_id}")
@@ -652,15 +979,22 @@ async def complete_upload(
     _assert_upload_owner(chunk_info.owner_id, actor)
     if chunk_info.completed:
         raise HTTPException(409, "上传会话已完成，仅待清理")
+    if _is_upload_cancelling(upload_id):
+        raise HTTPException(409, "上传会话正在取消")
     validate_expire_style(data.expire_style)
-    await enforce_upload_quota(actor, chunk_info.file_size)
-    detail = await FileUploadService.complete_chunked_upload(
-        upload_id,
-        chunk_info,
-        data.expire_value,
-        data.expire_style,
-        owner_id=_actor_owner_id(actor),
-    )
+    reservation = await enforce_upload_quota(actor, chunk_info.file_size)
+    try:
+        detail = await FileUploadService.complete_chunked_upload(
+            upload_id,
+            chunk_info,
+            data.expire_value,
+            data.expire_style,
+            owner_id=_actor_owner_id(actor),
+            storage_limit=upload_storage_limit(actor),
+        )
+    except Exception:
+        await release_upload_quota(reservation)
+        raise
     await record_upload(
         actor,
         request=request,
@@ -668,6 +1002,7 @@ async def complete_upload(
         file_name=detail["name"],
         size=chunk_info.file_size,
         file_type="file",
+        quota_reservation=reservation,
     )
     ip_limit["upload"].add_ip(ip)
     return APIResponse(detail=detail)
@@ -693,6 +1028,24 @@ async def _get_valid_session(
     if not session:
         raise HTTPException(404, "上传会话不存在")
     if await session.is_expired():
+        if session.mode == "direct":
+            storage = storages[settings.file_storage]()
+            try:
+                await delete_stored_object(
+                    storage,
+                    StoredFile(
+                        file_path=os.path.dirname(session.save_path),
+                        uuid_file_name=os.path.basename(session.save_path),
+                    ),
+                )
+            except Exception:
+                # 清理失败保留会话与预留，交给过期清理任务重试。
+                logger.warning(
+                    "清理过期预签名临时文件失败 upload_id=%s",
+                    upload_id,
+                    exc_info=True,
+                )
+                raise HTTPException(404, "上传会话已过期")
         await session.delete()
         await release_storage(f"presign:{upload_id}")
         raise HTTPException(404, "上传会话已过期")
@@ -716,12 +1069,17 @@ async def presign_upload_init(
             f"文件大小超过限制，最大为 {settings.upload_size / (1024 * 1024):.2f} MB",
         )
     validate_expire_style(data.expire_style)
-    await enforce_upload_quota(actor, data.file_size)
+    await enforce_upload_quota(actor, data.file_size, reserve=False)
 
     upload_id = uuid.uuid4().hex
     reservation_token = f"presign:{upload_id}"
+    owner_id = _actor_owner_id(actor)
     await reserve_storage(
-        reservation_token, data.file_size, ttl_seconds=PRESIGN_SESSION_EXPIRES
+        reservation_token,
+        data.file_size,
+        ttl_seconds=PRESIGN_SESSION_EXPIRES,
+        owner_id=owner_id,
+        user_limit=upload_storage_limit(actor),
     )
     try:
         path, _, _, filename, save_path = await FileUploadService.generate_file_path(
@@ -740,7 +1098,7 @@ async def presign_upload_init(
             file_size=data.file_size,
             save_path=save_path,
             mode=mode,
-            owner_id=_actor_owner_id(actor),
+            owner_id=owner_id,
             expire_value=data.expire_value,
             expire_style=data.expire_style,
             expires_at=await get_now() + timedelta(seconds=PRESIGN_SESSION_EXPIRES),
@@ -776,8 +1134,14 @@ async def presign_upload_proxy(
     actor = actor if isinstance(actor, dict) else None
     session = await _get_valid_session(upload_id, expected_mode="proxy")
     _assert_upload_owner(session.owner_id, actor)
-    await enforce_upload_quota(actor, session.file_size)
-    code = await FileUploadService.commit_proxy_upload(session, file)
+    reservation = await enforce_upload_quota(actor, session.file_size)
+    try:
+        code = await FileUploadService.commit_proxy_upload(
+            session, file, storage_limit=upload_storage_limit(actor)
+        )
+    except Exception:
+        await release_upload_quota(reservation)
+        raise
     await record_upload(
         actor,
         request=request,
@@ -785,6 +1149,7 @@ async def presign_upload_proxy(
         file_name=session.file_name,
         size=session.file_size,
         file_type="file",
+        quota_reservation=reservation,
     )
     ip_limit["upload"].add_ip(ip)
     return APIResponse(detail={"code": code, "name": session.file_name})
@@ -801,8 +1166,14 @@ async def presign_upload_confirm(
     actor = actor if isinstance(actor, dict) else None
     session = await _get_valid_session(upload_id, expected_mode="direct")
     _assert_upload_owner(session.owner_id, actor)
-    await enforce_upload_quota(actor, session.file_size)
-    code = await FileUploadService.confirm_direct_upload(session)
+    reservation = await enforce_upload_quota(actor, session.file_size)
+    try:
+        code = await FileUploadService.confirm_direct_upload(
+            session, storage_limit=upload_storage_limit(actor)
+        )
+    except Exception:
+        await release_upload_quota(reservation)
+        raise
     await record_upload(
         actor,
         request=request,
@@ -810,6 +1181,7 @@ async def presign_upload_confirm(
         file_name=session.file_name,
         size=session.file_size,
         file_type="file",
+        quota_reservation=reservation,
     )
     ip_limit["upload"].add_ip(ip)
     return APIResponse(detail={"code": code, "name": session.file_name})
@@ -851,14 +1223,20 @@ async def presign_upload_cancel(
     if session.mode == "direct":
         storage: FileStorageInterface = storages[settings.file_storage]()
         try:
-            if await storage.file_exists(session.save_path):
-                temp_file_code = StoredFile(
+            await delete_stored_object(
+                storage,
+                StoredFile(
                     file_path=os.path.dirname(session.save_path),
                     uuid_file_name=os.path.basename(session.save_path),
-                )
-                await storage.delete_file(temp_file_code)
+                ),
+            )
         except Exception:
-            logger.warning("取消预签名会话：清理临时文件失败 upload_id=%s", upload_id, exc_info=True)
+            logger.warning(
+                "取消预签名会话：清理临时文件失败 upload_id=%s",
+                upload_id,
+                exc_info=True,
+            )
+            raise HTTPException(503, "临时文件清理失败，请稍后重试")
 
     await session.delete()
     await release_storage(f"presign:{upload_id}")

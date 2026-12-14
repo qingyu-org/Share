@@ -318,27 +318,49 @@ class WebDAVFileStorage(FileStorageInterface):
             try:
                 # 检查分片目录是否存在
                 async with session.request("PROPFIND", chunk_dir_url, headers={"Depth": "1"}) as resp:
-                    if resp.status == 207:  # 207 表示 Multi-Status
-                        # 获取目录下的所有分片文件
-                        xml_data = await resp.text()
-                        file_paths = re.findall(
-                            r'<D:href>(.*?)</D:href>', xml_data)
-                        for file_path in file_paths:
-                            if file_path.endswith(".part"):
-                                # 删除分片文件
-                                file_url = self._build_url(file_path)
-                                async with session.delete(file_url) as delete_resp:
-                                    if delete_resp.status not in (200, 204, 404):
-                                        logger.warning(f"删除分片文件失败: {file_path}")
+                    if resp.status == 404:
+                        return
+                    if resp.status != 207:  # 207 表示 Multi-Status
+                        content = await resp.text()
+                        raise StorageError(
+                            status_code=resp.status if resp.status >= 400 else 502,
+                            detail=f"WebDAV 列分片失败: {content[:200]}",
+                        )
+                    # 获取目录下的所有分片文件
+                    xml_data = await resp.text()
+                    file_paths = re.findall(
+                        r'<D:href>(.*?)</D:href>', xml_data)
+                    failures: list[tuple[str, int]] = []
+                    for file_path in file_paths:
+                        if file_path.endswith(".part"):
+                            # 删除分片文件
+                            file_url = self._build_url(file_path)
+                            async with session.delete(file_url) as delete_resp:
+                                if delete_resp.status not in (200, 204, 404):
+                                    logger.warning(f"删除分片文件失败: {file_path}")
+                                    failures.append((file_path, delete_resp.status))
 
-                        # 删除分片目录
-                        async with session.delete(chunk_dir_url) as delete_resp:
-                            if delete_resp.status not in (200, 204, 404):
-                                logger.warning(f"删除分片目录失败: {chunk_dir_url}")
-                    else:
-                        logger.info(f"分片目录不存在: {chunk_dir_url}")
+                    # 删除分片目录
+                    async with session.delete(chunk_dir_url) as delete_resp:
+                        if delete_resp.status not in (200, 204, 404):
+                            logger.warning(f"删除分片目录失败: {chunk_dir_url}")
+                            failures.append((chunk_dir, delete_resp.status))
+                    if failures:
+                        failed_path, failed_status = failures[0]
+                        raise StorageError(
+                            status_code=failed_status if failed_status >= 400 else 502,
+                            detail=f"WebDAV 删除分片失败: {failed_path}",
+                        )
+            except StorageError:
+                raise
+            except aiohttp.ClientError as e:
+                raise StorageError(
+                    status_code=503,
+                    detail=f"WebDAV 清理分片连接异常: {str(e)}",
+                ) from e
             except Exception as e:
                 logger.warning(f"清理 WebDAV 分片时出错: {e}")
+                raise
 
     async def file_exists(self, save_path: str) -> bool:
         """

@@ -9,7 +9,7 @@ First-run setup only asks for the admin account name, password and site name; up
 - Set the admin account name (default `admin`) and password on the setup page. The admin is not stored in the regular user table.
 - Rename it under **Admin → System & IP database → Admin account**. Renaming requires the current password and rotates the JWT secret, invalidating every session.
 - Regular users cannot register a name equal to the admin account.
-- There is no password recovery: deleting `data/filecodebox.db` re-initializes the instance and loses accounts and shares.
+- Forgot the admin password: stop the service and run `python -m apps.base.cli reset-admin-password`, then enter the new password twice interactively. The command only updates the admin password hash and rotates `jwt_secret`; users, shares and other configuration remain intact, while existing sessions are invalidated. With Docker, stop the service first and run `docker compose run --rm --no-deps --entrypoint python file-code-box -m apps.base.cli reset-admin-password`.
 
 ## Recommended policy
 

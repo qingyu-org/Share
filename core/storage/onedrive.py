@@ -316,6 +316,7 @@ class OneDriveFileStorage(FileStorageInterface):
             await asyncio.to_thread(self._delete_chunk_dir, chunk_dir)
         except Exception as e:
             logger.warning(f"清理 OneDrive 分片时出错: {e}")
+            raise
 
     def _file_exists(self, save_path: str) -> bool:
         """同步检查文件是否存在"""

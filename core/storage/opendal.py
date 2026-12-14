@@ -143,7 +143,14 @@ class OpenDALFileStorage(FileStorageInterface):
             # OpenDAL 支持递归删除
             await self.operator.remove_all(chunk_dir)
         except Exception as e:
+            text = f"{type(e).__name__} {e}".lower()
+            if isinstance(e, FileNotFoundError) or any(
+                marker in text
+                for marker in ("notfound", "not found", "not_found", "no such", "does not exist")
+            ):
+                return
             logger.warning(f"清理 OpenDAL 分片时出错: {e}")
+            raise
 
     async def file_exists(self, save_path: str) -> bool:
         """

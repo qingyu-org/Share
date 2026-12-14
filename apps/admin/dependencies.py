@@ -68,13 +68,18 @@ async def admin_required(
     if request is None:
         return _require_admin_payload(authorization)
 
-    from apps.base.accounts import resolve_actor
+    from apps.base.accounts import (
+        password_setup_error,
+        password_setup_required,
+        resolve_actor,
+    )
+    from fastapi import HTTPException
 
     actor = await resolve_actor(request)
     if not actor or not actor.get("is_admin"):
-        from fastapi import HTTPException
-
         raise HTTPException(status_code=401, detail="未授权或授权校验失败")
+    if password_setup_required(actor):
+        raise password_setup_error()
     return actor
 
 

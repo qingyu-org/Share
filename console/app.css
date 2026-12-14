@@ -27,6 +27,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 /* 图标基线尺寸：未显式传 size 的 icon() 不会再撑成浏览器默认的 300×150。 */
 svg { width: 16px; height: 16px; flex: 0 0 auto; }
 .btn svg { width: 16px; height: 16px; }
@@ -396,6 +397,13 @@ a:hover { text-decoration: underline; }
 .progress > span { display: block; height: 100%; border-radius: inherit; background: #18181b; }
 .progress.warn > span { background: #d97706; }
 .progress.danger > span { background: #dc2626; }
+.upload-progress {
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-soft);
+}
 .quota-row { display: grid; gap: 7px; margin-bottom: 14px; }
 .quota-row:last-child { margin-bottom: 0; }
 .quota-top { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 12px; }

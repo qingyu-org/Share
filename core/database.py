@@ -62,7 +62,7 @@ def _lock_file(file_obj: IO[str]) -> None:
     else:
         import fcntl
 
-        fcntl.flock(file_obj.fileno(), fcntl.LOCK_EX)
+        fcntl.flock(file_obj.fileno(), fcntl.LOCK_EX)  # type: ignore[attr-defined]
 
 
 def _unlock_file(file_obj: IO[str]) -> None:
@@ -73,7 +73,7 @@ def _unlock_file(file_obj: IO[str]) -> None:
     else:
         import fcntl
 
-        fcntl.flock(file_obj.fileno(), fcntl.LOCK_UN)
+        fcntl.flock(file_obj.fileno(), fcntl.LOCK_UN)  # type: ignore[attr-defined]
 
 
 @asynccontextmanager

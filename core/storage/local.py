@@ -161,6 +161,7 @@ class SystemFileStorage(FileStorageInterface):
                 shutil.rmtree(chunk_dir)
             except Exception as e:
                 logger.warning(f"清理本地分片目录失败: {e}")
+                raise
         # 清理父级 chunks 目录（如果为空）
         chunks_parent = chunk_dir.parent
         if chunks_parent.exists() and not any(chunks_parent.iterdir()):
@@ -168,6 +169,7 @@ class SystemFileStorage(FileStorageInterface):
                 chunks_parent.rmdir()
             except Exception as e:
                 logger.warning(f"清理 chunks 父目录失败: {e}")
+                raise
 
     async def file_exists(self, save_path: str) -> bool:
         """

@@ -261,6 +261,21 @@ class TestPresignedDirectSize:
         assert storage.deleted is True
         assert await FileCodes.filter(uuid_file_name="a.bin").count() == 0
 
+    async def test_small_size_difference_is_rejected(self, fake_direct_storage):
+        storage = fake_direct_storage(6)
+        session = await _direct_session(declared_size=5)
+        original = dict(settings.user_config)
+        settings.user_config = {**original, "upload_size": 100}
+        try:
+            with pytest.raises(HTTPException) as excinfo:
+                await FileUploadService.confirm_direct_upload(session)
+        finally:
+            settings.user_config = original
+        assert excinfo.value.status_code == 400
+        assert "不符" in str(excinfo.value.detail)
+        assert storage.deleted is True
+        assert await FileCodes.filter(uuid_file_name="a.bin").count() == 0
+
     async def test_matching_object_records_its_real_size(
         self, fake_direct_storage
     ):

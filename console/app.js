@@ -23,6 +23,7 @@ const state = {
   lists: {},
   uploadTab: 'file',
   shareConfig: null,
+  uploadTask: null,
 };
 
 const ICONS = {
@@ -154,9 +155,10 @@ class ApiError extends Error {
 }
 
 async function api(path, options = {}) {
-  const { method = 'GET', body, headers = {} } = options;
+  const { method = 'GET', body, headers = {}, signal } = options;
   // 会话 Cookie 由浏览器自动携带（同源 fetch 默认 credentials: same-origin）。
   const init = { method, headers: { ...headers } };
+  if (signal) init.signal = signal;
   if (body instanceof FormData) {
     init.body = body;
   } else if (body !== undefined) {
@@ -167,9 +169,16 @@ async function api(path, options = {}) {
   try {
     response = await fetch(path, init);
   } catch (error) {
+    if (error && error.name === 'AbortError') throw error;
     throw new ApiError('网络连接失败，请检查服务是否正常', 0, 'NETWORK');
   }
-  const text = await response.text();
+  let text = '';
+  try {
+    text = await response.text();
+  } catch (error) {
+    if (error && error.name === 'AbortError') throw error;
+    throw new ApiError('网络连接失败，请检查服务是否正常', 0, 'NETWORK');
+  }
   let payload = null;
   try {
     payload = text ? JSON.parse(text) : null;
@@ -250,10 +259,11 @@ function handleActionError(error) {
   }
   if (isLoginRequiredError(error)) {
     const needsPassword = error.code === 'PASSWORD_SETUP_REQUIRED';
+    const hasPassword = !!(state.me && state.me.user && state.me.user.has_password);
     openModal({
-      title: needsPassword ? '请先设置登录密码' : '需要登录',
+      title: needsPassword ? (hasPassword ? '请先修改登录密码' : '请先设置登录密码') : '需要登录',
       body: `<p>${e(errorMessage(error))}</p>`,
-      footer: `<button class="btn" type="button" data-close-modal>取消</button><button class="btn btn-primary" type="button" data-action="${needsPassword ? 'go-setup-password' : 'go-login'}">${needsPassword ? '去设置密码' : '去登录'}</button>`,
+      footer: `<button class="btn" type="button" data-close-modal>取消</button><button class="btn btn-primary" type="button" data-action="${needsPassword ? 'go-setup-password' : 'go-login'}">${needsPassword ? (hasPassword ? '去修改密码' : '去设置密码') : '去登录'}</button>`,
     });
     return;
   }
@@ -477,25 +487,36 @@ function renderForgot() {
 
 function renderSetupPassword() {
   const auth = (state.config && state.config.auth) || {};
+  const user = (state.me && state.me.user) || {};
+  const changing = !!user.has_password;
   const minLength = Number(auth.password_min_length || 8);
+  const title = changing ? '修改登录密码' : '设置登录密码';
+  const subtitle = changing
+    ? '管理员要求你在继续使用前修改临时密码'
+    : '第三方账号注册成功。设置密码后，也可以使用用户名或邮箱登录';
   app.innerHTML = `
     <div class="auth-page">
       <div class="auth-card">
-        ${authHeader('设置登录密码', '第三方账号注册成功。设置密码后，也可以使用用户名或邮箱登录')}
+        ${authHeader(title, subtitle)}
         <div class="alert alert-info" role="status">
-          为保护账号安全，完成设置前只能访问本页面。
+          ${changing ? '修改完成前只能访问本页面，其他功能暂不可用。' : '为保护账号安全，完成设置前只能访问本页面。'}
         </div>
         <form data-form="setup-password">
+          ${changing ? `
+          <div class="field">
+            <label for="setup-current">当前密码 / 临时密码</label>
+            <input class="input" id="setup-current" name="current_password" type="password" autocomplete="current-password" required>
+          </div>` : ''}
           <div class="field">
             <label for="setup-new">新密码</label>
             <input class="input" id="setup-new" name="new_password" type="password" autocomplete="new-password" minlength="${minLength}" required>
-            <p class="field-hint">至少 ${minLength} 位</p>
+            <p class="field-hint">至少 ${minLength} 位${changing ? '，不能与临时密码相同' : ''}</p>
           </div>
           <div class="field">
             <label for="setup-confirm">确认新密码</label>
             <input class="input" id="setup-confirm" name="confirm" type="password" autocomplete="new-password" minlength="${minLength}" required>
           </div>
-          <button class="btn btn-primary btn-block" type="submit">保存密码并进入控制台</button>
+          <button class="btn btn-primary btn-block" type="submit">${changing ? '保存新密码并进入控制台' : '保存密码并进入控制台'}</button>
         </form>
         <div class="auth-links"><a href="#" data-action="logout">退出登录</a><a href="/">返回站点</a></div>
       </div>
@@ -519,8 +540,13 @@ async function renderOAuth(params) {
     const detail = await api('/auth/oauth/exchange', { method: 'POST', body: { ticket }, auth: false });
     state.me = { user: detail.user, is_admin: detail.is_admin };
     history.replaceState(null, '', '#/login');
-    if (detail.user && detail.user.must_change_password && !detail.user.has_password) {
-      toast('账号已创建，请设置一个登录密码', 'success');
+    if (detail.user && detail.user.must_change_password) {
+      toast(
+        detail.user.has_password
+          ? '请先修改临时密码'
+          : '账号已创建，请设置一个登录密码',
+        'success',
+      );
       navigate('setup-password');
       return;
     }
@@ -707,7 +733,7 @@ async function renderRoute() {
       renderLogin(new URLSearchParams({ oauth_error: '登录状态已失效，请重新登录' }));
       return;
     }
-    if (!me.user || !me.user.must_change_password || me.user.has_password) {
+    if (!me.user || !me.user.must_change_password) {
       navigate(me.is_admin ? 'admin/overview' : 'user/overview');
       return;
     }
@@ -718,7 +744,7 @@ async function renderRoute() {
     // Cookie 有效时直接跳过登录页；未登录时 ensureMe 返回 null。
     const me = await ensureMe();
     if (me) {
-      if (me.user && me.user.must_change_password && !me.user.has_password) {
+      if (me.user && me.user.must_change_password) {
         navigate('setup-password');
         return;
       }
@@ -760,6 +786,7 @@ async function renderRoute() {
   try {
     const content = await buildView(mode, view, params);
     app.innerHTML = shell(mode, view, content);
+    if (state.uploadTask) syncChunkPanel();
     window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
   } catch (error) {
     app.innerHTML = shell(mode, view, errorBlock(error));
@@ -1049,12 +1076,524 @@ function expiryFields(config) {
     </div>`;
 }
 
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+function rotr32(value, bits) {
+  return ((value >>> bits) | (value << (32 - bits))) >>> 0;
+}
+
+/* 增量 SHA-256：支持在不加载整个文件的情况下计算分片上传所需的 file_hash，
+ * 也不依赖仅安全上下文可用的 crypto.subtle。 */
+function createSha256() {
+  const h = new Uint32Array([
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ]);
+  const block = new Uint8Array(64);
+  const w = new Uint32Array(64);
+  let blockLen = 0;
+  let totalBytes = 0;
+
+  function compress() {
+    for (let i = 0; i < 16; i += 1) {
+      w[i] = (
+        (block[i * 4] << 24)
+        | (block[i * 4 + 1] << 16)
+        | (block[i * 4 + 2] << 8)
+        | block[i * 4 + 3]
+      ) >>> 0;
+    }
+    for (let i = 16; i < 64; i += 1) {
+      const x = w[i - 15];
+      const y = w[i - 2];
+      const s0 = (rotr32(x, 7) ^ rotr32(x, 18) ^ (x >>> 3)) >>> 0;
+      const s1 = (rotr32(y, 17) ^ rotr32(y, 19) ^ (y >>> 10)) >>> 0;
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = h[0];
+    let b = h[1];
+    let c = h[2];
+    let d = h[3];
+    let e = h[4];
+    let f = h[5];
+    let g = h[6];
+    let hh = h[7];
+    for (let i = 0; i < 64; i += 1) {
+      const s1 = (rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25)) >>> 0;
+      const ch = ((e & f) ^ ((~e) & g)) >>> 0;
+      const temp1 = (hh + s1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const s0 = (rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22)) >>> 0;
+      const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+      const temp2 = (s0 + maj) >>> 0;
+      hh = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+    h[0] = (h[0] + a) >>> 0;
+    h[1] = (h[1] + b) >>> 0;
+    h[2] = (h[2] + c) >>> 0;
+    h[3] = (h[3] + d) >>> 0;
+    h[4] = (h[4] + e) >>> 0;
+    h[5] = (h[5] + f) >>> 0;
+    h[6] = (h[6] + g) >>> 0;
+    h[7] = (h[7] + hh) >>> 0;
+  }
+
+  function update(data) {
+    let offset = 0;
+    totalBytes += data.length;
+    if (blockLen > 0) {
+      const take = Math.min(64 - blockLen, data.length);
+      block.set(data.subarray(0, take), blockLen);
+      blockLen += take;
+      offset += take;
+      if (blockLen === 64) {
+        compress();
+        blockLen = 0;
+      }
+    }
+    while (offset + 64 <= data.length) {
+      block.set(data.subarray(offset, offset + 64));
+      compress();
+      offset += 64;
+    }
+    if (offset < data.length) {
+      block.set(data.subarray(offset), 0);
+      blockLen = data.length - offset;
+    }
+  }
+
+  function digestHex() {
+    const bitsHigh = Math.floor(totalBytes / 0x20000000) >>> 0;
+    const bitsLow = (totalBytes * 8) % 0x100000000;
+    block[blockLen] = 0x80;
+    blockLen += 1;
+    if (blockLen > 56) {
+      block.fill(0, blockLen, 64);
+      compress();
+      blockLen = 0;
+    }
+    block.fill(0, blockLen, 56);
+    block[56] = (bitsHigh >>> 24) & 0xff;
+    block[57] = (bitsHigh >>> 16) & 0xff;
+    block[58] = (bitsHigh >>> 8) & 0xff;
+    block[59] = bitsHigh & 0xff;
+    block[60] = (bitsLow >>> 24) & 0xff;
+    block[61] = (bitsLow >>> 16) & 0xff;
+    block[62] = (bitsLow >>> 8) & 0xff;
+    block[63] = bitsLow & 0xff;
+    compress();
+    return Array.from(h)
+      .map((value) => (value >>> 0).toString(16).padStart(8, '0'))
+      .join('');
+  }
+
+  return { update, digestHex };
+}
+
+function abortError() {
+  const error = new Error('上传已取消');
+  error.name = 'AbortError';
+  return error;
+}
+
+async function sha256File(file, task) {
+  const hasher = createSha256();
+  const sliceSize = 1024 * 1024;
+  const total = Math.max(1, file.size);
+  for (let offset = 0; offset < file.size; offset += sliceSize) {
+    if (task && (task.cancelled || state.uploadTask !== task)) throw abortError();
+    const buffer = await file.slice(offset, Math.min(file.size, offset + sliceSize)).arrayBuffer();
+    hasher.update(new Uint8Array(buffer));
+    if (task) {
+      const percent = Math.min(100, Math.round((Math.min(file.size, offset + sliceSize) / total) * 100));
+      updateChunkProgressUI(task, `正在计算文件校验值 ${percent}%`, {
+        percent,
+        showCancel: true,
+        showResume: false,
+      });
+    }
+  }
+  return hasher.digestHex();
+}
+
+async function chunkApiRequest(task, path, options = {}, abortable = true) {
+  if (!abortable) return api(path, options);
+  const controller = new AbortController();
+  task.abortController = controller;
+  try {
+    return await api(path, { ...options, signal: controller.signal });
+  } finally {
+    if (task.abortController === controller) task.abortController = null;
+  }
+}
+
+function discardChunkSession(task, uploadId) {
+  if (!uploadId) return Promise.resolve(true);
+  if (!task.discardPromise) {
+    const promise = api(`/chunk/upload/${encodeURIComponent(uploadId)}`, {
+      method: 'DELETE',
+    })
+      .then(() => true)
+      .catch((error) => {
+        if (error && error.status === 404) return true;
+        task.discardError = errorMessage(error);
+        return false;
+      })
+      .finally(() => {
+        if (task.discardPromise === promise) task.discardPromise = null;
+      });
+    task.discardPromise = promise;
+  }
+  return task.discardPromise;
+}
+
+function getChunkPanelNodes() {
+  return {
+    panel: document.getElementById('chunk-upload-panel'),
+    status: document.getElementById('chunk-upload-status'),
+    percent: document.getElementById('chunk-upload-percent'),
+    progressWrap: document.getElementById('chunk-progress-wrap'),
+    bar: document.getElementById('chunk-upload-bar'),
+    resume: document.getElementById('chunk-resume-btn'),
+    cancel: document.getElementById('chunk-cancel-btn'),
+    error: document.getElementById('chunk-upload-error'),
+  };
+}
+
+function clearChunkPanel() {
+  const nodes = getChunkPanelNodes();
+  if (!nodes.panel) return;
+  nodes.panel.hidden = true;
+  if (nodes.error) nodes.error.hidden = true;
+  if (nodes.resume) nodes.resume.hidden = true;
+  if (nodes.cancel) nodes.cancel.hidden = true;
+}
+
+function updateChunkProgressUI(task, statusText = '', options = {}) {
+  const nodes = getChunkPanelNodes();
+  if (!nodes.panel) return;
+  const total = Math.max(
+    1,
+    Number(task.totalChunks || Math.ceil(task.file.size / Math.max(1, task.chunkSize)) || 1),
+  );
+  const uploaded = task.uploaded ? task.uploaded.size : 0;
+  const percent = options.percent !== undefined
+    ? Math.max(0, Math.min(100, Number(options.percent) || 0))
+    : Math.max(0, Math.min(100, Math.round((uploaded / total) * 100)));
+  nodes.panel.hidden = false;
+  nodes.bar.style.width = `${percent}%`;
+  nodes.percent.textContent = `${percent}%`;
+  const paused = !!options.paused;
+  nodes.progressWrap.classList.toggle('warn', paused);
+  let label = statusText;
+  if (!label) {
+    label = paused
+      ? `上传中断，已上传 ${uploaded}/${total} 片`
+      : `正在上传分片 ${uploaded}/${total}`;
+  }
+  nodes.status.textContent = label;
+  nodes.resume.hidden = !options.showResume;
+  nodes.resume.disabled = !!task.running;
+  nodes.cancel.hidden = !(options.showCancel !== undefined ? options.showCancel : true);
+  nodes.cancel.disabled = false;
+  nodes.error.hidden = !options.error;
+  nodes.error.textContent = options.error || '';
+}
+
+function syncChunkPanel() {
+  const task = state.uploadTask;
+  if (!task) {
+    clearChunkPanel();
+    return;
+  }
+  if (task.running) {
+    updateChunkProgressUI(task, task.uploadId ? '' : '正在处理上传...', {
+      showCancel: true,
+      showResume: false,
+    });
+  } else if (task.cancelled) {
+    updateChunkProgressUI(task, '取消上传失败，请重试', {
+      showCancel: true,
+      showResume: false,
+      paused: true,
+      error: task.error,
+    });
+  } else {
+    updateChunkProgressUI(task, '', {
+      showCancel: true,
+      showResume: true,
+      paused: true,
+      error: task.error,
+    });
+  }
+}
+
+async function runChunkTask(task) {
+  if (task.running || task.cancelled) return;
+  task.running = true;
+  task.error = '';
+  updateChunkProgressUI(task, task.uploadId ? '正在恢复上传...' : '正在初始化上传...', {
+    showCancel: true,
+    showResume: false,
+    paused: false,
+  });
+  try {
+    if (task.uploadId) {
+      try {
+        const status = await chunkApiRequest(task, `/chunk/upload/status/${encodeURIComponent(task.uploadId)}`, {}, false);
+        if (task.cancelled || state.uploadTask !== task) throw abortError();
+        if (status.completed && status.share_code) {
+          // 合并已完成但上次响应丢失：直接展示同一分享，不再重传或重复建分享。
+          if (state.uploadTask === task) state.uploadTask = null;
+          task.running = false;
+          clearChunkPanel();
+          showShareResult(status.share_code, status.share_name || task.file.name);
+          return;
+        }
+        task.totalChunks = Number(status.total_chunks || task.totalChunks);
+        task.chunkSize = Number(status.chunk_size || task.chunkSize);
+        if (status.completed) {
+          task.uploaded = new Set(
+            Array.from({ length: task.totalChunks }, (_, index) => index),
+          );
+        } else {
+          task.uploaded = new Set((status.uploaded_chunks || []).map(Number));
+        }
+      } catch (error) {
+        if (error.status === 404) {
+          task.uploadId = null;
+          task.uploaded = new Set();
+        } else {
+          throw error;
+        }
+      }
+    }
+    if (task.cancelled || state.uploadTask !== task) throw abortError();
+    if (!task.uploadId) {
+      // 初始化请求不随取消中断：拿到 upload_id 后立即清理服务端会话。
+      const init = await chunkApiRequest(task, '/chunk/upload/init/', {
+        method: 'POST',
+        body: {
+          file_name: task.file.name,
+          file_size: task.file.size,
+          chunk_size: task.chunkSize,
+          file_hash: task.fileHash,
+        },
+      }, false);
+      task.uploadId = init.upload_id;
+      task.chunkSize = Number(init.chunk_size || task.chunkSize);
+      task.totalChunks = Number(
+        init.total_chunks || Math.max(1, Math.ceil(task.file.size / task.chunkSize)),
+      );
+      task.uploaded = new Set((init.uploaded_chunks || []).map(Number));
+      if (task.cancelled || state.uploadTask !== task) throw abortError();
+    }
+    updateChunkProgressUI(task, '', { showCancel: true, showResume: false });
+    for (let index = 0; index < task.totalChunks; index += 1) {
+      if (task.cancelled || state.uploadTask !== task) throw abortError();
+      if (task.uploaded.has(index)) continue;
+      const start = index * task.chunkSize;
+      const end = Math.min(task.file.size, start + task.chunkSize);
+      const payload = new FormData();
+      payload.append('chunk', task.file.slice(start, end), `chunk_${index}`);
+      await chunkApiRequest(task, `/chunk/upload/chunk/${encodeURIComponent(task.uploadId)}/${index}`, {
+        method: 'POST',
+        body: payload,
+      });
+      if (task.cancelled || state.uploadTask !== task) throw abortError();
+      task.uploaded.add(index);
+      updateChunkProgressUI(task, '', { showCancel: true, showResume: false });
+    }
+    if (task.cancelled || state.uploadTask !== task) throw abortError();
+    updateChunkProgressUI(task, '正在合并分片...', {
+      showCancel: true,
+      showResume: false,
+      percent: 100,
+    });
+    const result = await chunkApiRequest(task, `/chunk/upload/complete/${encodeURIComponent(task.uploadId)}`, {
+      method: 'POST',
+      body: { expire_value: task.expireValue, expire_style: task.expireStyle },
+    });
+    if (task.cancelled || state.uploadTask !== task) throw abortError();
+    if (state.uploadTask === task) state.uploadTask = null;
+    task.running = false;
+    clearChunkPanel();
+    showShareResult(result.code, result.name || task.file.name);
+  } catch (error) {
+    task.abortController = null;
+    task.running = false;
+    if (task.cancelled) {
+      return;
+    }
+    if ((error && error.name === 'AbortError') || state.uploadTask !== task) {
+      return;
+    }
+    if (task.uploadId) {
+      task.error = errorMessage(error);
+      updateChunkProgressUI(task, '', {
+        showCancel: true,
+        showResume: true,
+        paused: true,
+        error: task.error,
+      });
+      return;
+    }
+    if (error && error.code === 'NETWORK') {
+      // 初始化阶段的网络中断也保留任务，继续上传时会用同一内容哈希重新初始化。
+      task.error = errorMessage(error);
+      updateChunkProgressUI(task, '上传中断，可点击“继续上传”重试', {
+        showCancel: true,
+        showResume: true,
+        paused: true,
+        error: task.error,
+      });
+      return;
+    }
+    state.uploadTask = null;
+    clearChunkPanel();
+    throw error;
+  }
+}
+
+function startChunkTask(task) {
+  const promise = runChunkTask(task);
+  task.runPromise = promise;
+  promise.catch(() => {}).finally(() => {
+    if (task.runPromise === promise) task.runPromise = null;
+  });
+  return promise;
+}
+
+async function uploadChunkedFile(form) {
+  const fileInput = form.querySelector('input[type="file"]');
+  const file = fileInput && fileInput.files && fileInput.files[0];
+  if (!file) throw new Error('请选择文件');
+  const data = new FormData(form);
+  const expireStyle = String(data.get('expire_style') || 'day');
+  let expireValue = Number(data.get('expire_value') || 1);
+  if (expireStyle === 'forever' || !Number.isFinite(expireValue) || expireValue < 1) {
+    expireValue = 1;
+  }
+  const chunkSize = 5 * 1024 * 1024;
+  const task = {
+    file,
+    fileHash: null,
+    chunkSize,
+    uploadId: null,
+    totalChunks: Math.max(1, Math.ceil(file.size / chunkSize)),
+    uploaded: new Set(),
+    expireStyle,
+    expireValue,
+    abortController: null,
+    cancelled: false,
+    running: false,
+    error: '',
+  };
+  state.uploadTask = task;
+  try {
+    task.running = true;
+    updateChunkProgressUI(task, '正在计算文件校验值...', {
+      percent: 0,
+      showCancel: true,
+      showResume: false,
+    });
+    task.fileHash = await sha256File(file, task);
+  } catch (error) {
+    task.running = false;
+    if (task.cancelled || (error && error.name === 'AbortError')) return;
+    state.uploadTask = null;
+    clearChunkPanel();
+    throw error;
+  }
+  task.running = false;
+  if (task.cancelled || state.uploadTask !== task) return;
+  await startChunkTask(task);
+}
+
+async function resumeChunkUpload() {
+  const task = state.uploadTask;
+  if (!task || task.running) return;
+  if (!task.fileHash) {
+    task.running = true;
+    try {
+      task.fileHash = await sha256File(task.file, task);
+    } catch (error) {
+      task.running = false;
+      if (task.cancelled || (error && error.name === 'AbortError')) return;
+      throw error;
+    }
+    task.running = false;
+  }
+  await startChunkTask(task);
+}
+
+async function cancelChunkUpload() {
+  const task = state.uploadTask;
+  if (!task) return;
+  task.cancelled = true;
+  task.error = '';
+  if (task.abortController) {
+    try {
+      task.abortController.abort();
+    } catch (error) { /* 忽略 */ }
+  }
+  // 初始化请求不可中断：等它返回 upload_id 后再补发 DELETE 清理服务端会话。
+  if (task.runPromise) {
+    try {
+      await task.runPromise;
+    } catch (error) { /* 结果由取消流程统一处理 */ }
+  }
+  const uploadId = task.uploadId;
+  if (uploadId) {
+    updateChunkProgressUI(task, '正在取消上传...', {
+      showCancel: false,
+      showResume: false,
+      paused: true,
+    });
+    const cleaned = await discardChunkSession(task, uploadId);
+    if (!cleaned) {
+      task.running = false;
+      task.error = `取消上传时清理会话失败：${task.discardError || '未知错误'}`;
+      if (state.uploadTask === task) {
+        updateChunkProgressUI(task, '取消上传失败，请重试', {
+          showCancel: true,
+          showResume: false,
+          paused: true,
+          error: task.error,
+        });
+      }
+      toast(task.error, 'error');
+      return;
+    }
+  }
+  if (state.uploadTask === task) state.uploadTask = null;
+  task.running = false;
+  clearChunkPanel();
+  toast('已取消上传');
+}
+
 function userUploadHtml(config) {
   const tab = state.uploadTab === 'text' ? 'text' : 'file';
   const maxBytes = Number(config.upload_size || 0);
   const maxSize = fmtBytes(maxBytes);
   const textLimit = maxBytes > 0 ? `maxlength="${maxBytes}"` : '';
   const textHint = maxBytes > 0 ? `最多 ${maxSize}（按 UTF-8 字节计）` : '按全局单文件上限计';
+  const chunkEnabled = Number(config.enable_chunk) === 1;
   return `
     <div class="card">
       <div class="card-head"><div><h2>上传</h2><p>登录状态下上传会自动归属到你的账号，并计入每日额度</p></div>
@@ -1070,8 +1609,19 @@ function userUploadHtml(config) {
             <label for="upload-file-input">选择文件</label>
             <input class="input" id="upload-file-input" name="file" type="file" required>
           </div>
+          ${chunkEnabled ? `<p class="field-hint" style="margin-bottom:14px">已启用分片上传：支持进度显示、取消与网络中断后续传。</p>` : ''}
           ${expiryFields(config)}
           <button class="btn btn-primary" type="submit">${icon('upload')}上传文件</button>
+          ${chunkEnabled ? `
+          <div class="upload-progress" id="chunk-upload-panel" hidden>
+            <div class="quota-top"><span id="chunk-upload-status">准备上传...</span><span id="chunk-upload-percent">0%</span></div>
+            <div class="progress" id="chunk-progress-wrap"><span id="chunk-upload-bar" style="width:0%"></span></div>
+            <div class="toolbar" style="margin-top:10px">
+              <button class="btn btn-sm" type="button" id="chunk-resume-btn" data-action="resume-chunk-upload" hidden>继续上传</button>
+              <button class="btn btn-sm btn-danger" type="button" id="chunk-cancel-btn" data-action="cancel-chunk-upload" hidden>取消上传</button>
+            </div>
+            <div class="inline-note" id="chunk-upload-error" hidden></div>
+          </div>` : ''}
         </form>` : `
         <form data-form="upload-text">
           <div class="field">
@@ -1772,6 +2322,14 @@ async function runAction(action, el) {
     renderRoute();
     return;
   }
+  if (action === 'cancel-chunk-upload') {
+    await cancelChunkUpload();
+    return;
+  }
+  if (action === 'resume-chunk-upload') {
+    await resumeChunkUpload();
+    return;
+  }
   if (action === 'admin-file-delete') {
     if (!window.confirm(`确定删除「${el.dataset.name || '该文件'}」？`)) return;
     await api('/admin/file/delete', { method: 'DELETE', body: { id: Number(el.dataset.id) } });
@@ -1995,6 +2553,10 @@ async function handleForm(kind, form) {
     return;
   }
   if (kind === 'upload-file' || kind === 'upload-text') {
+    if (kind === 'upload-file' && Number((state.shareConfig || {}).enable_chunk) === 1) {
+      await uploadChunkedFile(form);
+      return;
+    }
     const payload = new FormData(form);
     if (payload.get('expire_style') === 'forever') {
       payload.set('expire_value', '1');
@@ -2006,12 +2568,13 @@ async function handleForm(kind, form) {
   }
   if (kind === 'setup-password') {
     if (data.new_password !== data.confirm) throw new Error('两次输入的新密码不一致');
+    const wasChanging = !!(state.me && state.me.user && state.me.user.has_password);
     const result = await api('/auth/password', {
       method: 'POST',
-      body: { current_password: '', new_password: data.new_password },
+      body: { current_password: data.current_password || '', new_password: data.new_password },
     });
     state.me = { user: result.user || (state.me && state.me.user), is_admin: !!(result.is_admin || (state.me && state.me.is_admin)) };
-    toast('密码已设置，现在可以使用用户名或邮箱登录', 'success');
+    toast(wasChanging ? '密码已修改，现在可以使用控制台' : '密码已设置，现在可以使用用户名或邮箱登录', 'success');
     navigate(state.me.is_admin ? 'admin/overview' : 'user/overview');
     return;
   }
@@ -2087,8 +2650,13 @@ async function handleForm(kind, form) {
 function acceptLogin(detail) {
   state.me = { user: detail.user, is_admin: !!detail.is_admin };
   state.configError = null;
-  if (detail.user && detail.user.must_change_password && !detail.user.has_password) {
-    toast('请先设置登录密码', 'success');
+  if (detail.user && detail.user.must_change_password) {
+    toast(
+      detail.user.has_password
+        ? '请先修改临时密码'
+        : '请先设置登录密码',
+      'success',
+    );
     navigate('setup-password');
     return;
   }

@@ -11,10 +11,11 @@ import hashlib
 import hmac
 import re
 import secrets
-from typing import Any, Optional
+from dataclasses import dataclass
+from typing import Any, Optional, cast
 
 from fastapi import HTTPException, Request, Response
-from tortoise.expressions import F
+from tortoise.expressions import Case, F, Value, When
 from tortoise.functions import Sum
 
 from apps.base.dependencies import get_client_ip
@@ -73,7 +74,7 @@ def password_setup_error() -> HTTPException:
         status_code=403,
         detail={
             "code": "PASSWORD_SETUP_REQUIRED",
-            "message": "请先设置登录密码后再使用其他功能",
+            "message": "请先设置登录密码或修改临时密码后再使用其他功能",
         },
     )
 
@@ -301,7 +302,9 @@ def create_user_token(
     one-time exchange ticket behind it has already been consumed).
     """
     if scope is None:
-        needs_setup = bool(user.must_change_password and not user.password_hash)
+        # OAuth 新账号尚未设置密码，或管理员要求用户登录后改密（包括已有
+        # 密码的用户）：在完成设密/改密前只签发受限会话。
+        needs_setup = bool(user.must_change_password)
         scope = SCOPE_PASSWORD_SETUP if needs_setup else SCOPE_FULL
     claims: dict[str, Any] = {
         "sub": str(user.id),
@@ -385,6 +388,10 @@ async def _actor_from_payload(payload: dict, request: Request) -> dict[str, Any]
             status_code=403,
             detail={"code": "ACCOUNT_EXPIRED", "message": "账号已到期，请续期后再操作"},
         )
+    # 必须改密的标记以数据库当前状态为准：管理员在会话存活期间设置该标记时
+    # 也要立刻收窄旧 token 的权限，而不是只依赖签发时的 scope。
+    if user.must_change_password:
+        scope = SCOPE_PASSWORD_SETUP
     return {
         "id": user.id,
         "user_id": user.id,
@@ -433,7 +440,11 @@ async def resolve_actor(request: Request, *, allow_expired: bool = False) -> dic
                     "region": await lookup_async(get_client_ip(request)),
                     "is_guest": False,
                     "is_expired": True,
-                    "scope": str(payload.get("scope") or SCOPE_FULL),
+                    "scope": (
+                        SCOPE_PASSWORD_SETUP
+                        if user and user.must_change_password
+                        else str(payload.get("scope") or SCOPE_FULL)
+                    ),
                 }
         raise
 
@@ -558,8 +569,17 @@ async def owned_storage_bytes(user_id: int) -> int:
 async def get_or_create_usage(user_id: int, day: Optional[datetime.date] = None) -> DailyUsage:
     now = await get_now()
     day = day or now.date()
-    usage, _ = await DailyUsage.get_or_create(user_id=user_id, day=day)
-    return usage
+    usage = await DailyUsage.filter(user_id=user_id, day=day).first()
+    if usage:
+        return usage
+    try:
+        return await DailyUsage.create(user_id=user_id, day=day)
+    except Exception:
+        # 并发首请求可能同时尝试创建当日用量行，唯一约束冲突后回读即可。
+        usage = await DailyUsage.filter(user_id=user_id, day=day).first()
+        if usage:
+            return usage
+        raise
 
 
 def usage_to_dict(usage: DailyUsage | None) -> dict[str, int]:
@@ -617,6 +637,9 @@ async def get_usage_snapshot(user_id: int | None) -> dict[str, Any]:
     return {"usage": usage_to_dict(usage), "limits": limits, "lifetime": lifetime}
 
 
+_CASE_ZERO = cast(Any, Value(0))
+
+
 def _quota_error(label: str, limit: int, used: int = 0) -> HTTPException:
     return HTTPException(
         status_code=429,
@@ -629,64 +652,270 @@ def _quota_error(label: str, limit: int, used: int = 0) -> HTTPException:
     )
 
 
-async def enforce_upload_quota(actor: dict[str, Any] | None, size: int) -> None:
-    if not actor or actor.get("is_guest") or actor.get("is_admin"):
-        return
+def _total_quota_error(limit: int) -> HTTPException:
+    return HTTPException(
+        status_code=429,
+        detail={
+            "code": "TOTAL_QUOTA_EXCEEDED",
+            "message": (
+                f"当前账号的累计下载流量已达上限（{limit} 字节），"
+                "请联系管理员调整"
+            ),
+            "limit": limit,
+        },
+    )
+
+
+def _actor_is_admin(actor: dict[str, Any]) -> bool:
     user = actor.get("user")
-    if user is None:
+    return bool(actor.get("is_admin")) or bool(
+        user is not None and user.role == ROLE_ADMIN
+    )
+
+
+def upload_storage_limit(actor: dict[str, Any] | None) -> int:
+    """该本次上传请求需要遵守的个人存储上限；0 表示不限制。"""
+    if not actor or actor.get("is_guest") or _actor_is_admin(actor):
+        return 0
+    if actor.get("user") is None:
+        return 0
+    return effective_limit(actor, "storage_bytes_limit")
+
+
+@dataclass
+class QuotaReservation:
+    """已原子扣减的配额占用；失败时用 release_* 归还。"""
+
+    user_id: int
+    usage_id: int
+    kind: str  # "upload" | "download"
+    bytes: int = 0
+    count: int = 0
+    lifetime_bytes: int = 0
+    lifetime_count: int = 0
+    released: bool = False
+
+
+async def _release_reservation(reservation: QuotaReservation | None) -> None:
+    if reservation is None or reservation.released:
         return
-    if is_user_expired(user):
+    reservation.released = True
+    if reservation.kind == "upload":
+        await DailyUsage.filter(id=reservation.usage_id).update(
+            upload_bytes=Case(
+                When(
+                    upload_bytes__gte=reservation.bytes,
+                    then=F("upload_bytes") - reservation.bytes,
+                ),
+                default=_CASE_ZERO,
+            ),
+            upload_count=Case(
+                When(
+                    upload_count__gte=reservation.count,
+                    then=F("upload_count") - reservation.count,
+                ),
+                default=_CASE_ZERO,
+            ),
+        )
+    else:
+        await DailyUsage.filter(id=reservation.usage_id).update(
+            download_bytes=Case(
+                When(
+                    download_bytes__gte=reservation.bytes,
+                    then=F("download_bytes") - reservation.bytes,
+                ),
+                default=_CASE_ZERO,
+            ),
+            download_count=Case(
+                When(
+                    download_count__gte=reservation.count,
+                    then=F("download_count") - reservation.count,
+                ),
+                default=_CASE_ZERO,
+            ),
+        )
+    if reservation.kind == "download" and reservation.lifetime_count:
+        await User.filter(id=reservation.user_id).update(
+            download_bytes_total=Case(
+                When(
+                    download_bytes_total__gte=reservation.lifetime_bytes,
+                    then=F("download_bytes_total") - reservation.lifetime_bytes,
+                ),
+                default=_CASE_ZERO,
+            ),
+            download_count_total=Case(
+                When(
+                    download_count_total__gte=reservation.lifetime_count,
+                    then=F("download_count_total") - reservation.lifetime_count,
+                ),
+                default=_CASE_ZERO,
+            ),
+        )
+
+
+async def release_upload_quota(reservation: QuotaReservation | None) -> None:
+    if reservation is not None and reservation.kind == "upload":
+        await _release_reservation(reservation)
+
+
+async def release_download_quota(reservation: QuotaReservation | None) -> None:
+    if reservation is not None and reservation.kind == "download":
+        await _release_reservation(reservation)
+
+
+async def enforce_upload_quota(
+    actor: dict[str, Any] | None, size: int, *, reserve: bool = True
+) -> QuotaReservation | None:
+    """准入并（默认）原子预留当次上传的每日配额。
+
+    ``reserve=False`` 仅用于分片/预签名初始化阶段的前置检查，不扣减用量；
+    真正生成分享记录时再以 ``reserve=True`` 原子占用，失败后释放。
+    """
+    if not actor or actor.get("is_guest"):
+        return None
+    user = actor.get("user")
+    is_admin = _actor_is_admin(actor)
+    if not is_admin and user is not None and is_user_expired(user):
         raise HTTPException(403, "账号已到期，请续期后再上传")
-    usage = await get_or_create_usage(actor["id"])
-    byte_limit = effective_limit(actor, "daily_upload_bytes")
-    count_limit = effective_limit(actor, "daily_upload_count")
-    if byte_limit and (usage.upload_bytes or 0) + max(0, size) > byte_limit:
-        raise _quota_error("上传流量", byte_limit, usage.upload_bytes or 0)
-    if count_limit and (usage.upload_count or 0) + 1 > count_limit:
-        raise _quota_error("上传次数", count_limit, usage.upload_count or 0)
-    storage_limit = effective_limit(actor, "storage_bytes_limit")
-    if storage_limit and await owned_storage_bytes(user.id) + max(0, size) > storage_limit:
-        raise HTTPException(
-            status_code=429,
-            detail={
-                "code": "STORAGE_QUOTA_EXCEEDED",
-                "message": (
-                    f"当前账号的存储空间已达上限（{storage_limit} 字节），"
-                    "请删除部分文件或联系管理员"
-                ),
-                "limit": storage_limit,
-            },
+    user_id = actor.get("user_id")
+    if user_id is None:
+        user_id = actor.get("id")
+    if user_id is None:
+        return None
+    size = max(0, int(size))
+    byte_limit = 0 if is_admin else effective_limit(actor, "daily_upload_bytes")
+    count_limit = 0 if is_admin else effective_limit(actor, "daily_upload_count")
+    now = await get_now()
+
+    if not reserve:
+        usage = await DailyUsage.filter(user_id=user_id, day=now.date()).first()
+        used_bytes = int(usage.upload_bytes or 0) if usage else 0
+        used_count = int(usage.upload_count or 0) if usage else 0
+        if byte_limit and used_bytes + size > byte_limit:
+            raise _quota_error("上传流量", byte_limit, used_bytes)
+        if count_limit and used_count + 1 > count_limit:
+            raise _quota_error("上传次数", count_limit, used_count)
+        return None
+
+    usage = await get_or_create_usage(user_id, now.date())
+    filters: dict[str, Any] = {"id": usage.id}
+    if byte_limit:
+        remaining = byte_limit - size
+        if remaining < 0:
+            raise _quota_error(
+                "上传流量", byte_limit, int(usage.upload_bytes or 0)
+            )
+        filters["upload_bytes__lte"] = remaining
+    if count_limit:
+        if count_limit < 1:
+            raise _quota_error(
+                "上传次数", count_limit, int(usage.upload_count or 0)
+            )
+        filters["upload_count__lte"] = count_limit - 1
+
+    updated = await DailyUsage.filter(**filters).update(
+        upload_bytes=F("upload_bytes") + size,
+        upload_count=F("upload_count") + 1,
+    )
+    if not updated:
+        fresh = await DailyUsage.filter(id=usage.id).first() or usage
+        if byte_limit and int(fresh.upload_bytes or 0) + size > byte_limit:
+            raise _quota_error(
+                "上传流量", byte_limit, int(fresh.upload_bytes or 0)
+            )
+        raise _quota_error(
+            "上传次数", count_limit, int(fresh.upload_count or 0)
         )
 
+    reservation = QuotaReservation(
+        user_id=user_id,
+        usage_id=usage.id,
+        kind="upload",
+        bytes=size,
+        count=1,
+    )
+    return reservation
 
-async def enforce_download_quota(actor: dict[str, Any] | None, size: int) -> None:
-    if not actor or actor.get("is_guest") or actor.get("is_admin"):
-        return
+
+async def enforce_download_quota(
+    actor: dict[str, Any] | None, size: int
+) -> QuotaReservation | None:
+    """准入并原子预留当次下载的每日配额与累计下载流量。"""
+    if not actor or actor.get("is_guest"):
+        return None
     user = actor.get("user")
-    if user is None:
-        return
-    if is_user_expired(user):
+    is_admin = _actor_is_admin(actor)
+    if not is_admin and user is not None and is_user_expired(user):
         raise HTTPException(403, "账号已到期，请续期后再下载")
-    usage = await get_or_create_usage(actor["id"])
-    byte_limit = effective_limit(actor, "daily_download_bytes")
-    count_limit = effective_limit(actor, "daily_download_count")
-    if byte_limit and (usage.download_bytes or 0) + max(0, size) > byte_limit:
-        raise _quota_error("下载流量", byte_limit, usage.download_bytes or 0)
-    if count_limit and (usage.download_count or 0) + 1 > count_limit:
-        raise _quota_error("下载次数", count_limit, usage.download_count or 0)
-    total_limit = effective_limit(actor, "download_bytes_limit")
-    if total_limit and (user.download_bytes_total or 0) + max(0, size) > total_limit:
-        raise HTTPException(
-            status_code=429,
-            detail={
-                "code": "TOTAL_QUOTA_EXCEEDED",
-                "message": (
-                    f"当前账号的累计下载流量已达上限（{total_limit} 字节），"
-                    "请联系管理员调整"
-                ),
-                "limit": total_limit,
-            },
+    user_id = actor.get("user_id")
+    if user_id is None:
+        user_id = actor.get("id")
+    if user_id is None:
+        return None
+    size = max(0, int(size))
+    byte_limit = 0 if is_admin else effective_limit(actor, "daily_download_bytes")
+    count_limit = 0 if is_admin else effective_limit(actor, "daily_download_count")
+    now = await get_now()
+    usage = await get_or_create_usage(user_id, now.date())
+    filters: dict[str, Any] = {"id": usage.id}
+    if byte_limit:
+        remaining = byte_limit - size
+        if remaining < 0:
+            raise _quota_error(
+                "下载流量", byte_limit, int(usage.download_bytes or 0)
+            )
+        filters["download_bytes__lte"] = remaining
+    if count_limit:
+        if count_limit < 1:
+            raise _quota_error(
+                "下载次数", count_limit, int(usage.download_count or 0)
+            )
+        filters["download_count__lte"] = count_limit - 1
+
+    updated = await DailyUsage.filter(**filters).update(
+        download_bytes=F("download_bytes") + size,
+        download_count=F("download_count") + 1,
+    )
+    if not updated:
+        fresh = await DailyUsage.filter(id=usage.id).first() or usage
+        if byte_limit and int(fresh.download_bytes or 0) + size > byte_limit:
+            raise _quota_error(
+                "下载流量", byte_limit, int(fresh.download_bytes or 0)
+            )
+        raise _quota_error(
+            "下载次数", count_limit, int(fresh.download_count or 0)
         )
+
+    reservation = QuotaReservation(
+        user_id=user_id,
+        usage_id=usage.id,
+        kind="download",
+        bytes=size,
+        count=1,
+    )
+    if user is not None:
+        total_limit = 0 if is_admin else effective_limit(actor, "download_bytes_limit")
+        user_filters: dict[str, Any] = {"id": user.id}
+        if total_limit:
+            remaining_total = total_limit - size
+            if remaining_total < 0:
+                await _release_reservation(reservation)
+                raise _total_quota_error(total_limit)
+            user_filters["download_bytes_total__lte"] = remaining_total
+        try:
+            user_updated = await User.filter(**user_filters).update(
+                download_bytes_total=F("download_bytes_total") + size,
+                download_count_total=F("download_count_total") + 1,
+            )
+        except Exception:
+            await _release_reservation(reservation)
+            raise
+        if not user_updated:
+            await _release_reservation(reservation)
+            raise _total_quota_error(total_limit)
+        reservation.lifetime_bytes = size
+        reservation.lifetime_count = 1
+    return reservation
 
 
 async def _bump_usage(
@@ -776,6 +1005,7 @@ async def record_upload(
     file_name: str,
     size: int,
     file_type: str = "file",
+    quota_reservation: QuotaReservation | None = None,
 ) -> None:
     await write_log(
         "upload",
@@ -789,7 +1019,10 @@ async def record_upload(
     user_id = None if not actor or actor.get("is_guest") else actor.get("user_id")
     if user_id is None:
         return
-    await _bump_usage(user_id, upload_bytes=size, upload_count=1)
+    if quota_reservation is None:
+        # 兼容未走配额预留的调用方；正常上传路径已在 enforce_upload_quota
+        # 原子扣减每日用量，这里只补充累计统计。
+        await _bump_usage(user_id, upload_bytes=size, upload_count=1)
     if user_id > 0:
         await _bump_user_totals(user_id, upload_bytes=size, upload_count=1)
 
@@ -803,6 +1036,7 @@ async def record_download(
     size: int,
     file_type: str = "file",
     status: str = "ok",
+    quota_reservation: QuotaReservation | None = None,
 ) -> None:
     await write_log(
         "download",
@@ -816,6 +1050,9 @@ async def record_download(
     )
     user_id = None if not actor or actor.get("is_guest") else actor.get("user_id")
     if user_id is None:
+        return
+    if quota_reservation is not None:
+        # 每日用量与累计下载量已在 enforce_download_quota 中原子计入。
         return
     await _bump_usage(user_id, download_bytes=size, download_count=1)
     if user_id > 0:
@@ -1099,6 +1336,12 @@ async def change_user_password(user: User, current_password: str, new_password: 
     elif not verify_password(current_password, user.password_hash):
         raise HTTPException(400, "当前密码不正确")
     new_password = validate_password(new_password)
+    if (
+        user.password_hash
+        and user.must_change_password
+        and new_password == current_password
+    ):
+        raise HTTPException(400, "新密码不能与临时密码相同")
     await User.filter(id=user.id).update(
         password_hash=hash_password(new_password),
         must_change_password=False,

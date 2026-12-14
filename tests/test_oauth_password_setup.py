@@ -495,3 +495,179 @@ class TestAuthSettingDependencies:
         )
         assert response.status_code == 400, response.text
         assert "至少保留一种" in response.json()["detail"]
+
+
+FORCED_PASSWORD = "TempPass12345"
+CHANGED_PASSWORD = "ChangedPass67890"
+
+
+@pytest.mark.usefixtures("initialized_client")
+class TestForcedPasswordChange:
+    async def test_admin_reset_force_change_restricts_existing_password_user(
+        self, initialized_client
+    ):
+        admin = await _admin_token(initialized_client)
+        user = await _create_user(initialized_client, admin)
+        reset = await initialized_client.post(
+            f"/admin/users/{user['id']}/reset-password",
+            json={"password": FORCED_PASSWORD, "force_change": True},
+            headers=_auth(admin),
+        )
+        assert reset.status_code == 200, reset.text
+
+        login = await initialized_client.post(
+            "/auth/login",
+            json={"account": "alice", "password": FORCED_PASSWORD},
+        )
+        assert login.status_code == 200, login.text
+        detail = login.json()["detail"]
+        assert detail["user"]["must_change_password"] is True
+        assert detail["user"]["has_password"] is True
+        restricted = detail["token"]
+
+        me = await initialized_client.get("/auth/me", headers=_auth(restricted))
+        assert me.status_code == 200, me.text
+        blocked = await initialized_client.post(
+            "/share/text/",
+            data={"text": "hello", "expire_value": "1", "expire_style": "day"},
+            headers=_auth(restricted),
+        )
+        assert blocked.status_code == 403, blocked.text
+        assert blocked.json()["detail"]["code"] == "PASSWORD_SETUP_REQUIRED"
+
+        wrong_current = await initialized_client.post(
+            "/auth/password",
+            json={
+                "current_password": "wrong-password",
+                "new_password": CHANGED_PASSWORD,
+            },
+            headers=_auth(restricted),
+        )
+        assert wrong_current.status_code == 400, wrong_current.text
+
+        same_password = await initialized_client.post(
+            "/auth/password",
+            json={
+                "current_password": FORCED_PASSWORD,
+                "new_password": FORCED_PASSWORD,
+            },
+            headers=_auth(restricted),
+        )
+        assert same_password.status_code == 400, same_password.text
+
+        changed = await initialized_client.post(
+            "/auth/password",
+            json={
+                "current_password": FORCED_PASSWORD,
+                "new_password": CHANGED_PASSWORD,
+            },
+            headers=_auth(restricted),
+        )
+        assert changed.status_code == 200, changed.text
+        changed_detail = changed.json()["detail"]
+        assert changed_detail["user"]["must_change_password"] is False
+        full_token = changed_detail["token"]
+
+        replay = await initialized_client.get("/auth/me", headers=_auth(restricted))
+        assert replay.status_code == 401, replay.text
+        allowed = await initialized_client.post(
+            "/share/text/",
+            data={"text": "hello", "expire_value": "1", "expire_style": "day"},
+            headers=_auth(full_token),
+        )
+        assert allowed.status_code == 200, allowed.text
+        user_row = await User.filter(id=user["id"]).first()
+        assert user_row is not None
+        assert user_row.must_change_password is False
+
+    async def test_setting_must_change_restricts_an_existing_session(
+        self, initialized_client
+    ):
+        admin = await _admin_token(initialized_client)
+        user = await _create_user(initialized_client, admin)
+        login = await initialized_client.post(
+            "/auth/login",
+            json={"account": "alice", "password": USER_PASSWORD},
+        )
+        assert login.status_code == 200, login.text
+        full_token = login.json()["detail"]["token"]
+
+        patched = await initialized_client.patch(
+            f"/admin/users/{user['id']}",
+            json={"must_change_password": True},
+            headers=_auth(admin),
+        )
+        assert patched.status_code == 200, patched.text
+        blocked = await initialized_client.post(
+            "/share/text/",
+            data={"text": "hello", "expire_value": "1", "expire_style": "day"},
+            headers=_auth(full_token),
+        )
+        assert blocked.status_code == 403, blocked.text
+        assert blocked.json()["detail"]["code"] == "PASSWORD_SETUP_REQUIRED"
+
+    async def test_database_admin_must_also_change_password(self, initialized_client):
+        admin = await _admin_token(initialized_client)
+        db_admin = await _create_user(
+            initialized_client,
+            admin,
+            username="dbadmin",
+            email="dbadmin@example.com",
+            role="admin",
+        )
+        login = await initialized_client.post(
+            "/auth/login",
+            json={"account": "dbadmin", "password": USER_PASSWORD},
+        )
+        assert login.status_code == 200, login.text
+        token = login.json()["detail"]["token"]
+        before = await initialized_client.get("/admin/users", headers=_auth(token))
+        assert before.status_code == 200, before.text
+
+        patched = await initialized_client.patch(
+            f"/admin/users/{db_admin['id']}",
+            json={"must_change_password": True},
+            headers=_auth(admin),
+        )
+        assert patched.status_code == 200, patched.text
+        blocked = await initialized_client.get("/admin/users", headers=_auth(token))
+        assert blocked.status_code == 403, blocked.text
+        assert blocked.json()["detail"]["code"] == "PASSWORD_SETUP_REQUIRED"
+
+    async def test_oauth_login_also_gets_restricted_session_for_forced_change(
+        self, initialized_client, monkeypatch
+    ):
+        admin = await _admin_token(initialized_client)
+        user = await _create_user(initialized_client, admin)
+        provider = await _provider()
+        await OAuthAccount.create(
+            provider_id=provider.id, subject="subject-forced", user_id=user["id"]
+        )
+        reset = await initialized_client.post(
+            f"/admin/users/{user['id']}/reset-password",
+            json={"password": FORCED_PASSWORD, "force_change": True},
+            headers=_auth(admin),
+        )
+        assert reset.status_code == 200, reset.text
+        await _set_db_config("oauth_login_enabled", 1)
+        userinfo = {"sub": "subject-forced", "email": "alice@example.com"}
+        state = await _begin_oauth(
+            initialized_client, monkeypatch, userinfo, mode="login"
+        )
+        _patch_userinfo(monkeypatch, userinfo)
+        response = await _callback(initialized_client, state)
+        ticket = _redirect_params(response)["ticket"]
+        exchange = await initialized_client.post(
+            "/auth/oauth/exchange", json={"ticket": ticket}
+        )
+        assert exchange.status_code == 200, exchange.text
+        detail = exchange.json()["detail"]
+        assert detail["user"]["must_change_password"] is True
+        assert detail["user"]["has_password"] is True
+        blocked = await initialized_client.post(
+            "/share/text/",
+            data={"text": "hello", "expire_value": "1", "expire_style": "day"},
+            headers=_auth(detail["token"]),
+        )
+        assert blocked.status_code == 403, blocked.text
+        assert blocked.json()["detail"]["code"] == "PASSWORD_SETUP_REQUIRED"

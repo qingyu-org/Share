@@ -1,5 +1,5 @@
 """Migration runner coverage: discovery order, registration, idempotency,
-and failure propagation. Runs the REAL migrations (001-010) against an
+and failure propagation. Runs the REAL migrations (001-012) against an
 in-memory database — the same code path a deployment upgrade takes.
 """
 import pytest
@@ -8,7 +8,7 @@ from tortoise import Tortoise
 from core.database import execute_migrations
 from tests.helpers import MEMORY_DB_CONFIG, close_db
 
-EXPECTED = [f"migrations_{i:03d}.py" for i in range(1, 12)]
+EXPECTED = [f"migrations_{i:03d}.py" for i in range(1, 13)]
 
 
 @pytest.fixture
@@ -60,15 +60,20 @@ class TestMigrationRunner:
         """部分已登记（模拟中途升级）：只执行缺口，顺序保持。"""
         conn = Tortoise.get_connection("default")
         await conn.execute_query("DELETE FROM migrates")
-        # 预登记 008/009/010（模拟已执行过末尾迁移的库），验证 runner 只跑缺口
-        # 001-007 且跳过已登记的 008/009/010（跳过语义 = 不再执行其 DDL）
-        for name in EXPECTED[-3:]:
+        # 预登记 009-012（模拟已执行过末尾迁移的库），验证 runner 只跑缺口
+        # 001-008 且跳过已登记的 009-012（跳过语义 = 不再执行其 DDL）
+        for name in [
+            "migrations_009.py",
+            "migrations_010.py",
+            "migrations_011.py",
+            "migrations_012.py",
+        ]:
             await conn.execute_query(
                 "INSERT INTO migrates (migration_file) VALUES (?)", [name]
             )
         await execute_migrations()
         registered = await _registered()
-        # 预登记的 006/007/008 占据登记序前列——断言用集合：全部登记、无重复
+        # 预登记的迁移占据登记序前列——断言用集合：全部登记、无重复
         assert sorted(registered) == sorted(EXPECTED)
         assert len(registered) == len(EXPECTED)
         tables = {
@@ -114,6 +119,13 @@ class TestMigrationRunner:
             "download_bytes_limit",
             "storage_bytes_limit",
         } <= user_columns
+        reservation_columns = {
+            row["name"]
+            for row in await conn.execute_query_dict(
+                "PRAGMA table_info(storagereservation)"
+            )
+        }
+        assert "owner_id" in reservation_columns
 
     async def test_failure_propagates_and_halts(self, fresh_db, monkeypatch):
         """迁移执行失败必须向上抛（启动失败可见），不能静默吞掉。"""

@@ -32,7 +32,7 @@ docker run -d --restart unless-stopped \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
   --name filecodebox \
-  ghcr.io/qingyu-org/share:2.9.1 # x-release-please-version
+  ghcr.io/qingyu-org/share:2.10.0 # x-release-please-version
 ```
 
 访问 `http://localhost:12345`，完成首次初始化。生产环境建议固定版本号；`latest` 指向最新正式版。
@@ -49,7 +49,7 @@ FileCodeBox **没有内置默认账号或密码**，第一次启动后需要自�
 
 - 管理后台：`/console/`（旧入口 `/#/admin` 仍然兼容）
 - 普通用户：由管理员在「用户管理」中创建，或开放注册后自行注册
-- 忘记管理员密码没有内置找回：停止服务后删除 `data/filecodebox.db` 可重新初始化，但会丢失账号与分享记录
+- 忘记管理员密码：停止服务后在拥有数据目录权限的主机执行 `python -m apps.base.cli reset-admin-password`，按提示交互式输入新密码即可重置并轮换会话密钥，不会丢失账号、分享与配置；使用 Docker 时可执行 `docker compose stop file-code-box && docker compose run --rm --no-deps --entrypoint python file-code-box -m apps.base.cli reset-admin-password`
 - 升级前请备份整个 `data/` 目录
 
 ## 本地预览（不使用 Docker）

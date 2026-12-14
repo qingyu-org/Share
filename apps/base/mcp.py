@@ -128,7 +128,9 @@ async def _call_tool(request: Request, tool_name: str, arguments: dict) -> dict:
         guest_actor,
         password_setup_required,
         record_upload,
+        release_upload_quota,
         resolve_actor,
+        upload_storage_limit,
     )
 
     actor = await resolve_actor(request)
@@ -163,10 +165,18 @@ async def _call_tool(request: Request, tool_name: str, arguments: dict) -> dict:
         if expire_value < 1:
             raise ValueError("expire_value 必须大于 0")
         validate_expire_style(expire_style)
-        await enforce_upload_quota(actor, text_size)
-        code = await FileUploadService.create_text_share(
-            text, expire_value, expire_style, owner_id=actor.get("user_id")
-        )
+        reservation = await enforce_upload_quota(actor, text_size)
+        try:
+            code = await FileUploadService.create_text_share(
+                text,
+                expire_value,
+                expire_style,
+                owner_id=actor.get("user_id"),
+                storage_limit=upload_storage_limit(actor),
+            )
+        except Exception:
+            await release_upload_quota(reservation)
+            raise
         await record_upload(
             actor,
             request=request,
@@ -174,6 +184,7 @@ async def _call_tool(request: Request, tool_name: str, arguments: dict) -> dict:
             file_name="Text",
             size=text_size,
             file_type="text",
+            quota_reservation=reservation,
         )
         ip_limit["upload"].add_ip(ip)
         return _share_result(request, code, "Text")
@@ -200,14 +211,19 @@ async def _call_tool(request: Request, tool_name: str, arguments: dict) -> dict:
         if expire_value < 1:
             raise ValueError("expire_value 必须大于 0")
         validate_expire_style(expire_style)
-        await enforce_upload_quota(actor, size)
-        share = await FileUploadService.create_file_share(
-            upload,
-            size=size,
-            expire_value=expire_value,
-            expire_style=expire_style,
-            owner_id=actor.get("user_id"),
-        )
+        reservation = await enforce_upload_quota(actor, size)
+        try:
+            share = await FileUploadService.create_file_share(
+                upload,
+                size=size,
+                expire_value=expire_value,
+                expire_style=expire_style,
+                owner_id=actor.get("user_id"),
+                storage_limit=upload_storage_limit(actor),
+            )
+        except Exception:
+            await release_upload_quota(reservation)
+            raise
         await record_upload(
             actor,
             request=request,
@@ -215,6 +231,7 @@ async def _call_tool(request: Request, tool_name: str, arguments: dict) -> dict:
             file_name=share["name"],
             size=size,
             file_type="file",
+            quota_reservation=reservation,
         )
         ip_limit["upload"].add_ip(ip)
         return _share_result(request, share["code"], share["name"])

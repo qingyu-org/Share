@@ -74,6 +74,21 @@ class TestPresignProxyJourney:
             upload_id=init["upload_id"]
         ).exists()
 
+    async def test_proxy_rejects_small_size_mismatch(self, client):
+        init = await self._init(client, size=5, name="mismatch.bin")
+        response = await client.put(
+            init["upload_url"],
+            files={
+                "file": (
+                    "mismatch.bin",
+                    io.BytesIO(b"123456"),
+                    "application/octet-stream",
+                )
+            },
+        )
+        assert response.status_code == 400, response.text
+        assert "不符" in str(response.json()["detail"])
+
     async def test_size_limit_enforced_at_init(self, client):
         from apps.base.models import KeyValue
         from core.settings import settings

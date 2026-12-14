@@ -24,8 +24,8 @@ from apps.base.config import refresh_settings
 from core.logger import logger
 from core.settings import settings, data_root
 from core.storage import FileStorageInterface, StoredFile, storages
-from apps.base.services import stored_file_of
-from apps.base.local_share import is_local_ref
+from apps.base.services import delete_stored_object, stored_file_of
+from apps.base.local_share import should_skip_storage_delete
 from core.utils import get_now
 
 async def delete_expire_files():
@@ -41,16 +41,39 @@ async def delete_expire_files():
             await ip_limit["error"].remove_expired_ip()
             await ip_limit["metadata"].remove_expired_ip()
             await ip_limit["upload"].remove_expired_ip()
-            await StorageReservation.filter(expires_at__lte=await get_now()).delete()
+            now = await get_now()
+            # 过期预留清理：仍被分片/预签名会话引用的预留必须等对应清理任务
+            # 成功删除存储对象后再释放，否则重试期间会丢失容量占用记录。
+            expired_reservations = await StorageReservation.filter(
+                expires_at__lte=now
+            ).all()
+            for reservation in expired_reservations:
+                token = reservation.token or ""
+                if token.startswith("presign:"):
+                    if await PresignUploadSession.filter(
+                        upload_id=token.split(":", 1)[1]
+                    ).exists():
+                        continue
+                elif token.startswith("chunk:"):
+                    if await UploadChunk.filter(
+                        upload_id=token.split(":", 1)[1]
+                    ).exists():
+                        continue
+                await StorageReservation.filter(id=reservation.id).delete()
             expire_data = await FileCodes.filter(
-                Q(expired_at__lt=await get_now()) | Q(expired_count=0)
+                Q(expired_at__lt=now)
+                | Q(expired_count=0, expired_at__lte=now)
+                | Q(expired_count=0, expired_at__isnull=True)
             ).all()
             for exp in expire_data:
-                try:
-                    if not is_local_ref(exp):
-                        await file_storage.delete_file(stored_file_of(exp))
-                except Exception as e:
-                    logger.error(f"删除过期文件失败 code={exp.code}: {e}")
+                if not should_skip_storage_delete(exp):
+                    try:
+                        await delete_stored_object(file_storage, stored_file_of(exp))
+                    except Exception as e:
+                        # 存储删除失败时保留记录，记录仍处于过期不可访问状态，
+                        # 由本轮任务下次运行继续重试，避免远端对象成为孤儿。
+                        logger.error(f"删除过期文件失败 code={exp.code}: {e}")
+                        continue
                 try:
                     await exp.delete()
                 except Exception as e:
@@ -80,6 +103,21 @@ async def clean_incomplete_uploads():
                         _, _, _, _, save_path = await get_chunk_file_path_name(
                             session.file_name, session.upload_id
                         )
+                    # 合并成功但分享记录未创建/分享已删除时，最终文件也需一并
+                    # 清理；有分享记录时最终文件归分享所有，不能在这里删除。
+                    if not await FileCodes.filter(
+                        upload_id=session.upload_id
+                    ).exists():
+                        final_path = os.path.dirname(save_path) if save_path else ""
+                        final_name = os.path.basename(save_path) if save_path else ""
+                        if final_name:
+                            await delete_stored_object(
+                                file_storage,
+                                StoredFile(
+                                    file_path=final_path,
+                                    uuid_file_name=final_name,
+                                ),
+                            )
                     await file_storage.clean_chunks(session.upload_id, save_path)
                 except Exception as e:
                     logger.error(
@@ -150,22 +188,29 @@ async def clean_expired_presign_sessions():
             for session in expired_sessions:
                 if session.mode == "direct":
                     try:
-                        if await storage.file_exists(session.save_path):
-                            await storage.delete_file(
-                                StoredFile(
-                                    file_path=os.path.dirname(session.save_path),
-                                    uuid_file_name=os.path.basename(session.save_path),
-                                )
-                            )
+                        await delete_stored_object(
+                            storage,
+                            StoredFile(
+                                file_path=os.path.dirname(session.save_path),
+                                uuid_file_name=os.path.basename(session.save_path),
+                            ),
+                        )
                     except Exception as e:
                         logger.error(
                             "清理过期直传文件失败 "
                             f"upload_id={session.upload_id}: {e}"
                         )
-                await StorageReservation.filter(
-                    token=f"presign:{session.upload_id}"
-                ).delete()
-                await session.delete()
+                        # 删除失败保留会话与预留，下一轮继续重试。
+                        continue
+                try:
+                    await session.delete()
+                    await StorageReservation.filter(
+                        token=f"presign:{session.upload_id}"
+                    ).delete()
+                except Exception as e:
+                    logger.error(
+                        f"删除过期预签名会话失败 upload_id={session.upload_id}: {e}"
+                    )
         except Exception as e:
             logger.error(f"清理过期预签名会话异常: {e}")
         finally:

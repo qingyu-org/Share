@@ -104,6 +104,8 @@ class StorageReservation(models.Model):
     token = fields.CharField(max_length=64, unique=True, index=True)
     size = fields.BigIntField()
     expires_at = fields.DatetimeField(index=True)
+    # 登录用户的预留在站点总容量之外还要计入其个人存储上限。
+    owner_id = fields.IntField(null=True, index=True)
 
 
 # ============================================================================

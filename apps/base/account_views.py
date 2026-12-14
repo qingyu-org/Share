@@ -52,13 +52,18 @@ from apps.base.models import (
 )
 from apps.base.mailer import smtp_configured
 from apps.base.quota import owned_storage_queryset
-from apps.base.services import stored_file_of
-from apps.base.local_share import is_local_ref
+from apps.base.services import (
+    delete_stored_object,
+    is_upload_placeholder,
+    stored_file_of,
+)
+from apps.base.local_share import should_skip_storage_delete
 from core.response import APIResponse
 from core.settings import settings
 from core.storage import storages
 from core.utils import get_now, hash_password
 from apps.base.utils import ip_limit
+from core.logger import logger
 
 auth_api = APIRouter(prefix="/auth", tags=["认证"])
 user_api = APIRouter(prefix="/user", tags=["用户中心"])
@@ -711,7 +716,11 @@ async def list_my_files(
     page, size = _page(page, size)
     user: User | None = actor.get("user")
     user_id = ADMIN_USER_ID if user is None else user.id
-    query = FileCodes.filter(owner_id=user_id)
+    now = await get_now()
+    # 上传落盘期间的占位记录对用户不可见，避免被当成已过期分享展示/删除。
+    query = FileCodes.filter(owner_id=user_id).exclude(
+        Q(expired_count=0, expired_at__gt=now)
+    )
     keyword = keyword.strip()
     if keyword:
         query = query.filter(
@@ -719,7 +728,6 @@ async def list_my_files(
             | Q(prefix__icontains=keyword)
             | Q(suffix__icontains=keyword)
         )
-    now = await get_now()
     if status == "expired":
         query = query.filter(
             Q(expired_count=0) | Q(expired_at__lte=now, expired_count__lt=0)
@@ -751,12 +759,18 @@ async def delete_my_file(file_id: int, actor: dict = Depends(required_actor)):
     file_code = await FileCodes.filter(id=file_id, owner_id=user_id).first()
     if not file_code:
         raise HTTPException(404, "文件不存在或无权删除")
-    if not is_local_ref(file_code):
+    if is_upload_placeholder(file_code, await get_now()):
+        raise HTTPException(409, "文件正在上传中，暂时无法删除")
+    if not should_skip_storage_delete(file_code):
         try:
-            await storages[settings.file_storage]().delete_file(stored_file_of(file_code))
+            await delete_stored_object(
+                storages[settings.file_storage](), stored_file_of(file_code)
+            )
         except Exception:
-            # 存储删除失败不阻塞记录删除；过期任务会兜底。
-            pass
+            logger.warning(
+                "用户删除分享时存储删除失败 file_id=%s", file_id, exc_info=True
+            )
+            raise HTTPException(503, "存储文件删除失败，请稍后重试")
     await file_code.delete()
     await write_log(
         "file_delete",

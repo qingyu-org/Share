@@ -89,7 +89,9 @@ class FileService:
 
     async def _delete_file_code(self, file_code: FileCodes):
         if not should_skip_storage_delete(file_code):
-            await self.file_storage.delete_file(stored_file_of(file_code))
+            from apps.base.services import delete_stored_object
+
+            await delete_stored_object(self.file_storage, stored_file_of(file_code))
         await KeyValue.filter(key=self._file_metadata_key(file_code.id)).delete()
         await file_code.delete()
 

@@ -3,6 +3,8 @@
 Kept unittest-friendly (the legacy suite is unittest-based); pytest fixtures
 live in conftest.py and build on top of these helpers.
 """
+import copy
+
 from tortoise import Tortoise
 
 from core.settings import settings
@@ -44,7 +46,9 @@ async def init_memory_db():
     import apps.base.config as config_module
 
     config_module._config_cached_until = 0.0
-    await Tortoise.init(config=MEMORY_DB_CONFIG)
+    # Tortoise 在重复 init 时原地更新内部配置字典；传入全局 MEMORY_DB_CONFIG
+    # 的引用会被文件数据库测试污染，这里始终传入深拷贝以保持每例独立。
+    await Tortoise.init(config=copy.deepcopy(MEMORY_DB_CONFIG))
     await Tortoise.generate_schemas()
 
 

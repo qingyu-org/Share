@@ -32,7 +32,7 @@ docker run -d --restart unless-stopped \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
   --name filecodebox \
-  ghcr.io/qingyu-org/share:2.9.1 # x-release-please-version
+  ghcr.io/qingyu-org/share:2.10.0 # x-release-please-version
 ```
 
 Open `http://localhost:12345` and complete first-run setup. Pin a version in production; `latest` tracks the newest stable release.
@@ -49,7 +49,7 @@ Sign in with the admin account you set during setup (defaults to `admin`) and th
 
 - Admin console: `/console/` (the legacy `/#/admin` entry still works)
 - Regular users: create them under **Users**, or enable registration
-- There is no built-in password recovery: stop the service and delete `data/filecodebox.db` to re-initialize, which loses accounts and shares
+- Forgot the admin password: stop the service and run `python -m apps.base.cli reset-admin-password` on a host with access to the data directory, then enter the new password interactively. The reset rotates the session secret and keeps accounts, shares and configuration. With Docker: `docker compose stop file-code-box && docker compose run --rm --no-deps --entrypoint python file-code-box -m apps.base.cli reset-admin-password`
 - Back up the whole `data/` directory before upgrading
 
 ## Local preview (without Docker)

@@ -101,8 +101,29 @@ class FileStorageInterface:
         chunk_data: bytes,
         file_sha256,
     ) -> None:
-        """Verify a chunk against its recorded hash, then stripe it into the
-        whole-file digest. Raises the shared ValueError wording on mismatch."""
+        """Verify chunk length (when the record carries session metadata) and
+        hash, then stripe it into the whole-file digest. Raises the shared
+        ValueError wording on mismatch."""
+        declared_file_size = getattr(chunk_record, "file_size", None)
+        total_chunks = getattr(chunk_record, "total_chunks", None)
+        chunk_size = getattr(chunk_record, "chunk_size", None)
+        if (
+            isinstance(declared_file_size, int)
+            and isinstance(total_chunks, int)
+            and isinstance(chunk_size, int)
+            and total_chunks > 0
+            and chunk_size > 0
+        ):
+            last_index = total_chunks - 1
+            expected_size = (
+                chunk_size
+                if index < last_index
+                else declared_file_size - chunk_size * last_index
+            )
+            if expected_size >= 0 and len(chunk_data) != expected_size:
+                raise ValueError(
+                    f"分片{index}大小不匹配: 期望 {expected_size}, 实际 {len(chunk_data)}"
+                )
         current_hash = hashlib.sha256(chunk_data).hexdigest()
         if current_hash != chunk_record.chunk_hash:
             raise ValueError(

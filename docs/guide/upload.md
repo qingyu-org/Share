@@ -397,6 +397,9 @@ await fetch(`/chunk/upload/complete/${upload_id}`, {
 | `open_upload` | int | 1 | 是否开放上传（1=开放，0=关闭） |
 | `upload_size` | int | 10485760 | 最大上传大小（字节） |
 | `enable_chunk` | int | 0 | 是否启用分片上传（1=启用，0=禁用） |
+| `max_chunk_count` | int | 1000 | 单次分片上传最多分片数（0 表示不限制） |
+| `max_chunk_size` | int | 16777216 | 单个分片大小上限（字节，默认 16MB，0 表示不限制） |
+| `max_concurrent_chunk_uploads` | int | 4 | 全局活跃分片请求并发上限（0 表示不限制）；超过时返回 503，客户端可稍后继续上传 |
 | `upload_minute` | int | 1 | 上传频率限制时间窗口（分钟） |
 | `upload_count` | int | 10 | 时间窗口内最大上传次数 |
 | `expire_style` | list | ["day","hour","minute","forever","count"] | 允许的过期方式 |

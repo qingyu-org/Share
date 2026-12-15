@@ -300,9 +300,16 @@ def build_setup_page(error: str = "", form: dict | None = None) -> str:
       display: grid;
       place-items: center;
       padding: 14px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background: var(--bg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+      background:
+        radial-gradient(circle at 100% 0%, rgba(37, 99, 235, .08), transparent 32rem),
+        radial-gradient(circle at 0% 100%, rgba(24, 24, 27, .06), transparent 28rem),
+        var(--bg);
       color: var(--text);
+    }}
+    button:focus-visible, summary:focus-visible, .check:focus-within {{
+      outline: 2px solid #2563eb;
+      outline-offset: 2px;
     }}
     main {{
       width: min(100%, 1040px);
@@ -541,6 +548,44 @@ def build_setup_page(error: str = "", form: dict | None = None) -> str:
     }}
     .advanced[open] summary::after {{ content: "收起"; }}
     .advanced .panel-grid {{ padding-bottom: 14px; }}
+    @media (prefers-color-scheme: dark) {{
+      :root {{
+        color-scheme: dark;
+        --bg: #0b0b0d;
+        --panel: rgba(24, 24, 27, .82);
+        --panel-strong: rgba(24, 24, 27, .96);
+        --text: #f4f4f5;
+        --muted: #a1a1aa;
+        --line: rgba(39, 39, 42, .95);
+        --line-strong: #52525b;
+        --primary: #f4f4f5;
+        --primary-soft: #1b1b1f;
+        --danger-bg: #450a0a;
+        --danger: #fca5a5;
+      }}
+      body {{
+        background:
+          radial-gradient(circle at 100% 0%, rgba(96, 165, 250, .08), transparent 32rem),
+          radial-gradient(circle at 0% 100%, rgba(255, 255, 255, .03), transparent 28rem),
+          var(--bg);
+      }}
+      main {{ border-color: var(--line); background: rgba(15, 15, 18, .66); box-shadow: 0 22px 70px -34px rgba(0, 0, 0, .8); }}
+      .brand-mark {{ background: #f4f4f5; color: #18181b; box-shadow: 0 16px 34px -14px rgba(0, 0, 0, .65); }}
+      .panel-title {{ color: var(--text); }}
+      label {{ color: #d4d4d8; }}
+      input, select {{ background: #18181b; border-color: var(--line); }}
+      input:focus, select:focus {{ background: #1b1b1f; border-color: #71717a; box-shadow: 0 0 0 3px rgba(96, 165, 250, .18); }}
+      .panel, .check, .badge, .advanced {{ background: rgba(24, 24, 27, .68); }}
+      .check:hover {{ background: #1b1b1f; border-color: var(--line-strong); box-shadow: none; }}
+      .badge, .advanced summary {{ color: var(--muted); }}
+      button {{ background: var(--primary); color: #18181b; box-shadow: 0 16px 34px -14px rgba(0, 0, 0, .65); }}
+      button:hover {{ background: #ffffff; box-shadow: 0 16px 34px -14px rgba(0, 0, 0, .8); }}
+      button:focus-visible, summary:focus-visible, .check:focus-within {{ outline-color: #60a5fa; }}
+      .alert {{ border: 1px solid #7f1d1d; }}
+    }}
+    @media (prefers-reduced-motion: reduce) {{
+      *, *::before, *::after {{ animation-duration: .01ms !important; transition-duration: .01ms !important; }}
+    }}
     @media (max-width: 640px) {{
       body {{ padding: 10px; }}
       main {{ padding: 10px; }}
@@ -670,48 +715,72 @@ def build_setup_success_page() -> str:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="refresh" content="2;url=/console/">
+  <meta http-equiv="refresh" content="3;url=/console/">
   <title>初始化完成</title>
   <style>
+    :root { color-scheme: light dark; --bg: #f5f5f7; --panel: #ffffff; --text: #18181b; --muted: #71717a; --line: #e4e4e7; --accent: #18181b; --accent-text: #ffffff; --ok-bg: #ecfdf5; --ok: #047857; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #0b0b0d; --panel: #151518; --text: #f4f4f5; --muted: #a1a1aa; --line: #27272a; --accent: #f4f4f5; --accent-text: #18181b; --ok-bg: #052e16; --ok: #6ee7b7; }
+    }
+    * { box-sizing: border-box; }
     body {
       margin: 0;
       min-height: 100vh;
       display: grid;
       place-items: center;
       padding: 24px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background: #f6f8fb;
-      color: #172033;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      background:
+        radial-gradient(circle at 100% 0%, rgba(37, 99, 235, .08), transparent 32rem),
+        var(--bg);
+      color: var(--text);
     }
     main {
-      width: min(100%, 420px);
-      padding: 28px;
-      border: 1px solid #d9e1ec;
-      border-radius: 8px;
-      background: #fff;
+      width: min(100%, 440px);
+      padding: 32px 28px;
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      background: var(--panel);
       text-align: center;
-      box-shadow: 0 18px 50px rgba(23, 32, 51, .08);
+      box-shadow: 0 24px 70px -38px rgba(24, 24, 27, .4);
     }
-    h1 { margin: 0 0 10px; font-size: 24px; letter-spacing: 0; }
-    p { margin: 0 0 22px; color: #60708a; line-height: 1.65; }
+    .mark {
+      display: grid;
+      place-items: center;
+      width: 56px;
+      height: 56px;
+      margin: 0 auto 16px;
+      border-radius: 16px;
+      background: var(--ok-bg);
+      color: var(--ok);
+    }
+    .mark svg { width: 28px; height: 28px; }
+    h1 { margin: 0 0 8px; font-size: 24px; letter-spacing: -0.02em; }
+    p { margin: 0 0 22px; color: var(--muted); line-height: 1.65; font-size: 13.5px; }
     a {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       min-height: 42px;
-      padding: 0 18px;
-      border-radius: 6px;
-      background: #2563eb;
-      color: white;
+      padding: 0 20px;
+      border-radius: 10px;
+      background: var(--accent);
+      color: var(--accent-text);
       text-decoration: none;
       font-weight: 700;
+      font-size: 13.5px;
     }
+    a:hover { opacity: .9; }
+    a:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
   </style>
 </head>
 <body>
   <main>
+    <div class="mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg>
+    </div>
     <h1>初始化完成</h1>
-    <p>管理员密码已设置，请使用刚才的密码登录控制台。</p>
+    <p>管理员密码已设置，页面会自动跳转到控制台；也可以点击下方按钮立即进入。</p>
     <a href="/console/">进入控制台</a>
   </main>
 </body>

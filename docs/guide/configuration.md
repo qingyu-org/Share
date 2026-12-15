@@ -44,6 +44,10 @@ FileCodeBox 支持两种配置方式：
 | `open_upload` | int | `1` | 是否开启上传功能（1=开启，0=关闭） |
 | `upload_size` | int | `10485760` | 单文件最大上传大小（字节），默认 10MB |
 | `enable_chunk` | int | `0` | 是否启用分片上传（1=启用，0=禁用） |
+| `max_chunk_count` | int | `1000` | 单次分片上传最多分片数；0 表示不限制 |
+| `max_chunk_size` | int | `16777216` | 单个分片大小上限（字节，默认 16MB）；0 表示不限制 |
+| `max_concurrent_chunk_uploads` | int | `4` | 全局活跃分片请求并发上限；0 表示不限制 |
+| `mcp_max_body_size` | int | `16777216` | MCP 请求体上限（字节，默认 16MB）；0 表示不额外限制（仍受 `upload_size` 推导值与 64MB 硬上限约束） |
 | `allowed_file_types` | list | `["*"]` | 允许上传的扩展名；`*` 表示不限制 |
 
 ::: warning 注意

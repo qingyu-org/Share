@@ -398,6 +398,9 @@ When rate limit is exceeded, you need to wait for the time window to pass before
 | `open_upload` | int | 1 | Enable upload (1=enabled, 0=disabled) |
 | `upload_size` | int | 10485760 | Maximum upload size (bytes) |
 | `enable_chunk` | int | 0 | Enable chunked upload (1=enabled, 0=disabled) |
+| `max_chunk_count` | int | 1000 | Maximum chunks per upload session (0 = no limit) |
+| `max_chunk_size` | int | 16777216 | Maximum single chunk size in bytes (default 16MB, 0 = no limit) |
+| `max_concurrent_chunk_uploads` | int | 4 | Global concurrent chunk request limit (0 = no limit); excess requests return 503 and the client can resume later |
 | `upload_minute` | int | 1 | Upload rate limit time window (minutes) |
 | `upload_count` | int | 10 | Maximum uploads within time window |
 | `expire_style` | list | ["day","hour","minute","forever","count"] | Allowed expiration methods |

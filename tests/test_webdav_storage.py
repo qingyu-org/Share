@@ -218,6 +218,18 @@ class TestWebDAVChunkMerge:
             is False
         )
 
+    async def test_save_chunk_stream_writes_whole_chunk(self, dav_storage):
+        storage, _ = dav_storage
+        upload_id = "up-stream"
+        save_path = "share/data/2026/01/01/up-stream/merged.bin"
+        data = b"streamed-" * 1024
+        await storage.save_chunk_stream(
+            upload_id, 0, io.BytesIO(data), len(data), "ignored", save_path
+        )
+        assert await storage.file_exists(
+            f"share/data/2026/01/01/up-stream/chunks/{upload_id}/0.part"
+        ) is True
+
     async def test_merge_missing_chunk_raises(self, dav_storage):
         storage, _ = dav_storage
         save_path = "share/data/2026/01/01/up02/merged.bin"

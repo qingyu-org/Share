@@ -156,6 +156,26 @@ class FileStorageInterface:
         """
         raise NotImplementedError
 
+    async def save_chunk_stream(
+        self,
+        upload_id: str,
+        chunk_index: int,
+        stream: BinaryIO,
+        chunk_size: int,
+        chunk_hash: str,
+        save_path: str,
+    ):
+        """从二进制流保存分片；默认读取单个分片后委托给 save_chunk。
+
+        支持流式写入的后端（本地、WebDAV）应覆盖本方法，避免整片驻留内存。
+        """
+        data = stream.read(chunk_size + 1)
+        if len(data) != chunk_size:
+            raise ValueError(
+                f"分片{chunk_index}大小不符: 预期 {chunk_size} 字节，实际 {len(data)} 字节"
+            )
+        await self.save_chunk(upload_id, chunk_index, data, chunk_hash, save_path)
+
     async def merge_chunks(self, upload_id: str, total_chunks: int, chunk_size: int, save_path: str, chunk_records: dict) -> tuple[str, str]:
         """
         合并分片文件并返回文件路径和完整哈希值

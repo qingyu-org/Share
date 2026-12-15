@@ -1,6 +1,7 @@
 import hashlib
 from core.logger import logger
 import shutil
+import uuid
 from typing import BinaryIO, Optional
 
 import aiofiles
@@ -8,7 +9,7 @@ import asyncio
 from pathlib import Path
 from core.errors import StorageError
 from core.settings import data_root
-from core.utils import get_file_url, sanitize_filename
+from core.utils import chunk_byte_count, get_file_url, sanitize_filename
 
 from core.storage._base import (
     FileStorageInterface,
@@ -110,6 +111,55 @@ class SystemFileStorage(FileStorageInterface):
                 temp_path.unlink()
             raise e
 
+    def _save_chunk_stream_sync(self, stream: BinaryIO, temp_path: Path, expected_size: int) -> None:
+        total = 0
+        with open(temp_path, "wb") as out_file:
+            while True:
+                block = stream.read(self.chunk_size)
+                if not block:
+                    break
+                total += len(block)
+                if total > expected_size:
+                    raise ValueError(
+                        f"分片大小不符: 预期 {expected_size} 字节，实际超过预期"
+                    )
+                out_file.write(block)
+        if total != expected_size:
+            raise ValueError(
+                f"分片大小不符: 预期 {expected_size} 字节，实际 {total} 字节"
+            )
+
+    async def save_chunk_stream(
+        self,
+        upload_id: str,
+        chunk_index: int,
+        stream: BinaryIO,
+        chunk_size: int,
+        chunk_hash: str,
+        save_path: str,
+    ):
+        """流式写入分片临时文件并原子重命名，避免整片加载到内存。"""
+        self._resolve_safe_path(save_path)
+        chunk_path = self._resolve_safe_path(
+            str(Path(save_path).parent / "chunks" / upload_id / f"{chunk_index}.part")
+        )
+        chunk_path.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = chunk_path.with_name(
+            f"{chunk_index}.{uuid.uuid4().hex}.tmp"
+        )
+        try:
+            await asyncio.to_thread(
+                self._save_chunk_stream_sync, stream, temp_path, int(chunk_size)
+            )
+            temp_path.replace(chunk_path)
+        except Exception:
+            if temp_path.exists():
+                try:
+                    temp_path.unlink()
+                except OSError:
+                    pass
+            raise
+
     async def merge_chunks(self, upload_id: str, total_chunks: int, chunk_size: int, save_path: str, chunk_records: dict) -> tuple[str, str]:
         """
         合并本地文件系统的分片文件并返回文件路径和完整哈希值
@@ -124,8 +174,9 @@ class SystemFileStorage(FileStorageInterface):
             str(Path(save_path).parent / "chunks" / upload_id)
         )
         file_sha256 = hashlib.sha256()
-        
-        # 使用临时文件写入，确保原子性
+        buffer_size = self.chunk_size
+
+        # 使用临时文件写入，确保原子性；按块读取并校验，单片不整块驻留内存。
         temp_output = output_path.with_suffix('.merging')
         try:
             async with aiofiles.open(temp_output, "wb") as out_file:
@@ -135,10 +186,30 @@ class SystemFileStorage(FileStorageInterface):
                     chunk_path = chunk_base_dir / f"{i}.part"
                     if not chunk_path.exists():
                         raise ValueError(f"分片{i}文件不存在")
+                    expected_size = chunk_byte_count(
+                        chunk_record.file_size, chunk_record.chunk_size, i
+                    )
+                    chunk_hasher = hashlib.sha256()
+                    chunk_bytes = 0
                     async with aiofiles.open(chunk_path, "rb") as in_file:
-                        chunk_data = await in_file.read()
-                        self._verify_and_hash_chunk(i, chunk_record, chunk_data, file_sha256)
-                        await out_file.write(chunk_data)
+                        while True:
+                            block = await in_file.read(buffer_size)
+                            if not block:
+                                break
+                            chunk_bytes += len(block)
+                            chunk_hasher.update(block)
+                            file_sha256.update(block)
+                            if chunk_bytes <= expected_size:
+                                await out_file.write(block)
+                    actual_hash = chunk_hasher.hexdigest()
+                    if actual_hash != chunk_record.chunk_hash:
+                        raise ValueError(
+                            f"分片{i}哈希不匹配: 期望 {chunk_record.chunk_hash}, 实际 {actual_hash}"
+                        )
+                    if chunk_bytes != expected_size:
+                        raise ValueError(
+                            f"分片{i}大小不符: 期望 {expected_size}, 实际 {chunk_bytes}"
+                        )
             # 原子重命名
             temp_output.rename(output_path)
         except Exception as e:

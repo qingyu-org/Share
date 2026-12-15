@@ -47,6 +47,10 @@ AUTH_SETTING_KEYS = {
     "public_url",
     "page_explain",
     "upload_size",
+    "max_chunk_count",
+    "max_chunk_size",
+    "max_concurrent_chunk_uploads",
+    "mcp_max_body_size",
     "storage_limit",
     "allowed_file_types",
     "expire_style",
@@ -121,6 +125,10 @@ INT_SETTING_KEYS = {
     "default_storage_bytes_limit",
     "max_expire_count",
     "upload_size",
+    "max_chunk_count",
+    "max_chunk_size",
+    "max_concurrent_chunk_uploads",
+    "mcp_max_body_size",
     "storage_limit",
     "enable_chunk",
     "log_retention_days",
@@ -840,6 +848,10 @@ def _coerce_auth_settings(values: dict[str, Any]) -> dict[str, Any]:
         "email_code_cooldown_seconds": (0, 3600),
         "email_code_daily_limit": (1, 1000),
         "max_expire_count": (1, 100000),
+        "max_chunk_count": (0, 100000),
+        "max_chunk_size": (0, 1024 * 1024 * 1024),
+        "max_concurrent_chunk_uploads": (0, 256),
+        "mcp_max_body_size": (0, 64 * 1024 * 1024),
     }
     for key, (low, high) in checks.items():
         if key in next_values and not low <= next_values[key] <= high:

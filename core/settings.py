@@ -66,7 +66,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # “登录后上传 / 游客可下载”的常用策略）。
     "download_require_login": 0,
     "mcp_require_token": 0,
+    # MCP 请求体（Base64 JSON）上限；0 表示不额外限制，仍受 upload_size
+    # 换算出的上限与 64MB 硬上限约束。默认 16MB 防止单次请求占用过多内存。
+    "mcp_max_body_size": 16 * 1024 * 1024,
     "upload_size": 1024 * 1024 * 10,
+    # 分片上传上限：单次会话最多分片数 + 单片字节上限 + 全局并发请求数。
+    # 前两者防止客户端用极小分片刷出海量分片文件/记录或提交超大分片，
+    # 并发数限制同一时刻驻留内存的分片数量（本地/WebDAV 流式写入时为缓冲，
+    # 其他后端为单分片临时数据）。0 表示不限制。
+    "max_chunk_count": 1000,
+    "max_chunk_size": 16 * 1024 * 1024,
+    "max_concurrent_chunk_uploads": 4,
     "allowed_file_types": ["*"],
     "expire_style": ["day", "hour", "minute", "forever", "count"],
     "code_generate_type": "secret",

@@ -243,6 +243,41 @@ class WebDAVFileStorage(FileStorageInterface):
                         detail=f"分片上传失败: {content[:200]}"
                     )
 
+    async def save_chunk_stream(
+        self,
+        upload_id: str,
+        chunk_index: int,
+        stream: BinaryIO,
+        chunk_size: int,
+        chunk_hash: str,
+        save_path: str,
+    ):
+        """流式上传分片到 WebDAV，避免将整个分片读入内存。"""
+        chunk_dir = str(Path(save_path).parent / "chunks" / upload_id)
+        chunk_path = f"{chunk_dir}/{chunk_index}.part"
+        await self._mkdir_p(chunk_dir)
+        chunk_url = self._build_url(chunk_path)
+
+        async def file_sender():
+            block_size = 256 * 1024
+            while True:
+                block = await asyncio.to_thread(stream.read, block_size)
+                if not block:
+                    break
+                yield block
+
+        try:
+            async with aiohttp.ClientSession(headers=self.auth_headers) as session:
+                async with session.put(chunk_url, data=file_sender()) as resp:
+                    if resp.status not in (200, 201, 204):
+                        content = await resp.text()
+                        raise StorageError(
+                            status_code=resp.status,
+                            detail=f"分片上传失败: {content[:200]}",
+                        )
+        except aiohttp.ClientError as e:
+            raise StorageError(status_code=503, detail=f"WebDAV连接异常: {str(e)}")
+
     async def merge_chunks(self, upload_id: str, total_chunks: int, chunk_size: int, save_path: str, chunk_records: dict) -> tuple[str, str]:
         """
         合并 WebDAV 上的分片文件

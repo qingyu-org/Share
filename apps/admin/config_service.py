@@ -52,6 +52,10 @@ class ConfigService:
         "upload_count",
         "upload_minute",
         "upload_size",
+        "max_chunk_count",
+        "max_chunk_size",
+        "max_concurrent_chunk_uploads",
+        "mcp_max_body_size",
         "webdav_proxy",
         # 账户 / 认证 / 配额 / SMTP / ip2region 开关
         "register_enabled",
@@ -173,6 +177,26 @@ class ConfigService:
             raise HTTPException(
                 status_code=400,
                 detail="max_expire_count 必须大于 0",
+            )
+        if int(next_config.get("max_chunk_count", 1000) or 0) < 0:
+            raise HTTPException(
+                status_code=400,
+                detail="max_chunk_count 不能小于 0",
+            )
+        if int(next_config.get("max_chunk_size", 0) or 0) < 0:
+            raise HTTPException(
+                status_code=400,
+                detail="max_chunk_size 不能小于 0",
+            )
+        if int(next_config.get("max_concurrent_chunk_uploads", 4) or 0) < 0:
+            raise HTTPException(
+                status_code=400,
+                detail="max_concurrent_chunk_uploads 不能小于 0",
+            )
+        if int(next_config.get("mcp_max_body_size", 16 * 1024 * 1024) or 0) < 0:
+            raise HTTPException(
+                status_code=400,
+                detail="mcp_max_body_size 不能小于 0",
             )
         for key in (
             "default_download_bytes_limit",

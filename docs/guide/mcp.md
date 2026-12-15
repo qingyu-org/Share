@@ -21,4 +21,4 @@ FileCodeBox 提供 **Model Context Protocol (MCP)** 接口，支持通过 Stream
 
 ## 安全与限制
 
-MCP 上传遵循 FileCodeBox 的游客上传开关、管理员 Token 校验、上传大小限制、文件类型校验及上传频率限制。仅向可信任的 AI 客户端提供服务地址；使用公网部署时请配置 HTTPS 并妥善保管管理员 Token。
+MCP 上传遵循 FileCodeBox 的游客上传开关、管理员 Token 校验、上传大小限制、文件类型校验及上传频率限制。请求体默认上限为 16MB（`mcp_max_body_size` 可调，0 表示不额外限制，但仍受 `upload_size` 推导值与 64MB 硬上限约束）。仅向可信任的 AI 客户端提供服务地址；使用公网部署时请配置 HTTPS 并妥善保管管理员 Token。

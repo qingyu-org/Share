@@ -62,6 +62,9 @@ async def _read_limited_body(request: Request) -> bytes:
         MAX_MCP_BODY_BYTES,
         max(1024 * 1024, int(settings.upload_size * 4 / 3) + 256 * 1024),
     )
+    configured_max = int(getattr(settings, "mcp_max_body_size", 0) or 0)
+    if configured_max > 0:
+        max_size = min(max_size, configured_max)
     declared_size = request.headers.get("content-length")
     if declared_size:
         try:

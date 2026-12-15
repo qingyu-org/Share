@@ -21,4 +21,4 @@ For a local instance, use `http://localhost:12345/mcp`. If the administrator dis
 
 ## Security and limits
 
-MCP uploads follow FileCodeBox's guest-upload switch, admin-token validation, upload-size and file-type limits, and upload rate limits. Expose the endpoint only to trusted AI clients. Use HTTPS for public deployments and keep the admin token secure.
+MCP uploads follow FileCodeBox's guest-upload switch, admin-token validation, upload-size and file-type limits, and upload rate limits. The request body is capped at 16MB by default (`mcp_max_body_size`; 0 removes this extra cap, while the `upload_size`-derived value and 64MB hard ceiling still apply). Expose the endpoint only to trusted AI clients. Use HTTPS for public deployments and keep the admin token secure.

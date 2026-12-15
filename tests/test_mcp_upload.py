@@ -72,6 +72,25 @@ async def test_mcp_token_can_be_required(initialized_client):
 
 
 @pytest.mark.asyncio
+async def test_mcp_request_body_limit_is_configurable(initialized_client):
+    from core.settings import settings
+
+    record = await KeyValue.filter(key="settings").first()
+    config = dict(record.value)
+    config["mcp_max_body_size"] = 64
+    record.value = config
+    await record.save()
+    settings.user_config = config
+
+    response = await initialized_client.post(
+        "/mcp",
+        content=b'{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"pad":"' + b"x" * 200 + b'"}}',
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 413, response.text
+
+
+@pytest.mark.asyncio
 async def test_disabled_admin_token_cannot_use_mcp(initialized_client):
     """被禁用的管理员，旧 JWT 不能继续通过 MCP 上传。"""
     from core.settings import settings

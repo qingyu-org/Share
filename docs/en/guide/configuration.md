@@ -44,6 +44,10 @@ On first startup, the system uses default configuration from `core/settings.py`.
 | `open_upload` | int | `1` | Enable upload functionality (1=enabled, 0=disabled) |
 | `upload_size` | int | `10485760` | Maximum single file upload size (bytes), default 10MB |
 | `enable_chunk` | int | `0` | Enable chunked upload (1=enabled, 0=disabled) |
+| `max_chunk_count` | int | `1000` | Maximum chunks per upload session; 0 means no limit |
+| `max_chunk_size` | int | `16777216` | Maximum single chunk size (bytes, default 16MB); 0 means no limit |
+| `max_concurrent_chunk_uploads` | int | `4` | Global concurrent chunk request limit; 0 means no limit |
+| `mcp_max_body_size` | int | `16777216` | MCP request body cap (bytes, default 16MB); 0 means no extra cap beyond the `upload_size`-derived value and 64MB hard ceiling |
 | `allowed_file_types` | list | `["*"]` | Allowed extensions; `*` allows every file type |
 
 ::: warning Note

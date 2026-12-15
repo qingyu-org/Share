@@ -24,6 +24,12 @@ const state = {
   uploadTab: 'file',
   shareConfig: null,
   uploadTask: null,
+  localPath: '',
+  nextRoute: '',
+  loginNotice: '',
+  loginNoticeInfo: false,
+  lastScrollKey: '',
+  authChecked: false,
 };
 
 const ICONS = {
@@ -57,6 +63,9 @@ const ICONS = {
   gauge: '<path d="M3 17a9 9 0 1 1 18 0"/><path d="m12 17 4-5"/><circle cx="12" cy="17" r="1"/>',
   wifi: '<path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8.5 16a5 5 0 0 1 7 0"/><path d="M2 9a15 15 0 0 1 20 0"/><circle cx="12" cy="19.5" r="1"/>',
   dot: '<circle cx="12" cy="12" r="3"/>',
+  drive: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 15h.01M11 15h6"/><path d="M7 9h10"/>',
+  file: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6"/>',
+  arrowUp: '<path d="m18 15-6-6-6 6"/>',
 };
 
 function icon(name, size) {
@@ -155,7 +164,7 @@ class ApiError extends Error {
 }
 
 async function api(path, options = {}) {
-  const { method = 'GET', body, headers = {}, signal } = options;
+  const { method = 'GET', body, headers = {}, signal, skipAuthRedirect = false } = options;
   // 会话 Cookie 由浏览器自动携带（同源 fetch 默认 credentials: same-origin）。
   const init = { method, headers: { ...headers } };
   if (signal) init.signal = signal;
@@ -200,10 +209,18 @@ async function api(path, options = {}) {
       message = payload.message;
     }
     if (!message) message = `请求失败（HTTP ${response.status}）`;
-    if (response.status === 401) {
+    if (response.status === 401 && !skipAuthRedirect) {
       clearSession();
-      if (!['login', 'register', 'forgot', 'email-login', 'oauth'].includes(parseHash().path)) {
-        setTimeout(() => navigate('login'), 0);
+      const current = parseHash();
+      if (current.path && !AUTH_PAGE_PATHS.includes(current.path)) {
+        rememberNextRoute(currentRouteString());
+        state.loginNotice = '登录状态已失效，请重新登录';
+        state.loginNoticeInfo = false;
+        setTimeout(() => {
+          if (!AUTH_PAGE_PATHS.includes(parseHash().path)) {
+            navigate('login', { replace: true });
+          }
+        }, 0);
       }
     }
     throw new ApiError(message, response.status, code, detail);
@@ -213,6 +230,7 @@ async function api(path, options = {}) {
 
 function clearSession() {
   state.me = null;
+  state.authChecked = true;
 }
 
 function toast(message, type = '') {
@@ -272,22 +290,96 @@ function handleActionError(error) {
 
 /* ------------------------------ 路由 ------------------------------ */
 
+const AUTH_PAGE_PATHS = ['login', 'register', 'forgot', 'email-login', 'oauth', 'setup-password'];
+const NEXT_ROUTE_KEY = 'fcb_console_next';
+
+function emptyParams() {
+  return new URLSearchParams();
+}
+
 function parseHash() {
-  const raw = (location.hash || '#/login').replace(/^#\/?/, '');
+  const rawHash = location.hash || '';
+  if (!rawHash || rawHash === '#' || rawHash === '#/') {
+    return { path: '', params: emptyParams() };
+  }
+  const raw = rawHash.replace(/^#\/?/, '');
   const [path, queryString] = raw.split('?');
+  const normalized = path.replace(/\/+$/, '');
   return {
-    path: (path || 'login').replace(/\/+$/, '') || 'login',
+    path: normalized,
     params: new URLSearchParams(queryString || ''),
   };
 }
 
-function navigate(path) {
+function currentRouteString() {
+  return parseHash().path;
+}
+
+function rememberNextRoute(path) {
+  state.nextRoute = path || '';
+  try {
+    if (state.nextRoute) sessionStorage.setItem(NEXT_ROUTE_KEY, state.nextRoute);
+    else sessionStorage.removeItem(NEXT_ROUTE_KEY);
+  } catch (error) { /* 隐私模式下无法使用存储时仅保留内存状态 */ }
+}
+
+function peekNextRoute() {
+  if (state.nextRoute) return state.nextRoute;
+  try {
+    return sessionStorage.getItem(NEXT_ROUTE_KEY) || '';
+  } catch (error) {
+    return '';
+  }
+}
+
+function navigate(path, options = {}) {
   const target = `#/${path}`;
   if (location.hash === target) {
     renderRoute();
-  } else {
-    location.hash = target;
+    return;
   }
+  if (options.replace) {
+    try {
+      history.replaceState(null, '', target);
+      renderRoute();
+      return;
+    } catch (error) { /* 回退到 hash 赋值 */ }
+  }
+  location.hash = target;
+}
+
+function defaultRouteFor(me) {
+  return me && me.is_admin ? 'admin/overview' : 'user/overview';
+}
+
+function navViews(mode) {
+  const sections = NAV[mode] || [];
+  return sections.flatMap((section) => section.items.map((item) => item[0]));
+}
+
+function isValidConsoleRoute(path, me) {
+  if (!path || typeof path !== 'string') return false;
+  const parts = path.split('/');
+  if (parts.length !== 2) return false;
+  const [mode, view] = parts;
+  if (!['user', 'admin'].includes(mode)) return false;
+  if (mode === 'admin' && !(me && me.is_admin)) return false;
+  return navViews(mode).includes(view);
+}
+
+function consumeNextRoute(me) {
+  const next = peekNextRoute();
+  rememberNextRoute('');
+  if (next && isValidConsoleRoute(next, me)) return next;
+  return defaultRouteFor(me);
+}
+
+function redirectToLogin(notice, info = false, nextPath = '') {
+  state.me = null;
+  state.loginNotice = notice || '';
+  state.loginNoticeInfo = !!info;
+  if (nextPath) rememberNextRoute(nextPath);
+  navigate('login', { replace: true });
 }
 
 function goHome() {
@@ -309,6 +401,11 @@ function brandCopy(subtitle) {
   return `<div class="brand-copy"><strong>${e(site.name || '清羽中转')}</strong><span>${e(subtitle || site.description || '')}</span></div>`;
 }
 
+function setPageTitle(pageTitle) {
+  const site = (state.config && state.config.site && state.config.site.name) || '清羽中转';
+  document.title = pageTitle ? `${pageTitle} · ${site}` : `${site} · 控制台`;
+}
+
 function authHeader(title, subtitle) {
   return `
     <div class="auth-brand">${brandMark()}${brandCopy('控制台')}</div>
@@ -322,6 +419,7 @@ function alertBlock(message, info = false) {
 }
 
 function renderConfigError() {
+  setPageTitle('暂时无法连接');
   app.innerHTML = `
     <div class="auth-page">
       <div class="auth-card">
@@ -337,6 +435,18 @@ function renderLogin(params) {
   const auth = (state.config && state.config.auth) || {};
   const providers = (state.config && state.config.oauth_providers) || [];
   const oauthError = params.get('oauth_error') || '';
+  const paramNotice = params.get('notice') || '';
+  const notice = oauthError || paramNotice || state.loginNotice || '';
+  const noticeInfo = !oauthError && (!!paramNotice || state.loginNoticeInfo);
+  state.loginNotice = '';
+  state.loginNoticeInfo = false;
+  const passwordEnabled = auth.password_login_enabled !== false;
+  const emailLoginEnabled = auth.email_login_enabled !== false;
+  const loginSubtitle = passwordEnabled
+    ? (emailLoginEnabled ? '使用账号密码登录，或选择其他登录方式' : '使用用户名和密码登录，或选择其他登录方式')
+    : (providers.length && auth.oauth_login_enabled
+      ? '普通用户密码登录已关闭，请使用第三方账号，管理员仍可用密码登录'
+      : '普通用户密码登录已关闭，仅管理员可使用密码登录');
   const oauthList = providers.length && auth.oauth_login_enabled
     ? `<div class="auth-divider">或使用第三方账号</div><div class="oauth-list">${providers.map((provider) => `
         <button type="button" class="oauth-btn" data-action="oauth-start" data-slug="${e(provider.slug)}">
@@ -348,15 +458,17 @@ function renderLogin(params) {
   if (auth.email_code_login_enabled && auth.smtp_configured) links.push(`<a href="#/email-login">邮箱验证码登录</a>`);
   if (auth.smtp_configured) links.push(`<a href="#/forgot">忘记密码</a>`);
 
+  setPageTitle('登录');
   app.innerHTML = `
     <div class="auth-page">
       <div class="auth-card">
-        ${authHeader('登录控制台', '使用账号密码登录，或选择其他登录方式')}
-        ${alertBlock(oauthError)}
+        ${authHeader('登录控制台', loginSubtitle)}
+        ${alertBlock(notice, noticeInfo)}
+        ${!passwordEnabled ? `<div class="inline-note" style="margin-bottom:16px">普通用户的密码登录已被管理员关闭；管理员账号仍可在此登录。</div>` : ''}
         <form data-form="login" autocomplete="on">
           <div class="field">
-            <label for="login-account">用户名 / 邮箱</label>
-            <input class="input" id="login-account" name="account" autocomplete="username" placeholder="用户名、邮箱或管理员账号" required>
+            <label for="login-account">${emailLoginEnabled ? '用户名 / 邮箱' : '用户名'}</label>
+            <input class="input" id="login-account" name="account" autocomplete="username" placeholder="${emailLoginEnabled ? '用户名、邮箱或管理员账号' : '用户名或管理员账号'}" required>
           </div>
           <div class="field">
             <label for="login-password">密码</label>
@@ -411,6 +523,7 @@ function renderRegister() {
       <button class="btn btn-primary btn-block" type="submit">注册并登录</button>
     </form>` : `
     <div class="inline-note">当前仅支持 OAuth 第三方账号注册。请使用下方按钮完成注册并登录。</div>`;
+  setPageTitle('注册');
   app.innerHTML = `
     <div class="auth-page">
       <div class="auth-card">
@@ -429,6 +542,7 @@ function renderEmailLogin() {
     navigate('login');
     return;
   }
+  setPageTitle('邮箱验证码登录');
   app.innerHTML = `
     <div class="auth-page">
       <div class="auth-card">
@@ -458,6 +572,7 @@ function renderForgot() {
     navigate('login');
     return;
   }
+  setPageTitle('重置密码');
   app.innerHTML = `
     <div class="auth-page">
       <div class="auth-card">
@@ -494,6 +609,7 @@ function renderSetupPassword() {
   const subtitle = changing
     ? '管理员要求你在继续使用前修改临时密码'
     : '第三方账号注册成功。设置密码后，也可以使用用户名或邮箱登录';
+  setPageTitle(title);
   app.innerHTML = `
     <div class="auth-page">
       <div class="auth-card">
@@ -539,6 +655,7 @@ async function renderOAuth(params) {
   try {
     const detail = await api('/auth/oauth/exchange', { method: 'POST', body: { ticket }, auth: false });
     state.me = { user: detail.user, is_admin: detail.is_admin };
+    state.authChecked = true;
     history.replaceState(null, '', '#/login');
     if (detail.user && detail.user.must_change_password) {
       toast(
@@ -555,7 +672,7 @@ async function renderOAuth(params) {
       navigate('user/settings');
     } else {
       toast('登录成功', 'success');
-      navigate(detail.is_admin ? 'admin/overview' : 'user/overview');
+      navigate(consumeNextRoute(state.me));
     }
   } catch (error) {
     renderLogin(new URLSearchParams({ oauth_error: error.message }));
@@ -566,20 +683,36 @@ async function renderOAuth(params) {
 
 const NAV = {
   user: [
-    ['overview', '概览', 'home'],
-    ['upload', '上传', 'upload'],
-    ['files', '我的文件', 'folder'],
-    ['records', '上传 / 下载记录', 'list'],
-    ['settings', '账户设置', 'user'],
+    {
+      label: '我的账户',
+      items: [
+        ['overview', '概览', 'home'],
+        ['upload', '上传', 'upload'],
+        ['files', '我的文件', 'folder'],
+        ['records', '上传 / 下载记录', 'list'],
+        ['settings', '账户设置', 'user'],
+      ],
+    },
   ],
   admin: [
-    ['overview', '概览', 'home'],
-    ['users', '用户管理', 'users'],
-    ['files', '文件管理', 'folder'],
-    ['logs', '访问日志', 'list'],
-    ['settings', '认证与站点', 'shield'],
-    ['oauth', 'OAuth 服务商', 'globe'],
-    ['system', '系统与 IP 库', 'server'],
+    {
+      label: '运营',
+      items: [
+        ['overview', '概览', 'home'],
+        ['users', '用户管理', 'users'],
+        ['files', '文件管理', 'folder'],
+        ['local', '本地文件', 'drive'],
+        ['logs', '访问日志', 'list'],
+      ],
+    },
+    {
+      label: '配置',
+      items: [
+        ['settings', '认证与站点', 'shield'],
+        ['oauth', 'OAuth 服务商', 'globe'],
+        ['system', '系统与 IP 库', 'server'],
+      ],
+    },
   ],
 };
 
@@ -592,6 +725,7 @@ const TITLES = {
   'admin/overview': ['管理概览', '站点运行状态与今日数据'],
   'admin/users': ['用户管理', '账号、有效期与每日配额'],
   'admin/files': ['文件管理', '全站分享与归属追溯'],
+  'admin/local': ['本地文件', '浏览 data/local 目录并直接生成分享'],
   'admin/logs': ['访问日志', '上传、下载与登录审计（按保留期自动清理）'],
   'admin/settings': ['认证与站点', '登录方式、注册策略、SMTP 与配额默认值'],
   'admin/oauth': ['OAuth 服务商', '对接自有 SSO / OIDC 应用'],
@@ -601,36 +735,40 @@ const TITLES = {
 function shell(mode, view, content) {
   const me = state.me || { user: {}, is_admin: false };
   const user = me.user || {};
-  const site = (state.config && state.config.site) || { name: '清羽中转' };
-  const nav = NAV[mode] || NAV.user;
-  const [title, subtitle] = TITLES[`${mode}/${view}`] || ['控制台', ''];
+  const navSections = NAV[mode] || NAV.user;
+  const meta = TITLES[`${mode}/${view}`] || (view === '__not_found__' ? ['页面不存在', '没有找到这个控制台页面'] : ['控制台', '']);
+  const [title, subtitle] = meta;
   const initial = (user.username || '?').slice(0, 1).toUpperCase();
   const modeSwitch = me.is_admin ? `
-    <div class="mode-switch" role="tablist" aria-label="切换控制台">
-      <button type="button" class="${mode === 'admin' ? 'active' : ''}" data-mode="admin">${icon('shield')}管理</button>
-      <button type="button" class="${mode === 'user' ? 'active' : ''}" data-mode="user">${icon('user')}用户</button>
+    <div class="mode-switch" role="group" aria-label="切换控制台">
+      <button type="button" class="${mode === 'admin' ? 'active' : ''}" data-mode="admin" aria-pressed="${mode === 'admin'}">${icon('shield')}管理</button>
+      <button type="button" class="${mode === 'user' ? 'active' : ''}" data-mode="user" aria-pressed="${mode === 'user'}">${icon('user')}用户</button>
     </div>` : '';
-  const navHtml = nav.map(([key, label, iconName]) => `
-    <button type="button" class="${key === view ? 'active' : ''}" data-nav="${mode}/${key}">
-      ${icon(iconName)}<span>${label}</span>
-    </button>`).join('');
+  const navHtml = navSections.map((section) => `
+    <div class="nav-group">
+      <p class="nav-label">${e(section.label)}</p>
+      ${section.items.map(([key, label, iconName]) => `
+        <button type="button" class="${key === view ? 'active' : ''}" data-nav="${mode}/${key}"${key === view ? ' aria-current="page"' : ''}>
+          ${icon(iconName)}<span>${e(label)}</span>
+        </button>`).join('')}
+    </div>`).join('');
+  setPageTitle(title);
 
   return `
     <div class="app-shell">
       <div class="sidebar-overlay" data-action="close-sidebar" hidden></div>
-      <aside class="sidebar" id="sidebar">
+      <aside class="sidebar" id="sidebar" aria-label="${mode === 'admin' ? '管理控制台侧栏' : '用户控制台侧栏'}">
         <div class="sidebar-brand">
           ${brandMark(36)}
           ${brandCopy(mode === 'admin' ? '管理控制台' : '用户控制台')}
         </div>
         ${modeSwitch}
         <nav class="nav" aria-label="控制台导航">
-          <p class="nav-label">${mode === 'admin' ? '管理' : '我的账户'}</p>
           ${navHtml}
         </nav>
         <div class="sidebar-footer">
           <div class="sidebar-user">
-            <span class="avatar">${e(initial)}</span>
+            <span class="avatar" aria-hidden="true">${e(initial)}</span>
             <div><strong>${e(user.username || '未登录')}</strong><span>${mode === 'admin' ? '管理员' : (user.role === 'admin' ? '管理员' : '普通用户')}</span></div>
           </div>
           <div class="sidebar-actions">
@@ -641,14 +779,14 @@ function shell(mode, view, content) {
       </aside>
       <div class="main">
         <header class="topbar">
-          <button class="icon-btn menu-btn" type="button" data-action="open-sidebar" aria-label="打开菜单">${icon('menu')}</button>
+          <button class="icon-btn menu-btn" id="sidebar-toggle" type="button" data-action="open-sidebar" aria-label="打开菜单" aria-controls="sidebar" aria-expanded="false">${icon('menu')}</button>
           <div class="title-block">
-            <div class="breadcrumb">控制台 <span>/</span> ${mode === 'admin' ? '管理' : '用户'}</div>
+            <div class="breadcrumb">控制台 <span>/</span> ${mode === 'admin' ? '管理中心' : '用户中心'}</div>
             <h1>${e(title)}</h1>
             ${subtitle ? `<p>${e(subtitle)}</p>` : ''}
           </div>
           <div class="topbar-actions">
-            <button class="btn btn-sm hide-mobile" type="button" data-action="reload">${icon('refresh')}刷新</button>
+            <button class="btn btn-sm hide-mobile" type="button" data-action="reload" aria-label="刷新当前页面">${icon('refresh')}刷新</button>
           </div>
         </header>
         <main class="content" id="view-root">${content}</main>
@@ -661,11 +799,18 @@ function loadingBlock(label = '正在加载...') {
 }
 
 function errorBlock(error) {
-  return `<div class="card"><div class="card-body"><div class="empty"><strong>加载失败</strong>${e(errorMessage(error))}</div></div></div>`;
+  return `<div class="card"><div class="card-body"><div class="empty">
+    <span class="empty-mark" aria-hidden="true">${icon('x', 20)}</span>
+    <strong>加载失败</strong>
+    <span>${e(errorMessage(error))}</span>
+  </div></div></div>`;
 }
 
-function emptyBlock(title, hint = '') {
-  return `<div class="empty"><strong>${e(title)}</strong>${hint ? e(hint) : ''}</div>`;
+function emptyBlock(title, hint = '', iconName = 'folder') {
+  return `<div class="empty">
+    <span class="empty-mark" aria-hidden="true">${icon(iconName, 20)}</span>
+    <strong>${e(title)}</strong>${hint ? `<span>${e(hint)}</span>` : ''}
+  </div>`;
 }
 
 /* ------------------------------ 渲染入口 ------------------------------ */
@@ -688,7 +833,7 @@ async function boot() {
 function applySiteBranding() {
   const site = state.config && state.config.site;
   if (!site) return;
-  if (site.name) document.title = `${site.name} · 控制台`;
+  if (site.name) setPageTitle('');
   if (site.icon) {
     const link = document.querySelector('link[rel="icon"]');
     if (link) link.setAttribute('href', site.icon);
@@ -697,9 +842,11 @@ function applySiteBranding() {
 
 async function ensureMe() {
   if (state.me) return state.me;
+  if (state.authChecked) return null;
   try {
-    const me = await api('/auth/me');
+    const me = await api('/auth/me', { skipAuthRedirect: true });
     state.me = me;
+    state.authChecked = true;
     return me;
   } catch (error) {
     if (error.status === 401) clearSession();
@@ -707,7 +854,26 @@ async function ensureMe() {
   }
 }
 
+function renderNotFound(mode, path) {
+  state.mode = mode;
+  const target = `${mode}/overview`;
+  app.innerHTML = shell(mode, '__not_found__', `
+    <div class="card not-found-card">
+      <div class="empty">
+        <span class="empty-mark">${icon('search', 24)}</span>
+        <strong>页面不存在</strong>
+        <p>没有找到路由 <code>#/${e(path)}</code>，它可能已被移动或输入有误。</p>
+        <div class="toolbar" style="justify-content:center;margin:16px 0 0">
+          <button class="btn btn-primary" type="button" data-nav="${target}">${icon('home')}返回${mode === 'admin' ? '管理概览' : '概览'}</button>
+        </div>
+      </div>
+    </div>`);
+}
+
+let renderSeq = 0;
+
 async function renderRoute() {
+  const seq = ++renderSeq;
   const { path, params } = parseHash();
   if (path === 'oauth') {
     await renderOAuth(params);
@@ -722,19 +888,35 @@ async function renderRoute() {
         state.configError = error;
       }
     }
+    if (seq !== renderSeq) return;
     if (!state.config) {
       renderConfigError();
       return;
     }
   }
+  if (!path) {
+    const me = await ensureMe();
+    if (seq !== renderSeq) return;
+    if (!me) {
+      navigate('login', { replace: true });
+      return;
+    }
+    if (me.user && me.user.must_change_password) {
+      navigate('setup-password', { replace: true });
+      return;
+    }
+    navigate(consumeNextRoute(me), { replace: true });
+    return;
+  }
   if (path === 'setup-password') {
     const me = await ensureMe();
+    if (seq !== renderSeq) return;
     if (!me) {
-      renderLogin(new URLSearchParams({ oauth_error: '登录状态已失效，请重新登录' }));
+      redirectToLogin('请先登录后继续', true);
       return;
     }
     if (!me.user || !me.user.must_change_password) {
-      navigate(me.is_admin ? 'admin/overview' : 'user/overview');
+      navigate(consumeNextRoute(me), { replace: true });
       return;
     }
     renderSetupPassword();
@@ -743,52 +925,86 @@ async function renderRoute() {
   if (['login', 'register', 'forgot', 'email-login'].includes(path)) {
     // Cookie 有效时直接跳过登录页；未登录时 ensureMe 返回 null。
     const me = await ensureMe();
+    if (seq !== renderSeq) return;
     if (me) {
       if (me.user && me.user.must_change_password) {
-        navigate('setup-password');
+        navigate('setup-password', { replace: true });
         return;
       }
-      navigate(me.is_admin ? 'admin/overview' : 'user/overview');
+      navigate(consumeNextRoute(me), { replace: true });
       return;
     }
-  }
-  if (path === 'register') {
-    renderRegister();
-    return;
-  }
-  if (path === 'forgot') {
-    renderForgot();
-    return;
-  }
-  if (path === 'email-login') {
-    renderEmailLogin();
+    if (path === 'register') {
+      renderRegister();
+      return;
+    }
+    if (path === 'forgot') {
+      renderForgot();
+      return;
+    }
+    if (path === 'email-login') {
+      renderEmailLogin();
+      return;
+    }
+    renderLogin(params);
     return;
   }
   if (!state.me) {
     const me = await ensureMe();
+    if (seq !== renderSeq) return;
     if (!me) {
-      renderLogin(new URLSearchParams({ oauth_error: '登录状态已失效，请重新登录' }));
+      const hadNotice = !!state.loginNotice;
+      const notice = hadNotice ? state.loginNotice : '请先登录后继续';
+      redirectToLogin(notice, hadNotice ? state.loginNoticeInfo : true, currentRouteString());
       return;
     }
   }
-  let [mode, view] = path.split('/');
-  if (!['user', 'admin'].includes(mode)) {
-    mode = state.me.is_admin ? 'admin' : 'user';
-    view = 'overview';
+  if (state.me.user && state.me.user.must_change_password) {
+    navigate('setup-password', { replace: true });
+    return;
   }
-  view = view || 'overview';
+  const parts = path.split('/');
+  let [mode, view] = parts;
+  if (!['user', 'admin'].includes(mode)) {
+    renderNotFound(state.me.is_admin ? 'admin' : 'user', path);
+    return;
+  }
   if (mode === 'admin' && !state.me.is_admin) {
-    navigate('user/overview');
+    toast('当前账号没有管理员权限', 'error');
+    navigate('user/overview', { replace: true });
+    return;
+  }
+  if (parts.length === 1 || !view) {
+    navigate(`${mode}/overview`, { replace: true });
+    return;
+  }
+  if (parts.length > 2 || !navViews(mode).includes(view)) {
+    renderNotFound(mode, path);
     return;
   }
   state.mode = mode;
+  const routeKey = `${path}?${params.toString()}`;
+  const shouldScroll = state.lastScrollKey !== routeKey;
   app.innerHTML = shell(mode, view, loadingBlock());
   try {
     const content = await buildView(mode, view, params);
+    if (seq !== renderSeq) return;
     app.innerHTML = shell(mode, view, content);
     if (state.uploadTask) syncChunkPanel();
-    window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
+    if (shouldScroll) {
+      state.lastScrollKey = routeKey;
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+    }
   } catch (error) {
+    if (seq !== renderSeq) return;
+    if (error && error.status === 401) return;
+    if (error && error.code === 'PASSWORD_SETUP_REQUIRED') {
+      if (state.me && state.me.user) state.me.user.must_change_password = true;
+      navigate('setup-password', { replace: true });
+      return;
+    }
     app.innerHTML = shell(mode, view, errorBlock(error));
   }
 }
@@ -800,11 +1016,22 @@ async function buildView(mode, view, params) {
     if (view === 'files') return userFilesHtml(await fetchUserFiles());
     if (view === 'records') return userRecordsHtml(await fetchUserRecords());
     if (view === 'settings') return userSettingsHtml(await api('/user/oauth-accounts'));
-    return userOverviewHtml(await api('/user/overview'));
+    throw new Error(`未知页面：${view}`);
   }
   if (view === 'overview') return adminOverviewHtml(await api('/admin/console/overview'));
   if (view === 'users') return adminUsersHtml(await fetchAdminUsers());
   if (view === 'files') return adminFilesHtml(await fetchAdminFiles());
+  if (view === 'local') {
+    try {
+      return adminLocalFilesHtml(await fetchLocalFiles());
+    } catch (error) {
+      if (error && error.status === 404 && state.localPath) {
+        state.localPath = '';
+        return adminLocalFilesHtml(await fetchLocalFiles());
+      }
+      throw error;
+    }
+  }
   if (view === 'logs') return adminLogsHtml(await fetchAdminLogs());
   if (view === 'settings') return adminSettingsHtml(await api('/admin/auth-settings'));
   if (view === 'oauth') return adminOAuthHtml(await api('/admin/oauth-providers'));
@@ -815,7 +1042,7 @@ async function buildView(mode, view, params) {
     ]);
     return adminSystemHtml(overview, ip2region);
   }
-  return adminOverviewHtml(await api('/admin/console/overview'));
+  throw new Error(`未知页面：${view}`);
 }
 
 /* ------------------------------ 列表状态 ------------------------------ */
@@ -841,6 +1068,12 @@ async function fetchUserFiles() {
 async function fetchUserRecords() {
   const list = listState('user/records', { page: 1, size: 20, kind: 'upload' });
   return api(`/user/records?${queryString(list)}`);
+}
+
+async function fetchLocalFiles() {
+  const data = await api(`/admin/local/lists?${queryString({ path: state.localPath || '' })}`);
+  state.localPath = data.path || '';
+  return data;
 }
 
 async function fetchAdminUsers() {
@@ -972,17 +1205,17 @@ function userOverviewHtml(data) {
       </div>
 
       <div class="grid-3">
-        <div class="card"><div class="card-body">
+        <div class="card mini-stat"><div class="card-body">
           <div class="stat-label">${icon('folder')} 持有文件</div>
           <div class="stat-value">${Number(held.count || 0).toLocaleString('zh-CN')}</div>
           <div class="stat-sub">占用 ${fmtBytes(held.size)}</div>
         </div></div>
-        <div class="card"><div class="card-body">
+        <div class="card mini-stat"><div class="card-body">
           <div class="stat-label">${icon('clock')} 账号有效期</div>
           <div class="stat-value" style="font-size:18px">${e(expireText)}</div>
           <div class="stat-sub">${expired ? '续期后可继续上传' : '到期后需要续期'}</div>
         </div></div>
-        <div class="card"><div class="card-body">
+        <div class="card mini-stat"><div class="card-body">
           <div class="stat-label">${icon('download')} 分享被领取</div>
           <div class="stat-value">${Number(held.downloads || 0).toLocaleString('zh-CN')}</div>
           <div class="stat-sub">所有分享累计</div>
@@ -1052,7 +1285,7 @@ const EXPIRE_LABELS = {
   count: '次取件',
 };
 
-function expiryFields(config) {
+function expiryFields(config, idPrefix = 'share-expire') {
   const styles = Array.isArray(config.expire_style) && config.expire_style.length
     ? config.expire_style
     : ['day', 'hour', 'minute', 'forever', 'count'];
@@ -1065,12 +1298,12 @@ function expiryFields(config) {
   return `
     <div class="form-grid">
       <div class="field">
-        <label>有效期类型</label>
-        <select class="select" name="expire_style">${options}</select>
+        <label for="${e(idPrefix)}-style">有效期类型</label>
+        <select class="select" id="${e(idPrefix)}-style" name="expire_style">${options}</select>
       </div>
       <div class="field">
-        <label>有效期数值</label>
-        <input class="input" name="expire_value" type="number" min="1" value="1" data-count-max="${maxCount}">
+        <label for="${e(idPrefix)}-value">有效期数值</label>
+        <input class="input" id="${e(idPrefix)}-value" name="expire_value" type="number" min="1" value="1" data-count-max="${maxCount}">
         <p class="field-hint">选择「永久」时忽略此值 · ${e(maxHint)}${countHint ? ` · ${e(countHint)}` : ''}</p>
       </div>
     </div>`;
@@ -1595,23 +1828,29 @@ function userUploadHtml(config) {
   const textHint = maxBytes > 0 ? `最多 ${maxSize}（按 UTF-8 字节计）` : '按全局单文件上限计';
   const chunkEnabled = Number(config.enable_chunk) === 1;
   return `
-    <div class="card">
-      <div class="card-head"><div><h2>上传</h2><p>登录状态下上传会自动归属到你的账号，并计入每日额度</p></div>
+    <div class="card upload-card">
+      <div class="card-head"><div><h2>上传分享</h2><p>登录状态下上传会自动归属到你的账号，并计入每日额度</p></div>
         <span class="badge">单文件上限 ${e(maxSize)}</span></div>
       <div class="card-body">
-        <div class="toolbar">
-          <button class="btn btn-sm ${tab === 'file' ? 'btn-primary' : ''}" type="button" data-action="upload-tab" data-tab="file">${icon('upload')}文件</button>
-          <button class="btn btn-sm ${tab === 'text' ? 'btn-primary' : ''}" type="button" data-action="upload-tab" data-tab="text">${icon('edit')}文本</button>
+        <div class="segmented" role="tablist" aria-label="上传类型">
+          <button class="btn btn-sm ${tab === 'file' ? 'btn-primary' : ''}" type="button" role="tab" aria-selected="${tab === 'file'}" data-action="upload-tab" data-tab="file">${icon('upload')}文件</button>
+          <button class="btn btn-sm ${tab === 'text' ? 'btn-primary' : ''}" type="button" role="tab" aria-selected="${tab === 'text'}" data-action="upload-tab" data-tab="text">${icon('edit')}文本</button>
         </div>
         ${tab === 'file' ? `
-        <form data-form="upload-file" enctype="multipart/form-data">
-          <div class="field">
-            <label for="upload-file-input">选择文件</label>
-            <input class="input" id="upload-file-input" name="file" type="file" required>
+        <form data-form="upload-file" enctype="multipart/form-data" class="upload-form">
+          <div class="upload-drop">
+            <span class="upload-drop-icon" aria-hidden="true">${icon('upload', 24)}</span>
+            <div class="upload-drop-copy">
+              <label for="upload-file-input">选择要分享的文件</label>
+              <p class="field-hint">${chunkEnabled ? '已启用分片上传：支持进度显示、取消与网络中断后续传。' : '上传后会生成提取码，对方在站点首页输入即可取件。'}</p>
+            </div>
+            <input class="input file-input" id="upload-file-input" name="file" type="file" required aria-label="选择文件">
           </div>
-          ${chunkEnabled ? `<p class="field-hint" style="margin-bottom:14px">已启用分片上传：支持进度显示、取消与网络中断后续传。</p>` : ''}
-          ${expiryFields(config)}
-          <button class="btn btn-primary" type="submit">${icon('upload')}上传文件</button>
+          ${chunkEnabled ? `<p class="field-hint upload-chunk-hint">文件会按 5 MB 分片上传；大文件失败后可在下方面板继续上传。</p>` : ''}
+          <div class="upload-options">
+            ${expiryFields(config)}
+            <button class="btn btn-primary" type="submit">${icon('upload')}上传文件</button>
+          </div>
           ${chunkEnabled ? `
           <div class="upload-progress" id="chunk-upload-panel" hidden>
             <div class="quota-top"><span id="chunk-upload-status">准备上传...</span><span id="chunk-upload-percent">0%</span></div>
@@ -1623,31 +1862,37 @@ function userUploadHtml(config) {
             <div class="inline-note" id="chunk-upload-error" hidden></div>
           </div>` : ''}
         </form>` : `
-        <form data-form="upload-text">
+        <form data-form="upload-text" class="upload-form">
           <div class="field">
             <label for="upload-text-input">文本内容</label>
-            <textarea class="textarea" id="upload-text-input" name="text" rows="8" ${textLimit} required placeholder="粘贴要分享的文本，${e(textHint)}"></textarea>
+            <textarea class="textarea" id="upload-text-input" name="text" rows="9" ${textLimit} required placeholder="粘贴要分享的文本，${e(textHint)}"></textarea>
+            <p class="field-hint">${e(textHint)}；适合分享代码片段、链接或短消息。</p>
           </div>
-          ${expiryFields(config)}
-          <button class="btn btn-primary" type="submit">${icon('upload')}创建文本分享</button>
+          <div class="upload-options">
+            ${expiryFields(config)}
+            <button class="btn btn-primary" type="submit">${icon('upload')}创建文本分享</button>
+          </div>
         </form>`}
-        <div class="inline-note" style="margin-top:16px">
-          上传成功后会生成提取码。你可以把提取码发给对方，对方在首页输入即可取件。
+        <div class="inline-note upload-note">
+          ${icon('link')} 上传成功后会生成提取码与分享地址。你可以只发送提取码，对方在首页输入即可取件。
         </div>
       </div>
     </div>`;
 }
 
-function showShareResult(code, name) {
+function showShareResult(code, name, options = {}) {
   const shareUrl = `${location.origin}/#/?code=${encodeURIComponent(code)}`;
+  const title = options.title || '上传成功';
+  const hint = options.hint || '';
   openModal({
-    title: '上传成功',
+    title,
     body: `<div class="stack">
       <div><div class="cell-sub">文件 / 内容</div><div class="cell-main">${e(name || 'Text')}</div></div>
-      <div><div class="cell-sub">提取码</div><div style="font-size:28px;font-weight:700;letter-spacing:4px" class="mono">${e(code)}</div></div>
-      <div><div class="cell-sub">分享地址</div><div class="mono" style="word-break:break-all">${e(shareUrl)}</div></div>
+      <div class="share-code-box"><div class="cell-sub">提取码</div><div class="share-code mono">${e(code)}</div></div>
+      <div><div class="cell-sub">分享地址</div><div class="mono share-url">${e(shareUrl)}</div></div>
+      ${hint ? `<div class="inline-note">${e(hint)}</div>` : ''}
     </div>`,
-    footer: `<button class="btn" type="button" data-action="copy" data-value="${e(code)}">${icon('copy')}复制提取码</button><button class="btn btn-primary" type="button" data-close-modal>完成</button>`,
+    footer: `<button class="btn" type="button" data-action="copy" data-value="${e(shareUrl)}">${icon('copy')}复制链接</button><button class="btn btn-primary" type="button" data-action="copy" data-value="${e(code)}">${icon('copy')}复制提取码</button><button class="btn" type="button" data-close-modal>完成</button>`,
   });
 }
 
@@ -1658,8 +1903,8 @@ function userFilesHtml(data) {
       <div class="card-head"><div><h2>我的文件</h2><p>${data.total || 0} 个分享</p></div><button class="btn btn-sm" type="button" data-action="reload">${icon('refresh')}刷新</button></div>
       <div class="card-body" style="padding-bottom:0">
         <form class="toolbar" data-filter="user/files">
-          <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="搜索文件名 / 口令">
-          <select class="select" name="status">
+          <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="搜索文件名 / 口令" aria-label="搜索文件名或口令">
+          <select class="select" name="status" aria-label="按状态筛选">
             <option value="" ${!list.status ? 'selected' : ''}>全部状态</option>
             <option value="active" ${list.status === 'active' ? 'selected' : ''}>有效</option>
             <option value="expired" ${list.status === 'expired' ? 'selected' : ''}>已过期</option>
@@ -1679,7 +1924,7 @@ function userFilesHtml(data) {
           <td class="cell-sub">${fmtDateTime(row.created_at)}</td>
           <td><div class="actions">
             <button class="btn btn-sm" type="button" data-action="copy" data-value="${e(row.code)}">${icon('copy')}口令</button>
-            <button class="btn btn-sm btn-danger" type="button" data-action="delete-my-file" data-id="${row.id}" data-name="${e(row.name)}">${icon('trash')}</button>
+            <button class="btn btn-sm btn-danger" type="button" data-action="delete-my-file" data-id="${row.id}" data-name="${e(row.name)}" aria-label="删除 ${e(row.name)}" title="删除分享">${icon('trash')}</button>
           </div></td>
         </tr>`).join('') || `<tr><td colspan="8">${emptyBlock('还没有上传文件', '登录状态下在首页上传即可在这里看到')}</td></tr>`}</tbody>
       </table></div>
@@ -1826,13 +2071,13 @@ function adminUsersHtml(data) {
         <button class="btn btn-primary btn-sm" type="button" data-action="user-create">${icon('plus')}新建用户</button></div>
       <div class="card-body" style="padding-bottom:0">
         <form class="toolbar" data-filter="admin/users">
-          <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="用户名 / 邮箱">
-          <select class="select" name="status">
+          <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="用户名 / 邮箱" aria-label="搜索用户名或邮箱">
+          <select class="select" name="status" aria-label="按账号状态筛选">
             <option value="" ${!list.status ? 'selected' : ''}>全部状态</option>
             <option value="active" ${list.status === 'active' ? 'selected' : ''}>正常</option>
             <option value="disabled" ${list.status === 'disabled' ? 'selected' : ''}>禁用</option>
           </select>
-          <select class="select" name="role">
+          <select class="select" name="role" aria-label="按用户角色筛选">
             <option value="" ${!list.role ? 'selected' : ''}>全部角色</option>
             <option value="user" ${list.role === 'user' ? 'selected' : ''}>普通用户</option>
             <option value="admin" ${list.role === 'admin' ? 'selected' : ''}>管理员</option>
@@ -1857,8 +2102,8 @@ function adminUsersHtml(data) {
               <button class="btn btn-sm" type="button" data-action="user-renew" data-id="${user.id}" data-name="${e(user.username)}">续期</button>
               <button class="btn btn-sm" type="button" data-action="user-reset" data-id="${user.id}" data-name="${e(user.username)}">${icon('key')}密码</button>
               ${isLocked(user) ? `<button class="btn btn-sm" type="button" data-action="user-unlock" data-id="${user.id}" data-name="${e(user.username)}">${icon('check')}解锁</button>` : ''}
-              <button class="btn btn-sm" type="button" data-action="user-force-logout" data-id="${user.id}" data-name="${e(user.username)}">${icon('logout')}</button>
-              <button class="btn btn-sm btn-danger" type="button" data-action="user-delete" data-id="${user.id}" data-name="${e(user.username)}">${icon('trash')}</button>
+              <button class="btn btn-sm" type="button" data-action="user-force-logout" data-id="${user.id}" data-name="${e(user.username)}" aria-label="强制 ${e(user.username)} 下线" title="强制下线">${icon('logout')}</button>
+              <button class="btn btn-sm btn-danger" type="button" data-action="user-delete" data-id="${user.id}" data-name="${e(user.username)}" aria-label="删除用户 ${e(user.username)}" title="删除用户">${icon('trash')}</button>
             </div></td>
           </tr>`;
         }).join('') || `<tr><td colspan="8">${emptyBlock('暂无用户')}</td></tr>`}</tbody>
@@ -1879,8 +2124,8 @@ function adminFilesHtml(data) {
       <div class="card-head"><div><h2>全站文件</h2><p>共 ${data.total || 0} 条分享</p></div><button class="btn btn-sm" type="button" data-action="reload">${icon('refresh')}刷新</button></div>
       <div class="card-body" style="padding-bottom:0">
         <form class="toolbar" data-filter="admin/files">
-          <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="文件名 / 口令 / 用户">
-          <select class="select" name="status">
+          <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="文件名 / 口令 / 用户" aria-label="搜索文件名、口令或用户">
+          <select class="select" name="status" aria-label="按分享状态筛选">
             <option value="" ${!list.status ? 'selected' : ''}>全部状态</option>
             <option value="active" ${list.status === 'active' ? 'selected' : ''}>有效</option>
             <option value="expired" ${list.status === 'expired' ? 'selected' : ''}>已过期</option>
@@ -1901,11 +2146,76 @@ function adminFilesHtml(data) {
           <td class="cell-sub">${fmtDateTime(row.created_at)}</td>
           <td><div class="actions">
             <button class="btn btn-sm" type="button" data-action="copy" data-value="${e(row.code)}">${icon('copy')}口令</button>
-            <button class="btn btn-sm btn-danger" type="button" data-action="admin-file-delete" data-id="${row.id}" data-name="${e(row.name || row.code)}">${icon('trash')}</button>
+            <button class="btn btn-sm btn-danger" type="button" data-action="admin-file-delete" data-id="${row.id}" data-name="${e(row.name || row.code)}" aria-label="删除 ${e(row.name || row.code)}" title="删除分享">${icon('trash')}</button>
           </div></td>
         </tr>`).join('') || `<tr><td colspan="9">${emptyBlock('暂无文件')}</td></tr>`}</tbody>
       </table></div>
       ${pager(data, 'admin/files')}
+    </div>`;
+}
+
+function openLocalShareModal(path, name, size, config) {
+  openModal({
+    title: `生成分享 · ${name}`,
+    body: `<form data-form="local-share-form" data-path="${e(path)}" data-name="${e(name)}">
+      <div class="inline-note" style="margin-bottom:16px">
+        ${icon('drive')} 本地路径：<code>${e(path)}</code>${Number(size) > 0 ? ` · ${fmtBytes(size)}` : ''}
+      </div>
+      ${expiryFields(config, 'local-expire')}
+    </form>`,
+    footer: `<button class="btn" type="button" data-close-modal>取消</button><button class="btn btn-primary" type="button" data-action="submit-local-share">${icon('link')}生成分享</button>`,
+  });
+  bindFooterSubmit('submit-local-share');
+}
+
+function adminLocalFilesHtml(data) {
+  const items = data.items || [];
+  const currentPath = String(data.path || '');
+  const segments = currentPath.split('/').filter(Boolean);
+  let acc = '';
+  const crumbHtml = [
+    `<button type="button" class="crumb-link" data-action="local-open" data-path="">${icon('home')}根目录</button>`,
+    ...segments.map((segment) => {
+      acc = acc ? `${acc}/${segment}` : segment;
+      return `<span class="crumb-sep" aria-hidden="true">/</span><button type="button" class="crumb-link" data-action="local-open" data-path="${e(acc)}">${e(segment)}</button>`;
+    }),
+  ].join('');
+  return `
+    <div class="card">
+      <div class="card-head">
+        <div><h2>data/local 文件</h2><p>生成分享时只记录引用，不会复制或删除原始文件</p></div>
+        <div class="card-head-actions">
+          ${currentPath ? `<button class="btn btn-sm" type="button" data-action="local-open" data-path="${e(data.parent || '')}">${icon('arrowUp')}上级目录</button>` : ''}
+          <button class="btn btn-sm" type="button" data-action="reload">${icon('refresh')}刷新</button>
+        </div>
+      </div>
+      <div class="card-body" style="padding-bottom:0">
+        <nav class="crumbs" aria-label="当前目录">${crumbHtml}</nav>
+        ${data.truncated ? `<div class="inline-note" style="margin-bottom:14px">目录项超过上限，仅显示前 ${items.length} 项。</div>` : ''}
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>名称</th><th>类型</th><th>大小</th><th>修改时间</th><th></th></tr></thead>
+        <tbody>${items.map((row) => {
+          const isDir = row.type === 'dir';
+          const name = row.name || row.file || '';
+          const path = row.path || name;
+          return `<tr>
+            <td><div class="cell-main file-cell">
+              <span class="file-kind ${isDir ? 'is-dir' : ''}" aria-hidden="true">${icon(isDir ? 'folder' : 'file')}</span>
+              ${isDir ? `<button class="crumb-link" type="button" data-action="local-open" data-path="${e(path)}">${e(name)}</button>` : `<span>${e(name)}</span>`}
+            </div></td>
+            <td>${isDir ? badge('目录', '') : badge('文件', 'accent')}</td>
+            <td>${isDir ? '—' : fmtBytes(row.size)}</td>
+            <td class="cell-sub">${e(row.ctime ? fmtDateTime(row.ctime) : '—')}</td>
+            <td><div class="actions">
+              ${isDir
+                ? `<button class="btn btn-sm" type="button" data-action="local-open" data-path="${e(path)}">${icon('folder')}打开</button>`
+                : `<button class="btn btn-sm btn-primary" type="button" data-action="local-share" data-path="${e(path)}" data-name="${e(name)}" data-size="${Number(row.size || 0)}">${icon('link')}生成分享</button>
+                   <button class="btn btn-sm btn-danger" type="button" data-action="local-delete" data-path="${e(path)}" data-name="${e(name)}" aria-label="删除本地文件 ${e(name)}" title="删除本地文件">${icon('trash')}</button>`}
+            </div></td>
+          </tr>`;
+        }).join('') || `<tr><td colspan="5">${emptyBlock('目录为空', '把文件放进 data/local 后刷新即可在这里生成分享', 'drive')}</td></tr>`}</tbody>
+      </table></div>
     </div>`;
 }
 
@@ -1916,7 +2226,7 @@ function adminLogsHtml(data) {
       <div class="card-head"><div><h2>访问日志</h2><p>共 ${data.total || 0} 条 · 超过保留期自动清理</p></div></div>
       <div class="card-body" style="padding-bottom:0">
         <form class="toolbar" data-filter="admin/logs">
-          <select class="select" name="kind">
+          <select class="select" name="kind" aria-label="按日志类型筛选">
             <option value="" ${!list.kind ? 'selected' : ''}>全部类型</option>
             <option value="upload" ${list.kind === 'upload' ? 'selected' : ''}>上传</option>
             <option value="download" ${list.kind === 'download' ? 'selected' : ''}>下载</option>
@@ -1927,11 +2237,11 @@ function adminLogsHtml(data) {
             <option value="file_delete" ${list.kind === 'file_delete' ? 'selected' : ''}>删除文件</option>
             <option value="admin" ${list.kind === 'admin' ? 'selected' : ''}>管理操作</option>
           </select>
-          <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="用户 / 文件 / 口令">
-          <input class="input" name="ip" value="${e(list.ip || '')}" placeholder="IP">
-          <input class="input" name="region" value="${e(list.region || '')}" placeholder="归属地">
-          <input class="input" type="date" name="date_from" value="${e(list.date_from || '')}" title="开始日期">
-          <input class="input" type="date" name="date_to" value="${e(list.date_to || '')}" title="结束日期">
+          <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="用户 / 文件 / 口令" aria-label="搜索用户、文件或口令">
+          <input class="input" name="ip" value="${e(list.ip || '')}" placeholder="IP" aria-label="按 IP 筛选">
+          <input class="input" name="region" value="${e(list.region || '')}" placeholder="归属地" aria-label="按归属地筛选">
+          <input class="input" type="date" name="date_from" value="${e(list.date_from || '')}" title="开始日期" aria-label="开始日期">
+          <input class="input" type="date" name="date_to" value="${e(list.date_to || '')}" title="结束日期" aria-label="结束日期">
           <button class="btn" type="submit">${icon('search')}筛选</button>
         </form>
       </div>
@@ -1946,7 +2256,7 @@ function adminLogsHtml(data) {
 function switchRow(name, label, description, checked) {
   return `<div class="switch-row">
     <div class="switch-copy"><strong>${e(label)}</strong><span>${e(description)}</span></div>
-    <label class="switch"><input type="checkbox" name="${name}" ${checked ? 'checked' : ''}><i></i></label>
+    <label class="switch"><input type="checkbox" name="${name}" aria-label="${e(label)}" ${checked ? 'checked' : ''}><i></i></label>
   </div>`;
 }
 
@@ -1976,8 +2286,16 @@ function adminSettingsHtml(data) {
     return bytes > 0 ? Math.round((bytes / 1048576) * 10) / 10 : 0;
   };
   return `
-    <form data-form="auth-settings" class="stack">
-      <div class="card">
+    <nav class="section-nav" aria-label="设置分区">
+      <button type="button" data-action="scroll-to" data-target="settings-site">站点信息</button>
+      <button type="button" data-action="scroll-to" data-target="settings-access">准入与登录</button>
+      <button type="button" data-action="scroll-to" data-target="settings-storage">上传与存储</button>
+      <button type="button" data-action="scroll-to" data-target="settings-quota">用户与配额</button>
+      <button type="button" data-action="scroll-to" data-target="settings-smtp">SMTP 邮件</button>
+      <button type="button" data-action="scroll-to" data-target="settings-ip">ip2region</button>
+    </nav>
+    <form data-form="auth-settings" class="stack settings-form">
+      <div class="card settings-section" id="settings-site">
         <div class="card-head"><div><h2>站点信息</h2><p>显示在登录页、控制台与公开配置中</p></div></div>
         <div class="card-body">
           <div class="form-grid">
@@ -1990,7 +2308,7 @@ function adminSettingsHtml(data) {
         </div>
       </div>
 
-      <div class="card">
+      <div class="card settings-section" id="settings-access">
         <div class="card-head"><div><h2>准入与登录方式</h2><p>推荐组合：登录后上传、游客可下载</p></div></div>
         <div class="card-body">
           ${switchRow('open_upload', '允许游客上传', '关闭后必须登录才能上传（推荐关闭）', Number(values.open_upload) === 1)}
@@ -2007,15 +2325,19 @@ function adminSettingsHtml(data) {
         </div>
       </div>
 
-      <div class="card">
+      <div class="card settings-section" id="settings-storage">
         <div class="card-head"><div><h2>上传与存储</h2><p>全站生效；单用户配额不能突破这里的上限</p></div></div>
         <div class="card-body">
           <div class="form-grid">
             ${numberField('单文件大小上限（MB）', 'upload_size', bytesToMb(values.upload_size), '超过会被拒绝', 'min="1" step="1" data-unit="mb"')}
             ${numberField('站点存储总量上限（MB）', 'storage_limit', bytesToMb(values.storage_limit), '所有用户与游客共享；0 表示不限制', 'min="0" step="1" data-unit="mb"')}
+            ${numberField('单次上传最多分片数', 'max_chunk_count', values.max_chunk_count ?? 1000, '防止用极小分片刷出海量分片文件与记录；0 表示不限制', 'min="0" max="100000"')}
+            ${numberField('单个分片大小上限（MB）', 'max_chunk_size', bytesToMb(values.max_chunk_size), '限制单个分片请求占用的内存与磁盘；0 表示不限制；控制台按 5 MB 分片', 'min="0" step="1" data-unit="mb"')}
+            ${numberField('分片上传最大并发数', 'max_concurrent_chunk_uploads', values.max_concurrent_chunk_uploads ?? 4, '同时处理的活跃分片请求上限，防止并发分片占满内存；0 表示不限制；忙时客户端可稍后继续上传', 'min="0" max="256"')}
+            ${numberField('MCP 请求体上限（MB）', 'mcp_max_body_size', bytesToMb(values.mcp_max_body_size), 'MCP Base64 上传请求体上限；0 表示不额外限制（仍受 upload_size 与 64 MB 硬上限约束）', 'min="0" max="64" step="1" data-unit="mb"')}
             <div class="field full"><label for="setting-allowed_file_types">允许的文件类型</label><input class="input" id="setting-allowed_file_types" name="allowed_file_types" value="${e(listToText(values.allowed_file_types))}" placeholder="* 或 .zip, image/*"><p class="field-hint">逗号分隔，* 表示不限制</p></div>
           </div>
-          <label style="display:block;font-size:12.5px;font-weight:600;color:#3f3f46;margin:6px 0 0">允许的过期方式</label>
+          <label class="field-label">允许的过期方式</label>
           <div class="checks">${expireStyleChecks(values.expire_style)}</div>
           <div style="max-width:340px">
             ${numberField('次数式分享的取件上限', 'max_expire_count', values.max_expire_count ?? 1000, '选择「取件次数」时单次最多允许的次数，防止填超大值变相永久保存', 'min="1" max="100000"')}
@@ -2024,7 +2346,7 @@ function adminSettingsHtml(data) {
         </div>
       </div>
 
-      <div class="card">
+      <div class="card settings-section" id="settings-quota">
         <div class="card-head"><div><h2>用户与配额默认值</h2><p>这里是全局默认值，单个用户可在「用户管理 → 编辑」中覆盖；0 表示不限制</p></div></div>
         <div class="card-body">
           <div class="form-grid">
@@ -2045,7 +2367,7 @@ function adminSettingsHtml(data) {
         </div>
       </div>
 
-      <div class="card">
+      <div class="card settings-section" id="settings-smtp">
         <div class="card-head"><div><h2>SMTP 邮件</h2><p>用于注册验证码、验证码登录与密码重置</p></div>${data.smtp_configured ? badge('已配置', 'success') : badge('未配置', 'warning')}</div>
         <div class="card-body">
           ${switchRow('smtp_enabled', '启用 SMTP', '关闭后无法发送任何验证码邮件', Number(values.smtp_enabled) === 1)}
@@ -2063,13 +2385,13 @@ function adminSettingsHtml(data) {
           ${switchRow('smtp_use_tls', 'STARTTLS', '通常用于 587 端口', Number(values.smtp_use_tls) === 1)}
           ${switchRow('smtp_use_ssl', 'SSL 直连', '通常用于 465 端口；与 STARTTLS 二选一', Number(values.smtp_use_ssl) === 1)}
           <div class="toolbar" style="margin-top:14px">
-            <input class="input" id="smtp-test-email" type="email" placeholder="测试收件邮箱">
+            <input class="input" id="smtp-test-email" type="email" placeholder="测试收件邮箱" aria-label="测试收件邮箱">
             <button class="btn" type="button" data-action="smtp-test">发送测试邮件</button>
           </div>
         </div>
       </div>
 
-      <div class="card">
+      <div class="card settings-section" id="settings-ip">
         <div class="card-head"><div><h2>ip2region</h2><p>记录上传/下载 IP 归属地，便于溯源</p></div>${data.values.ip2region_enabled ? badge('已启用', 'success') : badge('已关闭', '')}</div>
         <div class="card-body">
           ${switchRow('ip2region_enabled', '记录 IP 归属地', '关闭后日志只记录 IP，不解析地区', Number(values.ip2region_enabled) === 1)}
@@ -2079,7 +2401,8 @@ function adminSettingsHtml(data) {
         </div>
       </div>
 
-      <div class="toolbar" style="justify-content:flex-end">
+      <div class="settings-actions">
+        <span class="settings-actions-hint">保存后立即应用到登录页、控制台与新请求</span>
         <button class="btn btn-primary" type="submit">${icon('check')}保存设置</button>
       </div>
     </form>`;
@@ -2103,7 +2426,7 @@ function adminOAuthHtml(data) {
           <td class="cell-sub">${fmtDateTime(provider.updated_at)}</td>
           <td><div class="actions">
             <button class="btn btn-sm" type="button" data-action="provider-edit" data-id="${provider.id}">${icon('edit')}编辑</button>
-            <button class="btn btn-sm btn-danger" type="button" data-action="provider-delete" data-id="${provider.id}" data-name="${e(provider.name)}">${icon('trash')}</button>
+            <button class="btn btn-sm btn-danger" type="button" data-action="provider-delete" data-id="${provider.id}" data-name="${e(provider.name)}" aria-label="删除 ${e(provider.name)}" title="删除服务商">${icon('trash')}</button>
           </div></td>
         </tr>`).join('') || `<tr><td colspan="7">${emptyBlock('还没有 OAuth 服务商', '新增后可对接自有 SSO 应用')}</td></tr>`}</tbody>
       </table></div>
@@ -2187,19 +2510,54 @@ function adminSystemHtml(overview, ip) {
 function closeSidebar() {
   const sidebar = document.getElementById('sidebar');
   const overlay = document.querySelector('.sidebar-overlay');
+  const toggle = document.getElementById('sidebar-toggle');
   if (sidebar) sidebar.classList.remove('open');
   if (overlay) overlay.hidden = true;
+  if (toggle) toggle.setAttribute('aria-expanded', 'false');
 }
 
 function onKeyDown(event) {
-  if (event.key === 'Escape' && modalRoot.innerHTML) closeModal();
+  if (event.key === 'Escape' && modalRoot.innerHTML) {
+    closeModal();
+    return;
+  }
+  if (event.key === 'Escape') {
+    const sidebar = document.getElementById('sidebar');
+    if (sidebar && sidebar.classList.contains('open')) closeSidebar();
+    return;
+  }
+  if (event.key === 'Tab' && modalRoot.innerHTML) {
+    const dialog = modalRoot.querySelector('.modal');
+    if (!dialog) return;
+    const focusable = Array.from(dialog.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )).filter((node) => !node.hidden && node.offsetParent !== null);
+    if (!focusable.length) {
+      event.preventDefault();
+      dialog.focus();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
 }
 
 function openSidebar() {
   const sidebar = document.getElementById('sidebar');
   const overlay = document.querySelector('.sidebar-overlay');
+  const toggle = document.getElementById('sidebar-toggle');
   if (sidebar) sidebar.classList.add('open');
   if (overlay) overlay.hidden = false;
+  if (toggle) toggle.setAttribute('aria-expanded', 'true');
+  const firstNav = sidebar && sidebar.querySelector('[data-nav]');
+  if (firstNav && typeof firstNav.focus === 'function') firstNav.focus();
 }
 
 async function onClick(event) {
@@ -2230,6 +2588,7 @@ async function onClick(event) {
   try {
     await runAction(action, actionEl);
   } catch (error) {
+    if (error && error.status === 401) return;
     handleActionError(error);
   }
 }
@@ -2241,11 +2600,39 @@ async function runAction(action, el) {
   if (action === 'logout') {
     try { await api('/auth/logout', { method: 'POST' }); } catch (error) { /* 无状态退出 */ }
     clearSession();
+    rememberNextRoute('');
+    state.loginNotice = '';
+    state.loginNoticeInfo = false;
     toast('已退出登录');
-    navigate('login');
+    navigate('login', { replace: true });
     return;
   }
   if (action === 'reload') {
+    renderRoute();
+    return;
+  }
+  if (action === 'scroll-to') {
+    const target = document.getElementById(el.dataset.target || '');
+    if (target && typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    return;
+  }
+  if (action === 'local-open') {
+    state.localPath = el.dataset.path || '';
+    renderRoute();
+    return;
+  }
+  if (action === 'local-share') {
+    const config = await fetchShareConfig();
+    openLocalShareModal(el.dataset.path || '', el.dataset.name || '', el.dataset.size || '0', config);
+    return;
+  }
+  if (action === 'local-delete') {
+    const name = el.dataset.name || el.dataset.path || '该文件';
+    if (!window.confirm(`确定删除本地文件「${name}」？这会直接删除磁盘文件且不可恢复。`)) return;
+    await api('/admin/local/delete', { method: 'DELETE', body: { filename: el.dataset.path || '' } });
+    toast('已删除本地文件', 'success');
     renderRoute();
     return;
   }
@@ -2500,7 +2887,7 @@ async function onSubmit(event) {
   try {
     await handleForm(kind, form);
   } catch (error) {
-    handleActionError(error);
+    if (!error || error.status !== 401) handleActionError(error);
   } finally {
     if (submit) {
       submit.disabled = false;
@@ -2548,8 +2935,9 @@ async function handleForm(kind, form) {
       auth: false,
     });
     state.me = { user: detail.user, is_admin: false };
+    state.authChecked = true;
     toast('密码已重置', 'success');
-    navigate('user/overview');
+    navigate(consumeNextRoute(state.me));
     return;
   }
   if (kind === 'upload-file' || kind === 'upload-text') {
@@ -2574,8 +2962,9 @@ async function handleForm(kind, form) {
       body: { current_password: data.current_password || '', new_password: data.new_password },
     });
     state.me = { user: result.user || (state.me && state.me.user), is_admin: !!(result.is_admin || (state.me && state.me.is_admin)) };
+    state.authChecked = true;
     toast(wasChanging ? '密码已修改，现在可以使用控制台' : '密码已设置，现在可以使用用户名或邮箱登录', 'success');
-    navigate(state.me.is_admin ? 'admin/overview' : 'user/overview');
+    navigate(consumeNextRoute(state.me));
     return;
   }
   if (kind === 'password') {
@@ -2644,12 +3033,34 @@ async function handleForm(kind, form) {
     await saveAuthSettings(form);
     return;
   }
+  if (kind === 'local-share-form') {
+    let expireStyle = String(data.expire_style || 'day');
+    let expireValue = Number(data.expire_value || 1);
+    if (expireStyle === 'forever' || !Number.isFinite(expireValue) || expireValue < 1) expireValue = 1;
+    const result = await api('/admin/local/share', {
+      method: 'POST',
+      body: {
+        filename: form.dataset.path || '',
+        expire_style: expireStyle,
+        expire_value: expireValue,
+      },
+    });
+    closeModal();
+    showShareResult(result.code, result.name || form.dataset.name || '', {
+      title: '分享已创建',
+      hint: '本地原始文件保留不动，该分享不会占用存储配额。',
+    });
+    return;
+  }
   throw new Error(`未知表单：${kind}`);
 }
 
 function acceptLogin(detail) {
   state.me = { user: detail.user, is_admin: !!detail.is_admin };
+  state.authChecked = true;
   state.configError = null;
+  state.loginNotice = '';
+  state.loginNoticeInfo = false;
   if (detail.user && detail.user.must_change_password) {
     toast(
       detail.user.has_password
@@ -2661,7 +3072,7 @@ function acceptLogin(detail) {
     return;
   }
   toast('登录成功', 'success');
-  navigate(detail.is_admin ? 'admin/overview' : 'user/overview');
+  navigate(consumeNextRoute(state.me));
 }
 
 /* ------------------------------ 弹窗 ------------------------------ */
@@ -2672,8 +3083,8 @@ function openModal({ title, body, footer = '', wide = false }) {
   lastFocusedElement = document.activeElement;
   modalRoot.innerHTML = `
     <div class="modal-backdrop" data-modal-backdrop>
-      <div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" tabindex="-1">
-        <div class="modal-head"><h3>${e(title)}</h3><button class="icon-btn" type="button" data-close-modal aria-label="关闭">${icon('x')}</button></div>
+      <div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="modal-title" tabindex="-1">
+        <div class="modal-head"><h3 id="modal-title">${e(title)}</h3><button class="icon-btn" type="button" data-close-modal aria-label="关闭弹窗" title="关闭">${icon('x')}</button></div>
         <div class="modal-body">${body}</div>
         <div class="modal-foot">${footer}</div>
       </div>
@@ -2699,28 +3110,28 @@ function openUserModal(user) {
     wide: true,
     body: `
       <form data-form="user-save" data-id="${isEdit ? user.id : ''}" class="form-grid">
-        <div class="field"><label>用户名</label><input class="input" name="username" value="${isEdit ? e(user.username) : ''}" required placeholder="2-32 位"><p class="field-hint">修改后请用新用户名登录，历史日志保留旧名称</p></div>
-        <div class="field"><label>邮箱</label><input class="input" name="email" type="email" value="${e(user ? user.email || '' : '')}" placeholder="可选"></div>
-        ${isEdit ? '' : `<div class="field"><label>初始密码</label><input class="input" name="password" type="password" autocomplete="new-password" required></div>`}
-        ${isEdit ? '' : `<div class="field"><label>角色</label><select class="select" name="role"><option value="user">普通用户</option><option value="admin">管理员</option></select></div>`}
+        <div class="field"><label for="user-username">用户名</label><input class="input" id="user-username" name="username" value="${isEdit ? e(user.username) : ''}" required placeholder="2-32 位"><p class="field-hint">修改后请用新用户名登录，历史日志保留旧名称</p></div>
+        <div class="field"><label for="user-email">邮箱</label><input class="input" id="user-email" name="email" type="email" value="${e(user ? user.email || '' : '')}" placeholder="可选"></div>
+        ${isEdit ? '' : `<div class="field"><label for="user-password">初始密码</label><input class="input" id="user-password" name="password" type="password" autocomplete="new-password" required></div>`}
+        ${isEdit ? '' : `<div class="field"><label for="user-role">角色</label><select class="select" id="user-role" name="role"><option value="user">普通用户</option><option value="admin">管理员</option></select></div>`}
         ${isEdit ? `
-          <div class="field"><label>状态</label><select class="select" name="status">
+          <div class="field"><label for="user-status">状态</label><select class="select" id="user-status" name="status">
             <option value="active" ${user.status === 'active' ? 'selected' : ''}>正常</option>
             <option value="disabled" ${user.status === 'disabled' ? 'selected' : ''}>禁用</option>
           </select></div>
-          <div class="field"><label>角色</label><select class="select" name="role">
+          <div class="field"><label for="user-role-edit">角色</label><select class="select" id="user-role-edit" name="role">
             <option value="user" ${user.role === 'user' ? 'selected' : ''}>普通用户</option>
             <option value="admin" ${user.role === 'admin' ? 'selected' : ''}>管理员</option>
           </select></div>
-          <div class="field"><label>到期时间</label><input class="input" name="expire_at" type="datetime-local" value="${fmtInputDateTime(user.expire_at)}"><p class="field-hint">留空表示永不过期</p></div>
-        ` : `<div class="field"><label>有效期（天）</label><input class="input" name="expire_days" type="number" min="0" value="30"><p class="field-hint">0 表示永不过期</p></div>`}
-        <div class="field"><label>每日上传流量（MB）</label><input class="input" name="daily_upload_bytes" type="number" min="0" step="0.1" value="${quota.daily_upload_bytes == null ? '' : bytesToMb(quota.daily_upload_bytes)}" placeholder="跟随全局"><p class="field-hint">留空跟随全局；0 表示不限制</p></div>
-        <div class="field"><label>每日下载流量（MB）</label><input class="input" name="daily_download_bytes" type="number" min="0" step="0.1" value="${quota.daily_download_bytes == null ? '' : bytesToMb(quota.daily_download_bytes)}" placeholder="跟随全局"><p class="field-hint">留空跟随全局；0 表示不限制</p></div>
-        <div class="field"><label>每日上传次数</label><input class="input" name="daily_upload_count" type="number" min="0" value="${quota.daily_upload_count ?? ''}" placeholder="跟随全局"><p class="field-hint">留空跟随全局；0 表示不限制</p></div>
-        <div class="field"><label>每日下载次数</label><input class="input" name="daily_download_count" type="number" min="0" value="${quota.daily_download_count ?? ''}" placeholder="跟随全局"><p class="field-hint">留空跟随全局；0 表示不限制</p></div>
-        <div class="field"><label>累计下载流量上限（MB）</label><input class="input" name="download_bytes_limit" type="number" min="0" step="0.1" value="${quota.download_bytes_limit == null ? '' : bytesToMb(quota.download_bytes_limit)}" placeholder="跟随全局"><p class="field-hint">终身累计，达到后不能再下载；留空跟随全局，0 不限</p></div>
-        <div class="field"><label>存储空间上限（MB）</label><input class="input" name="storage_bytes_limit" type="number" min="0" step="0.1" value="${quota.storage_bytes_limit == null ? '' : bytesToMb(quota.storage_bytes_limit)}" placeholder="跟随全局"><p class="field-hint">按当前持有文件计算；留空跟随全局，0 不限</p></div>
-        <div class="field full"><label>备注</label><input class="input" name="remark" value="${e(user ? user.remark || '' : '')}" placeholder="用途、联系方式等"></div>
+          <div class="field"><label for="user-expire-at">到期时间</label><input class="input" id="user-expire-at" name="expire_at" type="datetime-local" value="${fmtInputDateTime(user.expire_at)}"><p class="field-hint">留空表示永不过期</p></div>
+        ` : `<div class="field"><label for="user-expire-days">有效期（天）</label><input class="input" id="user-expire-days" name="expire_days" type="number" min="0" value="30"><p class="field-hint">0 表示永不过期</p></div>`}
+        <div class="field"><label for="user-daily-upload-bytes">每日上传流量（MB）</label><input class="input" id="user-daily-upload-bytes" name="daily_upload_bytes" type="number" min="0" step="0.1" value="${quota.daily_upload_bytes == null ? '' : bytesToMb(quota.daily_upload_bytes)}" placeholder="跟随全局"><p class="field-hint">留空跟随全局；0 表示不限制</p></div>
+        <div class="field"><label for="user-daily-download-bytes">每日下载流量（MB）</label><input class="input" id="user-daily-download-bytes" name="daily_download_bytes" type="number" min="0" step="0.1" value="${quota.daily_download_bytes == null ? '' : bytesToMb(quota.daily_download_bytes)}" placeholder="跟随全局"><p class="field-hint">留空跟随全局；0 表示不限制</p></div>
+        <div class="field"><label for="user-daily-upload-count">每日上传次数</label><input class="input" id="user-daily-upload-count" name="daily_upload_count" type="number" min="0" value="${quota.daily_upload_count ?? ''}" placeholder="跟随全局"><p class="field-hint">留空跟随全局；0 表示不限制</p></div>
+        <div class="field"><label for="user-daily-download-count">每日下载次数</label><input class="input" id="user-daily-download-count" name="daily_download_count" type="number" min="0" value="${quota.daily_download_count ?? ''}" placeholder="跟随全局"><p class="field-hint">留空跟随全局；0 表示不限制</p></div>
+        <div class="field"><label for="user-download-bytes-limit">累计下载流量上限（MB）</label><input class="input" id="user-download-bytes-limit" name="download_bytes_limit" type="number" min="0" step="0.1" value="${quota.download_bytes_limit == null ? '' : bytesToMb(quota.download_bytes_limit)}" placeholder="跟随全局"><p class="field-hint">终身累计，达到后不能再下载；留空跟随全局，0 不限</p></div>
+        <div class="field"><label for="user-storage-bytes-limit">存储空间上限（MB）</label><input class="input" id="user-storage-bytes-limit" name="storage_bytes_limit" type="number" min="0" step="0.1" value="${quota.storage_bytes_limit == null ? '' : bytesToMb(quota.storage_bytes_limit)}" placeholder="跟随全局"><p class="field-hint">按当前持有文件计算；留空跟随全局，0 不限</p></div>
+        <div class="field full"><label for="user-remark">备注</label><input class="input" id="user-remark" name="remark" value="${e(user ? user.remark || '' : '')}" placeholder="用途、联系方式等"></div>
       </form>`,
     footer: `<button class="btn" type="button" data-close-modal>取消</button><button class="btn btn-primary" type="button" data-action="submit-user">保存</button>`,
   });
@@ -2780,7 +3191,7 @@ function openRenewModal(id, name) {
   openModal({
     title: `续期 · ${name}`,
     body: `<form data-form="user-renew-form" data-id="${id}">
-      <div class="field"><label>续期天数</label><input class="input" name="days" type="number" min="1" value="30" required></div>
+      <div class="field"><label for="renew-days">续期天数</label><input class="input" id="renew-days" name="days" type="number" min="1" value="30" required></div>
       <div class="inline-note">从当前到期时间（已过期则从今天）起顺延。</div>
     </form>`,
     footer: `<button class="btn" type="button" data-close-modal>取消</button><button class="btn btn-primary" type="submit" data-action="submit-renew">确认续期</button>`,
@@ -2792,8 +3203,8 @@ function openResetModal(id, name) {
   openModal({
     title: `重置密码 · ${name}`,
     body: `<form data-form="user-reset-form" data-id="${id}">
-      <div class="field"><label>新密码</label><input class="input" name="password" type="password" autocomplete="new-password" required></div>
-      <div class="field"><label>确认密码</label><input class="input" name="confirm" type="password" autocomplete="new-password" required></div>
+      <div class="field"><label for="reset-password">新密码</label><input class="input" id="reset-password" name="password" type="password" autocomplete="new-password" required></div>
+      <div class="field"><label for="reset-confirm">确认密码</label><input class="input" id="reset-confirm" name="confirm" type="password" autocomplete="new-password" required></div>
       <div class="field"><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" name="force_change" checked> 要求用户登录后修改密码</label></div>
     </form>`,
     footer: `<button class="btn" type="button" data-close-modal>取消</button><button class="btn btn-primary" type="submit" data-action="submit-reset">重置密码</button>`,
@@ -2819,20 +3230,20 @@ function openProviderModal(provider) {
     wide: true,
     body: `<form data-form="provider-save" data-id="${isEdit ? provider.id : ''}">
       <div class="form-grid">
-        <div class="field"><label>名称</label><input class="input" name="name" value="${value('name')}" required placeholder="例如：清羽 SSO"></div>
-        <div class="field"><label>标识（slug）</label><input class="input" name="slug" value="${value('slug')}" required placeholder="qingyu-sso"></div>
-        <div class="field"><label>Client ID</label><input class="input" name="client_id" value="${value('client_id')}" required></div>
-        <div class="field"><label>Client Secret</label><input class="input" name="client_secret" type="password" value="" placeholder="${isEdit ? '留空表示不修改' : '必填'}" autocomplete="new-password"></div>
-        <div class="field full"><label>授权地址 Authorization URL</label><input class="input" name="auth_url" value="${value('auth_url')}" required placeholder="https://sso.example.com/oauth/authorize"></div>
-        <div class="field full"><label>令牌地址 Token URL</label><input class="input" name="token_url" value="${value('token_url')}" required placeholder="https://sso.example.com/oauth/token"></div>
-        <div class="field full"><label>用户信息地址 UserInfo URL</label><input class="input" name="userinfo_url" value="${value('userinfo_url')}" required placeholder="https://sso.example.com/oauth/userinfo"></div>
-        <div class="field"><label>Scopes</label><input class="input" name="scopes" value="${value('scopes', 'openid profile email')}"></div>
-        <div class="field"><label>用户唯一标识字段</label><input class="input" name="id_field" value="${value('id_field', 'sub')}" placeholder="sub"></div>
-        <div class="field"><label>邮箱字段</label><input class="input" name="email_field" value="${value('email_field', 'email')}" placeholder="email"></div>
-        <div class="field"><label>昵称字段</label><input class="input" name="name_field" value="${value('name_field', 'name')}" placeholder="name"></div>
+        <div class="field"><label for="provider-name">名称</label><input class="input" id="provider-name" name="name" value="${value('name')}" required placeholder="例如：清羽 SSO"></div>
+        <div class="field"><label for="provider-slug">标识（slug）</label><input class="input" id="provider-slug" name="slug" value="${value('slug')}" required placeholder="qingyu-sso"></div>
+        <div class="field"><label for="provider-client-id">Client ID</label><input class="input" id="provider-client-id" name="client_id" value="${value('client_id')}" required></div>
+        <div class="field"><label for="provider-client-secret">Client Secret</label><input class="input" id="provider-client-secret" name="client_secret" type="password" value="" placeholder="${isEdit ? '留空表示不修改' : '必填'}" autocomplete="new-password"></div>
+        <div class="field full"><label for="provider-auth-url">授权地址 Authorization URL</label><input class="input" id="provider-auth-url" name="auth_url" value="${value('auth_url')}" required placeholder="https://sso.example.com/oauth/authorize"></div>
+        <div class="field full"><label for="provider-token-url">令牌地址 Token URL</label><input class="input" id="provider-token-url" name="token_url" value="${value('token_url')}" required placeholder="https://sso.example.com/oauth/token"></div>
+        <div class="field full"><label for="provider-userinfo-url">用户信息地址 UserInfo URL</label><input class="input" id="provider-userinfo-url" name="userinfo_url" value="${value('userinfo_url')}" required placeholder="https://sso.example.com/oauth/userinfo"></div>
+        <div class="field"><label for="provider-scopes">Scopes</label><input class="input" id="provider-scopes" name="scopes" value="${value('scopes', 'openid profile email')}"></div>
+        <div class="field"><label for="provider-id-field">用户唯一标识字段</label><input class="input" id="provider-id-field" name="id_field" value="${value('id_field', 'sub')}" placeholder="sub"></div>
+        <div class="field"><label for="provider-email-field">邮箱字段</label><input class="input" id="provider-email-field" name="email_field" value="${value('email_field', 'email')}" placeholder="email"></div>
+        <div class="field"><label for="provider-name-field">昵称字段</label><input class="input" id="provider-name-field" name="name_field" value="${value('name_field', 'name')}" placeholder="name"></div>
       </div>
       <div class="switch-row"><div class="switch-copy"><strong>启用服务商</strong><span>启用后才会出现在登录页</span></div>
-        <label class="switch"><input type="checkbox" name="enabled" ${isEdit && provider.enabled ? 'checked' : ''}><i></i></label></div>
+        <label class="switch"><input type="checkbox" name="enabled" aria-label="启用服务商" ${isEdit && provider.enabled ? 'checked' : ''}><i></i></label></div>
     </form>`,
     footer: `<button class="btn" type="button" data-close-modal>取消</button><button class="btn btn-primary" type="submit" data-action="submit-provider">保存</button>`,
   });
@@ -2894,6 +3305,10 @@ async function saveAuthSettings(form) {
   if (!values.expire_style) values.expire_style = [];
   if (!values.smtp_password) delete values.smtp_password;
   await api('/admin/auth-settings', { method: 'PATCH', body: { values } });
+  try {
+    state.config = await api('/auth/config', { auth: false });
+    applySiteBranding();
+  } catch (error) { /* 保存已成功，配置刷新失败时保留现有站点信息 */ }
   toast('设置已保存', 'success');
   renderRoute();
 }

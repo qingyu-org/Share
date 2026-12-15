@@ -80,3 +80,27 @@ def claim_chunk_completion(upload_id: str) -> bool:
 
 def release_chunk_completion(upload_id: str) -> None:
     _ACTIVE_CHUNK_COMPLETIONS.discard(upload_id)
+
+
+# 全局活跃分片请求上限：每个请求在读取/校验/写入分片期间占用一个名额，
+# 单进程部署下据此限制同时驻留内存的分片数量（0 表示不限制）。同步计数，
+# 不绑定事件循环，便于测试中跨事件循环复用。
+_ACTIVE_CHUNK_REQUESTS = 0
+
+
+def try_begin_chunk_request(limit: int = 0) -> bool:
+    global _ACTIVE_CHUNK_REQUESTS
+    if limit > 0 and _ACTIVE_CHUNK_REQUESTS >= limit:
+        return False
+    _ACTIVE_CHUNK_REQUESTS += 1
+    return True
+
+
+def end_chunk_request() -> None:
+    global _ACTIVE_CHUNK_REQUESTS
+    if _ACTIVE_CHUNK_REQUESTS > 0:
+        _ACTIVE_CHUNK_REQUESTS -= 1
+
+
+def active_chunk_request_count() -> int:
+    return _ACTIVE_CHUNK_REQUESTS

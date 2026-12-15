@@ -452,7 +452,7 @@ class TestChunkUploadSizes:
         )
 
         class _Chunk:
-            async def read(self):
+            async def read(self, n: int = -1):
                 return b"AAAA"
 
         actor = {"user_id": None, "is_guest": True}
@@ -575,7 +575,7 @@ class TestChunkUploadSizes:
         )
 
         class _Chunk:
-            async def read(self):
+            async def read(self, n: int = -1):
                 return b"AAAA"
 
         actor = {"user_id": None, "is_guest": True}

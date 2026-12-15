@@ -34,7 +34,9 @@ from apps.base.upload_state import (
     _has_active_chunk_uploads,
     _is_upload_cancelling,
     _mark_upload_cancelling,
+    end_chunk_request,
     is_chunk_completion_active,
+    try_begin_chunk_request,
 )
 from apps.base.quota import release_storage, reserve_storage
 from apps.base.services import (
@@ -616,7 +618,23 @@ async def init_chunk_upload(
         raise HTTPException(
             status_code=403, detail=f"文件大小超过限制，最大为 {max_size_mb:.2f} MB"
         )
+    max_chunk_size = int(getattr(settings, "max_chunk_size", 0) or 0)
+    if max_chunk_size > 0 and data.chunk_size > max_chunk_size:
+        max_size_mb = max_chunk_size / (1024 * 1024)
+        raise HTTPException(
+            status_code=400,
+            detail=f"分片大小超过限制，单个分片最大为 {max_size_mb:.2f} MB",
+        )
     total_chunks = (data.file_size + data.chunk_size - 1) // data.chunk_size
+    max_chunk_count = int(getattr(settings, "max_chunk_count", 0) or 0)
+    if max_chunk_count > 0 and total_chunks > max_chunk_count:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"分片数量超过限制，单次上传最多 {max_chunk_count} 个分片，"
+                "请增大分片大小"
+            ),
+        )
 
     owner_id = _actor_owner_id(actor)
     storage_limit = upload_storage_limit(actor)
@@ -738,6 +756,43 @@ async def upload_chunk(
                 _FINALIZING_CANCELLED_UPLOADS.discard(upload_id)
 
 
+_CHUNK_STREAM_BLOCK_SIZE = 256 * 1024
+
+
+async def _hash_upload_chunk_stream(
+    chunk: UploadFile,
+    chunk_info: UploadChunk,
+    chunk_index: int,
+    expected_size: int,
+) -> str:
+    """分块读取上传分片，校验长度与文件头并计算 SHA-256，不保留整片数据。"""
+    hasher = hashlib.sha256()
+    total = 0
+    header = b""
+    while total <= expected_size:
+        remaining = expected_size + 1 - total
+        block = await chunk.read(min(_CHUNK_STREAM_BLOCK_SIZE, remaining))
+        if not block:
+            break
+        if not header:
+            header = block[:64]
+        hasher.update(block)
+        total += len(block)
+        if total > expected_size:
+            break
+    if total != expected_size:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"分片大小不符: 分片{chunk_index} 预期 {expected_size} 字节，"
+                f"实际 {total} 字节"
+            ),
+        )
+    if chunk_index == 0:
+        validate_header_bytes(chunk_info.file_name, None, header)
+    return hasher.hexdigest()
+
+
 async def _process_upload_chunk(
     upload_id: str,
     chunk_index: int,
@@ -762,6 +817,13 @@ async def _process_upload_chunk(
             status.HTTP_403_FORBIDDEN,
             detail=f"文件大小超过限制，最大为 {max_size_mb:.2f} MB",
         )
+    max_chunk_size = int(getattr(settings, "max_chunk_size", 0) or 0)
+    if max_chunk_size > 0 and int(chunk_info.chunk_size) > max_chunk_size:
+        max_size_mb = max_chunk_size / (1024 * 1024)
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail=f"分片大小超过限制，单个分片最大为 {max_size_mb:.2f} MB",
+        )
 
     # 检查是否已上传（支持断点续传）
     existing_chunk = await UploadChunk.filter(
@@ -773,34 +835,74 @@ async def _process_upload_chunk(
         )
 
     expected_size = chunk_byte_count(chunk_info.file_size, chunk_info.chunk_size, chunk_index)
-    # 校验当前分片的准确长度，最后一片可以短于约定的分片大小。
-    chunk_data = await chunk.read(expected_size + 1)
-    chunk_size = len(chunk_data)
-    if chunk_size != expected_size:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"分片大小不符: 分片{chunk_index} 预期 {expected_size} 字节，"
-                f"实际 {chunk_size} 字节"
-            ),
-        )
-    if chunk_index == 0:
-        validate_header_bytes(chunk_info.file_name, None, chunk_data[:64])
-
-    chunk_hash = hashlib.sha256(chunk_data).hexdigest()
-
     save_path = chunk_info.save_path
-
-    # 保存分片到存储
     storage = storages[settings.file_storage]()
-    try:
-        await storage.save_chunk(
-            upload_id, chunk_index, chunk_data, chunk_hash, save_path
-        )
-    except Exception as e:
+
+    # 全局活跃分片请求上限：读取、校验、写入分片期间占一个名额，避免并发
+    # 请求同时把多个大分片留在内存里。0 表示不限制。
+    max_concurrent = int(
+        getattr(settings, "max_concurrent_chunk_uploads", 4) or 0
+    )
+    if not try_begin_chunk_request(max_concurrent):
         raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"分片保存失败: {str(e)}"
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "CHUNK_UPLOAD_BUSY",
+                "message": "服务器分片上传并发已满，请稍后点击“继续上传”",
+            },
         )
+    try:
+        can_stream = (
+            callable(getattr(storage, "save_chunk_stream", None))
+            and callable(getattr(chunk, "seek", None))
+            and hasattr(chunk, "file")
+        )
+        if can_stream:
+            # 流式校验 + 落盘：本地/WebDAV 不将整片分片放入内存。
+            chunk_hash = await _hash_upload_chunk_stream(
+                chunk, chunk_info, chunk_index, expected_size
+            )
+            try:
+                await chunk.seek(0)
+                await storage.save_chunk_stream(
+                    upload_id,
+                    chunk_index,
+                    chunk.file,
+                    expected_size,
+                    chunk_hash,
+                    save_path,
+                )
+            except Exception as e:
+                raise HTTPException(
+                    status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"分片保存失败: {str(e)}",
+                )
+        else:
+            # 兼容不支持流式接口的存储后端/测试替身。
+            chunk_data = await chunk.read(expected_size + 1)
+            chunk_size = len(chunk_data)
+            if chunk_size != expected_size:
+                raise HTTPException(
+                    status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        f"分片大小不符: 分片{chunk_index} 预期 {expected_size} 字节，"
+                        f"实际 {chunk_size} 字节"
+                    ),
+                )
+            if chunk_index == 0:
+                validate_header_bytes(chunk_info.file_name, None, chunk_data[:64])
+            chunk_hash = hashlib.sha256(chunk_data).hexdigest()
+            try:
+                await storage.save_chunk(
+                    upload_id, chunk_index, chunk_data, chunk_hash, save_path
+                )
+            except Exception as e:
+                raise HTTPException(
+                    status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"分片保存失败: {str(e)}",
+                )
+    finally:
+        end_chunk_request()
 
     async def discard_saved_chunk() -> None:
         await UploadChunk.filter(

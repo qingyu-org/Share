@@ -39,7 +39,7 @@ FileCodeBox has no default account or password. On first start:
 2. Set the admin account name (defaults to `admin`), password (at least 8 characters) and site name
 3. You are redirected to `http://localhost:12345/console/`
 
-Sign in with the admin account you set during setup (defaults to `admin`) and that password. Create regular users under **Users**, or enable registration. There is no built-in password recovery; deleting `data/filecodebox.db` re-initializes the instance and loses accounts and shares.
+Sign in with the admin account you set during setup (defaults to `admin`) and that password. Create regular users under **Users**, or enable registration. If the admin password is lost, stop the service and run `./qingyu-share reset-admin-password` on a host with access to the data directory (Docker: `docker compose stop file-code-box && docker compose run --rm --no-deps file-code-box reset-admin-password`). Accounts and shares are preserved.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -51,33 +51,27 @@ Sign in with the admin account you set during setup (defaults to `admin`) and th
 | `ACCESS_LOG` | `false` (production) | Enable HTTP access logs; set to `true` when debugging requests |
 | `FORWARDED_ALLOW_IPS` | empty | Which proxies may set `X-Forwarded-*`; set the proxy network behind a reverse proxy, otherwise logs and rate limits only see the proxy IP |
 | `TIMEOUT_KEEP_ALIVE` | `5` | HTTP Keep-Alive idle timeout in seconds; raise it behind a reverse proxy to reduce reconnects |
-| `MALLOC_TRIM_THRESHOLD_` | `65536` | glibc heap trim threshold in bytes; lowers resident memory after large transfers (glibc images only) |
 
 Production deployments output only warning, error, and other key events by default. Docker retains at most three 10 MB log files.
 
 ### Manual Deployment
 
-Python 3.12 is recommended.
+Go 1.26 or newer is required.
 
 1. Clone the repository
 ```bash
-git clone https://github.com/vastsa/FileCodeBox.git
-cd FileCodeBox
+git clone https://github.com/qingyu-org/Share.git
+cd Share
 ```
 
-2. Install dependencies
+2. Build the binary
 ```bash
-python -m venv .venv
-# Windows
-.venv\Scripts\activate
-# macOS / Linux
-# source .venv/bin/activate
-pip install -r requirements.txt
+go build -o qingyu-share ./cmd/qingyu-share
 ```
 
 3. Start the service
 ```bash
-python -m uvicorn main:app --host 127.0.0.1 --port 12345
+./qingyu-share serve
 ```
 
 The repository does not ship the built `themes/`: running from source gives you a fully usable `/console/`, while the public homepage `/` needs theme assets. Docker builds them automatically.

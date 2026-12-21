@@ -32,7 +32,7 @@ docker run -d --restart unless-stopped \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
   --name filecodebox \
-  ghcr.io/qingyu-org/share:2.10.1 # x-release-please-version
+  ghcr.io/qingyu-org/share:2.11.0 # x-release-please-version
 ```
 
 Open `http://localhost:12345` and complete first-run setup. Pin a version in production; `latest` tracks the newest stable release.
@@ -49,8 +49,8 @@ Sign in with the admin account you set during setup (defaults to `admin`) and th
 
 - Admin console: `/console/` (the legacy `/#/admin` entry still works)
 - Regular users: create them under **Users**, or enable registration
-- Forgot the admin password: stop the service and run `python -m apps.base.cli reset-admin-password` on a host with access to the data directory, then enter the new password interactively. The reset rotates the session secret and keeps accounts, shares and configuration. With Docker: `docker compose stop file-code-box && docker compose run --rm --no-deps --entrypoint python file-code-box -m apps.base.cli reset-admin-password`
-- Back up the whole `data/` directory before upgrading
+- Forgot the admin password: stop the service and run `./qingyu-share reset-admin-password` on a host with access to the data directory, then enter the new password interactively. The reset rotates the session secret and keeps accounts, shares and configuration. With Docker: `docker compose stop file-code-box && docker compose run --rm --no-deps file-code-box reset-admin-password`
+- Back up the whole `data/` directory before upgrading; the SQLite database migrates automatically at startup
 
 ## Local preview (without Docker)
 
@@ -59,30 +59,26 @@ The repository does not ship the built `themes/` bundle, so when running from so
 - `/console/` is fully usable (login, upload, user management, logs, settings)
 - The public homepage `/` returns 404 until theme assets exist
 
-```bash
-python -m venv .venv
-# Windows
-.venv\Scripts\activate
-# macOS / Linux
-# source .venv/bin/activate
+Go 1.26 or newer is required:
 
-pip install -r requirements.txt
-python -m uvicorn main:app --host 127.0.0.1 --port 12345
+```bash
+go build -o qingyu-share ./cmd/qingyu-share
+./qingyu-share serve
 ```
 
 Then open `http://127.0.0.1:12345/setup`, and afterwards `http://127.0.0.1:12345/console/`.
 
-For the full public site, use Docker (which builds the themes) or copy a build of [FileCodeBoxFronted](https://github.com/vastsa/FileCodeBoxFronted) into `themes/2024/`. Python 3.12 is recommended; with `uv`: `uv venv --python 3.12 && uv pip install -r requirements.txt`.
+For the full public site, use Docker (which builds the themes) or copy a build of [FileCodeBoxFronted](https://github.com/vastsa/FileCodeBoxFronted) into `themes/2024/`. On Windows use `go build -o qingyu-share.exe ./cmd/qingyu-share` and run `.\qingyu-share.exe serve`.
 
 ## Docker notes
 
-- Two-stage image: a Node stage builds the 2023/2024 themes, the runtime stage keeps only Python and static assets. The first build needs network access.
-- All data lives in `/app/data` (`filecodebox.db`, uploads, `ip2region.xdb`). Upgrading means swapping the image and keeping the volume.
+- Multi-stage image: a Node stage builds the 2023/2024 themes, a Go stage compiles a static single binary, and the Debian slim runtime keeps only the binary, static assets, and glibc (required by the OpenDAL native library). The first build needs network access.
+- All data lives in `/app/data` (`filecodebox.db`, uploads, `ip2region.xdb`). Upgrading means swapping the image and keeping the volume; legacy Python SQLite databases migrate in place.
 - Keep `WORKERS=1`: rate limiters and the config write lock are per-process.
 - Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` to the proxy network and fill in **Public site URL** in the console. Otherwise logs and rate limits only see the proxy IP, and OAuth callbacks may be wrong.
 - Health check: `GET /health` (responds before setup too). Both the image and `docker-compose.yml` define one; compose also passes the proxy variable.
 - Compose: `docker compose up -d` (data in the `fcb-data` volume); change the version by editing `image`.
-- Build from this repository: `docker build -t filecodebox:local .`, then set `image` in `docker-compose.yml` to `filecodebox:local` (or use `build: .`). The release workflow publishes `ghcr.io/<your-repo>` images.
+- Build from this repository: `docker build -t filecodebox:local .`, then set `image` in `docker-compose.yml` to `filecodebox:local` (or use `build: .`). The release workflow publishes `ghcr.io/<your-repo>` images and cross-platform archives.
 
 ## MCP for AI clients
 
@@ -131,7 +127,7 @@ See [Accounts and permissions](https://fcb-docs.aiuo.net/en/guide/account).
 
 <div align="center">
 
-`FastAPI`　`Vue 3`　`SQLite`　`Docker`　`S3`　`WebDAV`　`Dark Mode`
+`Go`　`Vue 3`　`SQLite`　`Docker`　`S3`　`WebDAV`　`Dark Mode`
 
 </div>
 

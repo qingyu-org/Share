@@ -1,9 +1,17 @@
+# syntax=docker/dockerfile:1.7
+
+ARG VERSION=dev
+ARG APP_VERSION=
+ARG VCS_REF=unknown
+ARG FRONTEND_2024_REF=main
+ARG FRONTEND_2023_REF=main
+
 # 第一阶段：构建前端主题
 # 前端产物与 CPU 架构无关，使用原生构建平台避免在 QEMU 中运行 Node/pnpm。
 FROM --platform=$BUILDPLATFORM node:24-alpine AS frontend-builder
 
-ARG FRONTEND_2024_REF=main
-ARG FRONTEND_2023_REF=main
+ARG FRONTEND_2024_REF
+ARG FRONTEND_2023_REF
 
 RUN apk add --no-cache git python3 make g++
 
@@ -28,44 +36,57 @@ RUN git clone --filter=blob:none --no-checkout https://github.com/vastsa/FileCod
     npm install --legacy-peer-deps && \
     npm run build
 
-# 第二阶段：构建最终镜像
-FROM python:3.12-slim-bookworm
-ARG APP_VERSION
+# 第二阶段：编译 Go 后端
+FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm AS backend-builder
+
+ARG VERSION
+ARG TARGETOS=linux
+ARG TARGETARCH
+
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
+    -trimpath \
+    -ldflags="-s -w -X github.com/qingyu-org/Share/internal/version.Version=${VERSION}" \
+    -o /out/qingyu-share ./cmd/qingyu-share
+
+# 第三阶段：最终运行镜像
+FROM debian:bookworm-slim
+
+ARG VERSION=dev
+ARG APP_VERSION=
 ARG VCS_REF=unknown
 ARG FRONTEND_2024_REF=main
 ARG FRONTEND_2023_REF=main
-LABEL author="Lan"
-LABEL email="xzu@live.com"
-LABEL org.opencontainers.image.version="${APP_VERSION}"
-LABEL org.opencontainers.image.revision="${VCS_REF}"
-LABEL org.opencontainers.image.filecodebox.frontend-2024-revision="${FRONTEND_2024_REF}"
-LABEL org.opencontainers.image.filecodebox.frontend-2023-revision="${FRONTEND_2023_REF}"
+
+LABEL org.opencontainers.image.title="Qingyu Share" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${VCS_REF}" \
+      org.opencontainers.image.source="https://github.com/qingyu-org/Share" \
+      org.opencontainers.image.filecodebox.frontend-2024-revision="${FRONTEND_2024_REF}" \
+      org.opencontainers.image.filecodebox.frontend-2023-revision="${FRONTEND_2023_REF}"
+
+# 时区、健康检查与 glibc（OpenDAL 预编译原生库依赖）运行时；
+# 保留 root 运行以兼容存量数据卷与只读 NAS 挂载。
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates tzdata wget \
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime \
+    && echo "Asia/Shanghai" > /etc/timezone
 
 WORKDIR /app
 
-# 复制项目文件（通过 .dockerignore 排除不必要的文件）
-COPY . .
-
-# 分支镜像使用带提交号的开发版本；正式镜像使用 VERSION 中的版本。
-ENV APP_VERSION="${APP_VERSION}"
-
-# 设置时区
-RUN ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime && \
-    echo 'Asia/Shanghai' > /etc/timezone
-
-# 从构建阶段复制编译好的前端主题
+COPY --from=backend-builder /out/qingyu-share /app/qingyu-share
 COPY --from=frontend-builder /build/FileCodeBox/themes/2024 ./themes/2024
 COPY --from=frontend-builder /build/fronted-2023/dist ./themes/2023
+COPY console ./console
+COPY VERSION ./VERSION
 
-# 安装系统安全更新 + Python 依赖
-# 依赖从带哈希的锁定文件安装（--require-hashes），保证构建可复现、防供应链篡改。
-# 清理 apt 缓存，降低镜像噪音与扫描面
-RUN apt-get update \
- && apt-get upgrade -y --no-install-recommends \
- && rm -rf /var/lib/apt/lists/* \
- && pip install --no-cache-dir --require-hashes -r requirements.lock.txt
-
-# 环境变量配置
+# 分支镜像传入带提交号的 APP_VERSION；正式镜像传入 VERSION 中的版本。
 ENV HOST="0.0.0.0" \
     PORT=12345 \
     WORKERS=1 \
@@ -74,17 +95,19 @@ ENV HOST="0.0.0.0" \
     ACCESS_LOG="false" \
     FORWARDED_ALLOW_IPS="" \
     TIMEOUT_KEEP_ALIVE=5 \
-    MALLOC_TRIM_THRESHOLD_=65536
+    APP_BASE_DIR="/app" \
+    APP_VERSION="${APP_VERSION}" \
+    OPENDAL_CACHE_DIR="/tmp/opendal-go"
 
 EXPOSE 12345
+VOLUME ["/app/data"]
 
 # 存活探针：/health 在初始化前也会返回 200（带 initialized 字段）。
-# 用 $PORT 读取运行时端口，避免自定义 PORT 时探针失效。
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ.get('PORT', '12345'), timeout=3)"
+  CMD wget -q -O - "http://127.0.0.1:${PORT:-12345}/health" >/dev/null || exit 1
 
-# 生产环境启动命令
-# FORWARDED_ALLOW_IPS 默认为空：仅信任直连 IP，避免任意客户端伪造 X-Forwarded-*。
-# 若前面有反向代理，请显式设置为代理网段，例如 "10.0.0.0/8,172.16.0.0/12"。
-# 容器以 root 运行：兼容存量 root 属主的数据卷，以及 NAS/只读 bind mount。
-CMD ["sh", "-c", "access_log_arg=--no-access-log; if [ \"${APP_ENV:-development}\" != \"production\" ] || [ \"${ACCESS_LOG:-false}\" = \"true\" ]; then access_log_arg=--access-log; fi; exec uvicorn main:app --host \"$HOST\" --port \"$PORT\" --workers \"$WORKERS\" --log-level \"$LOG_LEVEL\" \"$access_log_arg\" --timeout-keep-alive \"${TIMEOUT_KEEP_ALIVE:-5}\" --proxy-headers --forwarded-allow-ips \"${FORWARDED_ALLOW_IPS:-}\""]
+# 单进程运行：限流计数与配置写锁是进程内状态，SQLite 部署保持 WORKERS=1。
+# ENTRYPOINT 只放可执行文件，默认子命令放到 CMD，便于
+# `docker compose run file-code-box reset-admin-...` 覆盖为恢复命令。
+ENTRYPOINT ["/app/qingyu-share"]
+CMD ["serve"]

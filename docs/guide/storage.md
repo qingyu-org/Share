@@ -207,45 +207,9 @@ onedrive_root_path=filebox_storage
 6. 点击**代表 xxx 授予管理员同意**
 7. 确认后，权限状态应显示为**已授予**
 
-### 安装依赖
-
-使用 OneDrive 存储需要安装额外的 Python 依赖：
-
-```bash
-pip install msal Office365-REST-Python-Client
-```
-
 ### 验证配置
 
-您可以使用以下代码测试配置是否正确：
-
-```python
-import msal
-from office365.graph_client import GraphClient
-
-domain = 'your_domain'
-client_id = 'your_client_id'
-username = 'your_username'
-password = 'your_password'
-
-def acquire_token_pwd():
-    authority_url = f'https://login.microsoftonline.com/{domain}'
-    app = msal.PublicClientApplication(
-        authority=authority_url,
-        client_id=client_id
-    )
-    result = app.acquire_token_by_username_password(
-        username=username,
-        password=password,
-        scopes=['https://graph.microsoft.com/.default']
-    )
-    return result
-
-# 测试连接
-client = GraphClient(acquire_token_pwd)
-me = client.me.get().execute_query()
-print(f"登录成功：{me.user_principal_name}")
-```
+Go 后端已内置 Microsoft Graph 客户端，无需安装额外依赖。在后台「存储配置」填入参数并保存后，可上传一个测试文件并在 OneDrive 中确认文件已写入。
 
 ## WebDAV 存储
 
@@ -318,11 +282,10 @@ OpenDAL 是一个统一的数据访问层，支持多种存储服务。通过 Op
 | `opendal_scheme` | string | 存储服务类型（如 `gcs`、`azblob`） |
 | `opendal_<scheme>_<setting>` | string | 服务特定的配置参数 |
 
-### 安装依赖
-
-```bash
-pip install opendal
-```
+::: tip OpenDAL 兼容说明
+Go 后端通过官方 OpenDAL Go 绑定（Apache OpenDAL）接入，保留原有 `opendal_<scheme>_*` 配置键并支持 OpenDAL 提供的各类服务（`fs`、`s3`、`gcs`、`azblob` 等）。
+官方绑定已为 Linux amd64/arm64、Windows amd64/arm64 和 macOS arm64 内置原生库，无需额外安装；Linux 内置库依赖 glibc（官方 Docker 镜像已使用 Debian slim），Alpine 等 musl 环境需通过 `OPENDAL_C_LIB_PATH` 提供兼容的 `libopendal_c.so`；macOS amd64 也需通过系统库或 `OPENDAL_C_LIB_PATH` 提供 `libopendal_c`。原生库首次使用时会解压到系统缓存目录，可通过 `OPENDAL_CACHE_DIR` 指定可执行的缓存目录。
+:::
 
 ### Google Cloud Storage 配置示例
 
@@ -343,9 +306,13 @@ opendal_azblob_root=/filecodebox
 opendal_azblob_container=your-container
 opendal_azblob_account_name=your_account
 opendal_azblob_account_key=your_key
+# 可选：未填写时默认使用 https://<account_name>.blob.core.windows.net
+# opendal_azblob_endpoint=https://your_account.blob.core.windows.net
 ```
 
 ### 支持的服务
+
+通过 `opendal_scheme` 指定 OpenDAL 服务，其余参数按 `opendal_<scheme>_<setting>` 传入（例如 `opendal_s3_bucket`、`opendal_gcs_bucket`、`opendal_azblob_container`）。服务未安装或配置缺少必填项时，初始化会返回明确的配置错误。
 
 OpenDAL 支持众多存储服务，完整列表请参考 [OpenDAL 官方文档](https://opendal.apache.org/docs/rust/opendal/services/index.html)。
 
@@ -362,7 +329,7 @@ OpenDAL 支持众多存储服务，完整列表请参考 [OpenDAL 官方文档](
 ::: warning OpenDAL 注意事项
 1. 通过 OpenDAL 集成的服务均通过服务器中转下载，会同时消耗存储服务和服务器的流量
 2. 相比原生 S3/OneDrive 支持，OpenDAL 方式可能缺少一些调试信息
-3. OpenDAL 采用 Rust 编写，性能较好
+3. OpenDAL 核心由 Rust 编写，Go 后端通过官方绑定调用其原生库
 :::
 
 ## 存储选择建议

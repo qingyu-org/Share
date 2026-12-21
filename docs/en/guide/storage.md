@@ -206,45 +206,9 @@ After registration, find the **Application (client) ID** in the **Essentials** s
 6. Click **Grant admin consent for xxx**
 7. After confirmation, permission status should show **Granted**
 
-### Install Dependencies
-
-Using OneDrive storage requires additional Python dependencies:
-
-```bash
-pip install msal Office365-REST-Python-Client
-```
-
 ### Verify Configuration
 
-You can use the following code to test if the configuration is correct:
-
-```python
-import msal
-from office365.graph_client import GraphClient
-
-domain = 'your_domain'
-client_id = 'your_client_id'
-username = 'your_username'
-password = 'your_password'
-
-def acquire_token_pwd():
-    authority_url = f'https://login.microsoftonline.com/{domain}'
-    app = msal.PublicClientApplication(
-        authority=authority_url,
-        client_id=client_id
-    )
-    result = app.acquire_token_by_username_password(
-        username=username,
-        password=password,
-        scopes=['https://graph.microsoft.com/.default']
-    )
-    return result
-
-# Test connection
-client = GraphClient(acquire_token_pwd)
-me = client.me.get().execute_query()
-print(f"Login successful: {me.user_principal_name}")
-```
+The Go backend includes a built-in Microsoft Graph client, so no additional dependencies are required. Fill in the parameters under **Storage settings**, save, and upload a test file to confirm it appears in OneDrive.
 
 
 ## WebDAV Storage
@@ -318,11 +282,10 @@ OpenDAL is a unified data access layer that supports multiple storage services. 
 | `opendal_scheme` | string | Storage service type (e.g., `gcs`, `azblob`) |
 | `opendal_<scheme>_<setting>` | string | Service-specific configuration parameters |
 
-### Install Dependencies
-
-```bash
-pip install opendal
-```
+::: tip OpenDAL compatibility
+The Go backend uses the official Apache OpenDAL Go binding, keeps the existing `opendal_<scheme>_*` configuration keys, and supports the services OpenDAL provides (`fs`, `s3`, `gcs`, `azblob`, and more).
+The binding bundles native libraries for Linux amd64/arm64, Windows amd64/arm64, and macOS arm64. The Linux libraries require glibc (the official Docker image uses Debian slim); musl environments such as Alpine must supply a compatible `libopendal_c.so` via `OPENDAL_C_LIB_PATH`. macOS amd64 also needs `libopendal_c` from the system or via `OPENDAL_C_LIB_PATH`. The native library is extracted to the user cache on first use; set `OPENDAL_CACHE_DIR` to choose a writable, executable cache directory.
+:::
 
 ### Google Cloud Storage Configuration Example
 
@@ -343,9 +306,13 @@ opendal_azblob_root=/filecodebox
 opendal_azblob_container=your-container
 opendal_azblob_account_name=your_account
 opendal_azblob_account_key=your_key
+# Optional: defaults to https://<account_name>.blob.core.windows.net when omitted
+# opendal_azblob_endpoint=https://your_account.blob.core.windows.net
 ```
 
 ### Supported Services
+
+Select the service with `opendal_scheme` and pass remaining parameters as `opendal_<scheme>_<setting>` (for example `opendal_s3_bucket`, `opendal_gcs_bucket`, or `opendal_azblob_container`). If a service is unavailable or required options are missing, initialization returns a clear configuration error.
 
 OpenDAL supports numerous storage services. For the complete list, see the [OpenDAL Official Documentation](https://opendal.apache.org/docs/rust/opendal/services/index.html).
 
@@ -362,7 +329,7 @@ Common services include:
 ::: warning OpenDAL Notes
 1. Services integrated via OpenDAL download through server proxy, consuming both storage service and server bandwidth
 2. Compared to native S3/OneDrive support, OpenDAL may lack some debugging information
-3. OpenDAL is written in Rust with good performance
+3. OpenDAL core is written in Rust, called from the Go backend through its official binding
 :::
 
 ## Storage Selection Recommendations

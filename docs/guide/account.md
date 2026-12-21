@@ -9,7 +9,7 @@ FileCodeBox 现在提供统一控制台：管理员与普通用户共用一套�
 - 初始化页面填写管理员账号（默认 `admin`）和密码；管理员不存在于普通用户表中。
 - 管理员账号可以在「管理 → 系统与 IP 库 → 管理员账号」中修改，修改需要当前密码，并且会轮换 JWT 密钥，所有会话立即失效。
 - 普通用户不能注册或使用与管理员相同的账号名。
-- 忘记管理员密码：停止服务后执行 `python -m apps.base.cli reset-admin-password`，按提示交互式输入两次新密码。命令只更新管理员密码哈希并轮换 `jwt_secret`，普通用户、分享记录与其他配置都会保留，已有登录会话全部失效。Docker 部署先停止服务，再执行 `docker compose run --rm --no-deps --entrypoint python file-code-box -m apps.base.cli reset-admin-password`。
+- 忘记管理员密码：停止服务后执行 `./qingyu-share reset-admin-password`，按提示交互式输入两次新密码。命令只更新管理员密码哈希并轮换 `jwt_secret`，普通用户、分享记录与其他配置都会保留，已有登录会话全部失效。Docker 部署先停止服务，再执行 `docker compose stop file-code-box && docker compose run --rm --no-deps file-code-box reset-admin-password`。
 
 ## 默认策略
 

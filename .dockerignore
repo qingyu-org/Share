@@ -1,50 +1,40 @@
-# Git
+# Git and CI
 .git
+.github
 .gitignore
 .gitattributes
 
-# IDE
+# Editors and local tooling
 .idea
 .vscode
 *.swp
 *.swo
+.claude
 
-# Documentation
+# Documentation and release artifacts
 *.md
 docs/
 LICENSE
+dist/
+release-notes/
 
-# Development
+# Local runtime data (mounted as a volume)
+data/
+logs/
+media/
+themes/
+
+# Legacy caches and local environments
 .venv
+venv
 __pycache__
 *.pyc
 *.pyo
 .pytest_cache
-.coverage
-htmlcov/
+.mypy_cache
+.ruff_cache
+.cache
+node_modules/
 
-# macOS
-.DS_Store
-._*
-
-# Frontend source (will be built from GitHub)
-fcb-fronted/
-themes/
-
-# Test files
-test_*.py
+# Test sources
 tests/
-
-# Data (should be mounted as volume)
-data/
-
-# GitHub
-.github/
-
-# Docker
-Dockerfile
-docker-compose.yml
-.dockerignore
-
-# Claude
-.claude/

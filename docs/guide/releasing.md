@@ -1,26 +1,20 @@
 # 版本发布
 
-发布只需要在 GitHub Actions 中手动运行 **Release** 工作流并输入版本号（例如 `2.9.0` 或 `v2.9.0`）。
+发布只需要在 GitHub Actions 中手动运行 **Publish release** 工作流并输入版本号（例如 `2.11.0` 或 `v2.11.0`）。
+
+发布前请确认：
+
+1. 已更新 `VERSION`（必须与发布版本完全一致）并同步 `.release-please-manifest.json`、`docker-compose.yml`、README 与文档首页中的版本。
+2. 已在 `release-notes/vX.Y.Z.md` 写好同时包含 `## 中文` 与 `## English` 两个二级标题的发布说明。
+3. CI 通过 gofmt、go vet、golangci-lint、竞态测试与 govulncheck。
 
 工作流会依次完成：
 
-1. 校验版本号格式与标签是否已存在。
-2. 同步 `VERSION`、`.release-please-manifest.json`、`docker-compose.yml`、README 和文档首页中的镜像版本。
-3. 提交 `chore(release): vX.Y.Z` 到 `master`，创建并推送 `vX.Y.Z` 标签。
-4. 创建 GitHub Release，自动生成变更说明；勾选预发布时标记为 prerelease。
-5. 触发 `docker-image.yml` 构建 `linux/amd64`、`linux/arm64` 镜像。
+1. 校验版本号格式、`VERSION`、标签是否指向同一提交，并检查双语发布说明。
+2. 运行 `go vet`、`go test ./...`、控制台语法检查与 govulncheck。
+3. 构建 6 个跨平台压缩包（Linux/macOS/Windows × amd64/arm64）并生成 `checksums.txt`。
+4. 构建 `linux/amd64`、`linux/arm64` 镜像并推送到 `ghcr.io/qingyu-org/share`。
+   - 正式版本发布 `X.Y.Z` 与 `latest`，预发布版本只发布 `X.Y.Z`。
+5. 创建 GitHub Release，上传全部压缩包、校验和及双语发布说明。
 
-镜像会推送到：
-
-- GHCR：`ghcr.io/<owner>/<repo>`
-- Docker Hub：`<DOCKER_USERNAME>/filecodebox`（配置了 `DOCKER_USERNAME` / `DOCKER_PASSWORD` Secrets 时）
-
-正式版本同时发布 `X.Y.Z`、`X.Y` 和 `latest`；预发布版本不会移动 `latest`。分支构建继续使用 `dev` 或 `edge-*` 标签。
-
-首次启用前，请在 GitHub 仓库完成以下设置：
-
-- `Settings → Actions → General → Workflow permissions` 选择读写权限，允许工作流提交版本变更、打标签并创建 Release。
-- 如需要 Docker Hub，配置 `DOCKER_USERNAME` 和 `DOCKER_PASSWORD` Actions Secrets；未配置时只推送 GHCR。
-- 保护分支如禁止直接推送 `master`，请为 GitHub Actions 放行，或改为允许工作流创建发布提交。
-
-后端运行版本来自 `VERSION`。正式标签必须与 `VERSION` 完全一致。Docker 镜像的 OCI 标签记录后端与两个前端仓库当次解析到的精确提交，便于定位构建内容。
+镜像构建参数 `VERSION` 与 `APP_VERSION` 来自发布版本；前端 2024/2023 主题会从各自仓库的默认分支解析精确提交并写入 OCI 标签，便于追溯构建内容。发布只需要 `GITHUB_TOKEN` 默认权限中的 `contents: write` 与 `packages: write`，无需额外 Registry Secret。

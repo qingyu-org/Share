@@ -160,7 +160,7 @@ FileCodeBox 支持两种配置方式：
 
 适合个人或小团队使用，限制较宽松：
 
-```python
+```jsonc
 {
     "name": "我的文件分享",
     "upload_size": 52428800,        # 50MB
@@ -175,7 +175,7 @@ FileCodeBox 支持两种配置方式：
 
 适合公开服务，需要更严格的限制：
 
-```python
+```jsonc
 {
     "name": "公共文件快递柜",
     "upload_size": 10485760,        # 10MB
@@ -193,7 +193,7 @@ FileCodeBox 支持两种配置方式：
 
 适合企业内部使用，支持大文件和分片上传：
 
-```python
+```jsonc
 {
     "name": "企业文件中转站",
     "upload_size": 1073741824,      # 1GB

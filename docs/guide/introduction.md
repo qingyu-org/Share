@@ -9,8 +9,7 @@
 [![GitHub issues](https://img.shields.io/github/issues/vastsa/FileCodeBox)](https://github.com/vastsa/FileCodeBox/issues)
 [![GitHub license](https://img.shields.io/github/license/vastsa/FileCodeBox)](https://github.com/vastsa/FileCodeBox/blob/master/LICENSE)
 [![QQ Group](https://img.shields.io/badge/QQ%20Group-739673698-blue.svg)](https://qm.qq.com/q/PemPzhdEIM)
-[![Python Version](https://img.shields.io/badge/Python-3.8+-blue.svg)](https://www.python.org)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.68+-green.svg)](https://fastapi.tiangolo.com)
+[![Go Version](https://img.shields.io/badge/Go-1.26+-00ADD8.svg?logo=go)](https://go.dev)
 [![Vue Version](https://img.shields.io/badge/Vue.js-3.x-brightgreen.svg)](https://v3.vuejs.org)
 </div>
 
@@ -46,7 +45,7 @@
 
 ## 📝 项目简介
 
-FileCodeBox 是一个基于 FastAPI + Vue3 开发的轻量级文件分享工具。它允许用户通过简单的方式分享文本和文件，接收者只需要一个提取码就可以取得文件，就像从快递柜取出快递一样简单。
+FileCodeBox 是一个基于 Go + Vue3 开发的轻量级文件分享工具。它允许用户通过简单的方式分享文本和文件，接收者只需要一个提取码就可以取得文件，就像从快递柜取出快递一样简单。
 
 ## 🎯 应用场景
 
@@ -87,7 +86,7 @@ FileCodeBox 是一个基于 FastAPI + Vue3 开发的轻量级文件分享工具�
 <tr>
 <td align="center">
 <h4>🚀 轻量简洁</h4>
-基于 FastAPI + SQLite3 + Vue3 + ElementUI，部署简单，性能出色
+基于 Go + SQLite3 + Vue3，单二进制部署简单，性能出色
 </td>
 <td align="center">
 <h4>📤 便捷上传</h4>
@@ -165,18 +164,18 @@ docker run -d --restart unless-stopped \
 
 1. 克隆项目
 ```bash
-git clone https://github.com/vastsa/FileCodeBox.git
+git clone https://github.com/qingyu-org/Share.git
 ```
 
-2. 安装依赖
+2. 编译
 ```bash
-cd FileCodeBox
-pip install -r requirements.txt
+cd Share
+go build -o qingyu-share ./cmd/qingyu-share
 ```
 
 3. 启动服务
 ```bash
-python main.py
+./qingyu-share serve
 ```
 
 ## 📖 使用说明
@@ -201,32 +200,29 @@ python main.py
 
 ### 项目结构
 ```
-FileCodeBox/
-├── apps/           # 应用代码
-│   ├── admin/     # 管理后台
-│   └── base/      # 基础功能
-├── core/          # 核心功能
-├── data/          # 数据目录
-└── fcb-fronted/   # 前端代码
+Share/
+├── cmd/qingyu-share/   # 入口与离线密码重置
+├── internal/           # 配置、数据库、认证、存储、HTTP API 与服务
+├── console/            # 无构建依赖的控制台 SPA
+├── docs/               # VitePress 文档
+├── scripts/            # 发布与校验脚本
+└── release-notes/      # 双语发布说明
 ```
 
 ### 开发环境
-- Python 3.8+
-- Node.js 14+
+- Go 1.26+
+- Node.js（仅用于校验控制台脚本语法与文档构建）
 - Vue 3
-- FastAPI
 
 ### 本地开发
 1. 后端开发
 ```bash
-python main.py
+go run ./cmd/qingyu-share serve
 ```
 
-2. 前端开发
+2. 运行测试
 ```bash
-cd fcb-fronted
-npm install
-npm run dev
+go test ./...
 ```
 
 ## 🤝 贡献指南

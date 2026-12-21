@@ -51,7 +51,7 @@ services:
       # 反向代理后面部署时改成代理网段，例如 172.16.0.0/12
       - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-}
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:12345/health', timeout=3)"]
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:12345/health"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -74,7 +74,7 @@ FileCodeBox 不提供默认账号或密码。第一次启动后：
 2. 设置管理员账号（默认 `admin`）、密码（至少 8 位）与站点名称
 3. 初始化完成后自动进入 `http://localhost:12345/console/`
 
-登录账号是初始化时设置的管理员账号（默认 `admin`），密码是刚设置的那个。普通用户由管理员在「用户管理」中创建，或开放注册后自行注册。忘记密码没有内置找回，可删除 `data/filecodebox.db` 重新初始化（会丢失账号与分享记录）。
+登录账号是初始化时设置的管理员账号（默认 `admin`），密码是刚设置的那个。普通用户由管理员在「用户管理」中创建，或开放注册后自行注册。忘记管理员密码时停止服务，在数据目录可访问的主机执行 `./qingyu-share reset-admin-password`（Docker：`docker compose stop file-code-box && docker compose run --rm --no-deps file-code-box reset-admin-password`）交互式重置，不会丢失账号与分享记录。
 
 #### 环境变量
 
@@ -88,7 +88,6 @@ FileCodeBox 不提供默认账号或密码。第一次启动后：
 | `ACCESS_LOG` | `false`（生产环境） | 是否启用 HTTP 访问日志；调试请求时可设为 `true` |
 | `FORWARDED_ALLOW_IPS` | 空 | 信任哪些代理的 `X-Forwarded-*`；反向代理部署时填代理网段，否则日志与限流只能看到代理 IP |
 | `TIMEOUT_KEEP_ALIVE` | `5` | HTTP Keep-Alive 空闲超时（秒）；前置反向代理后可调大以减少重复握手 |
-| `MALLOC_TRIM_THRESHOLD_` | `65536` | glibc 归还空闲堆的阈值（字节）；降低大文件请求后的常驻内存（仅 glibc 镜像生效） |
 
 生产环境默认只输出 warning、error 等关键日志，并限制 Docker 日志最多保留 3 个 10 MB 文件。
 
@@ -126,27 +125,22 @@ location / {
 
 ### 手动部署
 
-推荐 Python 3.12。
+需要 Go 1.26 或更高版本。
 
 1. 克隆项目
 ```bash
-git clone https://github.com/vastsa/FileCodeBox.git
-cd FileCodeBox
+git clone https://github.com/qingyu-org/Share.git
+cd Share
 ```
 
-2. 安装依赖
+2. 编译二进制
 ```bash
-python -m venv .venv
-# Windows
-.venv\Scripts\activate
-# macOS / Linux
-# source .venv/bin/activate
-pip install -r requirements.txt
+go build -o qingyu-share ./cmd/qingyu-share
 ```
 
 3. 启动服务
 ```bash
-python -m uvicorn main:app --host 127.0.0.1 --port 12345
+./qingyu-share serve
 ```
 
 仓库不包含 `themes/` 构建产物：本地源码运行时 `/console/` 完全可用，公开首页 `/` 需要主题文件，Docker 构建会自动编译主题。

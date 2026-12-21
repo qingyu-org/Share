@@ -59,7 +59,7 @@ Limit the number of uploads from a single IP within a specified time:
 
 **Configuration examples:**
 
-```python
+```jsonc
 # Relaxed configuration: Max 20 uploads in 5 minutes
 {
     "upload_minute": 5,
@@ -91,7 +91,7 @@ Limit the number of error attempts from a single IP to prevent brute-force attac
 
 **Configuration example:**
 
-```python
+```jsonc
 # Anti-brute-force configuration: Max 3 errors in 5 minutes
 {
     "error_minute": 5,
@@ -151,7 +151,7 @@ For public services, it's recommended to:
 2. Set `max_save_seconds` to limit maximum retention time
 3. Prefer using `count` method for automatic deletion after download
 
-```python
+```jsonc
 # Recommended configuration for public services
 {
     "expire_style": ["hour", "minute", "count"],
@@ -163,7 +163,7 @@ For public services, it's recommended to:
 
 In some cases, you may need to temporarily disable upload functionality:
 
-```python
+```jsonc
 {
     "open_upload": 0  # Disable upload functionality
 }
@@ -296,7 +296,7 @@ Before deploying FileCodeBox, confirm the following security configurations:
 
 ### Public Service Configuration
 
-```python
+```jsonc
 {
     "show_admin_addr": 0,
     "upload_size": 10485760,           # 10MB
@@ -315,7 +315,7 @@ The admin password is not part of the config file; change it under **Admin → S
 
 ### Internal Service Configuration
 
-```python
+```jsonc
 {
     "show_admin_addr": 1,
     "upload_size": 104857600,          # 100MB

@@ -1,0 +1,549 @@
+// Package config holds the site configuration model, defaults, and pure
+// validation/formatting helpers shared by the HTTP and service layers.
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+const (
+	AdminSessionExpireDefault = 30 * 24 * 60 * 60
+	AdminSessionExpireMin     = 24 * 60 * 60
+	AdminSessionExpireMax     = 365 * 24 * 60 * 60
+	AuthPolicySavedKey        = "auth_policy_saved"
+	LegacyDefaultAdminToken   = "FileCodeBox" + "2023"
+)
+
+// DefaultConfig mirrors the Python DEFAULT_CONFIG exactly; the SQLite keyvalue
+// row `settings` stores a JSON object of overrides merged over these values.
+var DefaultConfig = map[string]any{
+	"file_storage":   "local",
+	"storage_path":   "",
+	"storage_limit":  0,
+	"name":           "清羽中转",
+	"description":    "qingyu share · 轻量、安全的文件与文本中转站",
+	"site_icon":      "",
+	"public_url":     "",
+	"notify_title":   "系统通知",
+	"notify_content": `欢迎使用 FileCodeBox，本程序开源于 <a href="https://github.com/vastsa/FileCodeBox" target="_blank">Github</a> ，欢迎Star和Fork。`,
+	"page_explain":   "请勿上传或分享违法内容。根据《中华人民共和国网络安全法》、《中华人民共和国刑法》、《中华人民共和国治安管理处罚法》等相关规定。 传播或存储违法、违规内容，会受到相关处罚，严重者将承担刑事责任。本站坚决配合相关部门，确保网络内容的安全，和谐，打造绿色网络环境。",
+	"keywords":       "清羽中转站, 文件中转, 口令分享, 文件中转站, FileCodeBox",
+
+	"s3_access_key_id":     "",
+	"s3_secret_access_key": "",
+	"s3_bucket_name":       "",
+	"s3_endpoint_url":      "",
+	"s3_region_name":       "auto",
+	"s3_signature_version": "s3v2",
+	"s3_hostname":          "",
+	"s3_addressing_style":  "auto",
+	"s3_proxy":             0,
+	"max_save_seconds":     0,
+	"aws_session_token":    "",
+
+	"onedrive_domain":    "",
+	"onedrive_client_id": "",
+	"onedrive_username":  "",
+	"onedrive_password":  "",
+	"onedrive_root_path": "filebox_storage",
+	"onedrive_proxy":     0,
+
+	"webdav_root_path": "filebox_storage",
+	"webdav_proxy":     0,
+	"webdav_url":       "",
+	"webdav_username":  "",
+	"webdav_password":  "",
+
+	"admin_token":                  "",
+	"admin_username":               "admin",
+	"jwt_secret":                   "",
+	"admin_session_expire":         AdminSessionExpireDefault,
+	"open_upload":                  1,
+	"download_require_login":       0,
+	"mcp_require_token":            0,
+	"mcp_max_body_size":            16 * 1024 * 1024,
+	"upload_size":                  1024 * 1024 * 10,
+	"max_chunk_count":              1000,
+	"max_chunk_size":               16 * 1024 * 1024,
+	"max_concurrent_chunk_uploads": 4,
+	"allowed_file_types":           []any{"*"},
+	"expire_style":                 []any{"day", "hour", "minute", "forever", "count"},
+	"code_generate_type":           "secret",
+	"upload_minute":                1,
+	"upload_count":                 10,
+	"enable_chunk":                 0,
+	"opacity":                      0.9,
+	"background":                   "",
+	"themes_choices": []any{
+		map[string]any{"name": "2023", "key": "themes/2023", "author": "Lan", "version": "1.0"},
+		map[string]any{"name": "2024", "key": "themes/2024", "author": "Lan", "version": "1.0"},
+	},
+	"themes_select":      "themes/2024",
+	"error_minute":       1,
+	"error_count":        10,
+	"login_count":        5,
+	"login_minute":       15,
+	"server_workers":     1,
+	"server_host":        "0.0.0.0",
+	"server_port":        12345,
+	"show_admin_addr":    0,
+	"robots_text":        "User-agent: *\nDisallow: /",
+	"trusted_proxies":    []any{},
+	"chunk_expire_hours": 24,
+	"opendal_scheme":     "s3",
+
+	"register_enabled":             0,
+	AuthPolicySavedKey:             0,
+	"password_login_enabled":       1,
+	"email_login_enabled":          1,
+	"email_code_login_enabled":     0,
+	"email_register_verify":        1,
+	"oauth_login_enabled":          0,
+	"oauth_register_enabled":       0,
+	"oauth_auto_link_email":        1,
+	"user_session_expire_days":     7,
+	"password_min_length":          8,
+	"default_user_valid_days":      30,
+	"self_renew_enabled":           1,
+	"renew_days":                   30,
+	"max_user_valid_days":          365,
+	"default_daily_upload_bytes":   0,
+	"default_daily_download_bytes": 0,
+	"default_daily_upload_count":   0,
+	"default_daily_download_count": 0,
+	"default_download_bytes_limit": 0,
+	"default_storage_bytes_limit":  0,
+	"max_expire_count":             1000,
+	"log_retention_days":           30,
+
+	"smtp_enabled":                0,
+	"smtp_host":                   "",
+	"smtp_port":                   587,
+	"smtp_username":               "",
+	"smtp_password":               "",
+	"smtp_from":                   "",
+	"smtp_from_name":              "FileCodeBox",
+	"smtp_use_tls":                1,
+	"smtp_use_ssl":                0,
+	"email_code_ttl_seconds":      600,
+	"email_code_cooldown_seconds": 60,
+	"email_code_daily_limit":      10,
+
+	"ip2region_enabled":       1,
+	"ip2region_auto_download": 1,
+	"ip2region_xdb_path":      "",
+	"ip2region_download_url":  "https://cdn.jsdelivr.net/gh/lionsoul2014/ip2region@master/data/ip2region_v4.xdb",
+}
+
+// InternalConfigKeys are never exposed through the generic config API.
+var InternalConfigKeys = map[string]bool{
+	"jwt_secret":       true,
+	"admin_username":   true,
+	AuthPolicySavedKey: true,
+}
+
+// Settings is a concurrency-safe snapshot of defaults overlaid with the DB row.
+type Settings struct {
+	mu         sync.RWMutex
+	user       map[string]any
+	values     map[string]any
+	generation uint64
+}
+
+func NewSettings(user map[string]any) *Settings {
+	s := &Settings{}
+	s.Replace(user)
+	return s
+}
+
+func (s *Settings) Replace(user map[string]any) {
+	merged := make(map[string]any, len(DefaultConfig)+len(user))
+	for k, v := range DefaultConfig {
+		merged[k] = cloneValue(v)
+	}
+	for k, v := range user {
+		merged[k] = cloneValue(v)
+	}
+	s.mu.Lock()
+	s.user = cloneMap(user)
+	s.values = merged
+	s.generation++
+	s.mu.Unlock()
+}
+
+// Generation increases whenever the settings snapshot is replaced, letting
+// cached storage clients refresh after configuration changes.
+func (s *Settings) Generation() uint64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.generation
+}
+
+func cloneMap(in map[string]any) map[string]any {
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[k] = cloneValue(v)
+	}
+	return out
+}
+
+func cloneValue(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		return cloneMap(t)
+	case []any:
+		out := make([]any, len(t))
+		for i, item := range t {
+			out[i] = cloneValue(item)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+func (s *Settings) Get(key string) any {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.values[key]
+}
+
+func (s *Settings) Has(key string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, ok := s.values[key]
+	return ok
+}
+
+func (s *Settings) UserMap() map[string]any {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return cloneMap(s.user)
+}
+
+func (s *Settings) All() map[string]any {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return cloneMap(s.values)
+}
+
+func (s *Settings) String(key string) string {
+	v := s.Get(key)
+	if v == nil {
+		return ""
+	}
+	if str, ok := v.(string); ok {
+		return str
+	}
+	return fmt.Sprint(v)
+}
+
+func (s *Settings) Int(key string) int { return int(s.Int64(key)) }
+
+func (s *Settings) Int64(key string) int64 {
+	switch v := s.Get(key).(type) {
+	case int:
+		return int64(v)
+	case int64:
+		return v
+	case int32:
+		return int64(v)
+	case float64:
+		return int64(v)
+	case float32:
+		return int64(v)
+	case json.Number:
+		n, _ := v.Int64()
+		return n
+	case string:
+		n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+		if err == nil {
+			return n
+		}
+		f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		if err == nil {
+			return int64(f)
+		}
+	}
+	return 0
+}
+
+func (s *Settings) Float64(key string) float64 {
+	switch v := s.Get(key).(type) {
+	case float64:
+		return v
+	case float32:
+		return float64(v)
+	case int:
+		return float64(v)
+	case int64:
+		return float64(v)
+	case json.Number:
+		f, _ := v.Float64()
+		return f
+	case string:
+		f, _ := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		return f
+	}
+	return 0
+}
+
+func (s *Settings) Bool(key string) bool { return s.Int(key) != 0 }
+
+func (s *Settings) Strings(key string) []string {
+	switch v := s.Get(key).(type) {
+	case []string:
+		return append([]string(nil), v...)
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			out = append(out, fmt.Sprint(item))
+		}
+		return out
+	case string:
+		parts := strings.Split(v, ",")
+		out := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if t := strings.TrimSpace(p); t != "" {
+				out = append(out, t)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func (s *Settings) UnknownKeys() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var unknown []string
+	for k := range s.user {
+		if _, ok := DefaultConfig[k]; !ok {
+			unknown = append(unknown, k)
+		}
+	}
+	sort.Strings(unknown)
+	return unknown
+}
+
+func (s *Settings) AdminUsername() string {
+	if v := strings.TrimSpace(s.String("admin_username")); v != "" {
+		return v
+	}
+	return "admin"
+}
+
+func (s *Settings) AdminSessionExpireSeconds() int {
+	v := s.Int("admin_session_expire")
+	if v < AdminSessionExpireMin || v > AdminSessionExpireMax || v%AdminSessionExpireMin != 0 {
+		return AdminSessionExpireDefault
+	}
+	return v
+}
+
+func (s *Settings) UserSessionExpireSeconds() int {
+	days := s.Int("user_session_expire_days")
+	if days < 1 {
+		days = 1
+	}
+	if days > 365 {
+		days = 365
+	}
+	return days * 24 * 60 * 60
+}
+
+func (s *Settings) SMTPConfigured() bool {
+	return s.Bool("smtp_enabled") && strings.TrimSpace(s.String("smtp_host")) != "" && strings.TrimSpace(s.String("smtp_from")) != ""
+}
+
+// IntValue converts arbitrary JSON/string values into int64 (used for config writes).
+func IntValue(v any) (int64, bool) {
+	switch t := v.(type) {
+	case nil:
+		return 0, false
+	case bool:
+		if t {
+			return 1, true
+		}
+		return 0, true
+	case int:
+		return int64(t), true
+	case int64:
+		return t, true
+	case float64:
+		if math.IsNaN(t) || math.IsInf(t, 0) {
+			return 0, false
+		}
+		return int64(t), true
+	case json.Number:
+		n, err := t.Int64()
+		return n, err == nil
+	case string:
+		s := strings.TrimSpace(t)
+		if s == "" {
+			return 0, false
+		}
+		n, err := strconv.ParseInt(s, 10, 64)
+		if err != nil {
+			f, ferr := strconv.ParseFloat(s, 64)
+			if ferr != nil {
+				return 0, false
+			}
+			return int64(f), true
+		}
+		return n, true
+	default:
+		return 0, false
+	}
+}
+
+func BoolValue(v any) bool {
+	switch t := v.(type) {
+	case bool:
+		return t
+	case string:
+		switch strings.ToLower(strings.TrimSpace(t)) {
+		case "1", "true", "on", "yes":
+			return true
+		default:
+			return false
+		}
+	default:
+		n, _ := IntValue(v)
+		return n != 0
+	}
+}
+
+func NormalizeAllowedFileTypes(v any) []string {
+	var raw []string
+	switch t := v.(type) {
+	case string:
+		for _, item := range strings.Split(t, ",") {
+			if s := strings.TrimSpace(item); s != "" {
+				raw = append(raw, strings.ToLower(s))
+			}
+		}
+	case []string:
+		for _, item := range t {
+			if s := strings.TrimSpace(item); s != "" {
+				raw = append(raw, strings.ToLower(s))
+			}
+		}
+	case []any:
+		for _, item := range t {
+			if s := strings.TrimSpace(fmt.Sprint(item)); s != "" {
+				raw = append(raw, strings.ToLower(s))
+			}
+		}
+	}
+	if len(raw) == 0 {
+		return []string{"*"}
+	}
+	return raw
+}
+
+var backgroundForbidden = regexp.MustCompile(`['"() ;\\]`)
+
+// ValidateBackgroundURL mirrors Python validate_background_url.
+func ValidateBackgroundURL(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", nil
+	}
+	u, err := url.Parse(value)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("background 必须是 http(s) 完整 URL 或留空")
+	}
+	if backgroundForbidden.MatchString(value) {
+		return "", fmt.Errorf("background URL 含有不允许的字符")
+	}
+	return value, nil
+}
+
+// NormalizePublicURL validates and normalizes the public root URL.
+func NormalizePublicURL(value string) (string, error) {
+	raw := strings.TrimSpace(value)
+	if raw == "" {
+		return "", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return "", fmt.Errorf("站点公开地址必须是 http(s) 根地址，例如 https://files.example.com")
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
+var adminUsernameRe = regexp.MustCompile(`^[A-Za-z0-9_\-一-龥]{2,32}$`)
+
+func NormalizeAdminUsername(value string) (string, error) {
+	username := strings.TrimSpace(value)
+	if !adminUsernameRe.MatchString(username) {
+		return "", fmt.Errorf("管理员账号需为 2-32 位字母、数字、下划线、连字符或中文")
+	}
+	return username, nil
+}
+
+// PublicConfig is the legacy public configuration object.
+func (s *Settings) PublicConfig() map[string]any {
+	flag := func(v any) int {
+		if BoolValue(v) {
+			return 1
+		}
+		return 0
+	}
+	return map[string]any{
+		"name":                   s.String("name"),
+		"description":            s.String("description"),
+		"explain":                s.String("page_explain"),
+		"upload_size":            s.Int64("upload_size"),
+		"allowed_file_types":     s.Get("allowed_file_types"),
+		"expire_style":           s.Get("expire_style"),
+		"enable_chunk":           s.Int("enable_chunk"),
+		"open_upload":            flag(s.Get("open_upload")),
+		"download_require_login": flag(s.Get("download_require_login")),
+		"register_enabled":       flag(s.Get("register_enabled")),
+		"icon":                   s.String("site_icon"),
+		"console_url":            "/console/",
+		"notify_title":           s.String("notify_title"),
+		"notify_content":         s.String("notify_content"),
+		"show_admin_address":     flag(s.Get("show_admin_addr")),
+		"max_save_seconds":       s.Int64("max_save_seconds"),
+		"max_expire_count":       s.Int64("max_expire_count"),
+		"background":             s.String("background"),
+	}
+}
+
+func (s *Settings) PublicMeta(appVersion string) map[string]any {
+	return map[string]any{
+		"version": appVersion,
+		"api": map[string]any{
+			"legacy_config": "/",
+			"public_config": "/api/v1/config",
+			"health":        "/health",
+		},
+		"features": map[string]any{
+			"chunk_upload":           s.Bool("enable_chunk"),
+			"guest_upload":           s.Bool("open_upload"),
+			"download_require_login": s.Bool("download_require_login"),
+			"register_enabled":       s.Bool("register_enabled"),
+			"admin_address_visible":  s.Bool("show_admin_addr"),
+			"expiration_modes":       s.Get("expire_style"),
+		},
+		"limits": map[string]any{
+			"upload_size":           s.Int64("upload_size"),
+			"allowed_file_types":    s.Get("allowed_file_types"),
+			"max_save_seconds":      s.Int64("max_save_seconds"),
+			"upload_window_minutes": s.Int64("upload_minute"),
+			"upload_window_count":   s.Int64("upload_count"),
+		},
+	}
+}

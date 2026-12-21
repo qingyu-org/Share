@@ -161,7 +161,7 @@ For detailed storage configuration, see [Storage Configuration](/en/guide/storag
 
 Suitable for personal or small team use with relaxed limits:
 
-```python
+```jsonc
 {
     "name": "My File Share",
     "upload_size": 52428800,        # 50MB
@@ -176,7 +176,7 @@ Suitable for personal or small team use with relaxed limits:
 
 Suitable for public services requiring stricter limits:
 
-```python
+```jsonc
 {
     "name": "Public File Box",
     "upload_size": 10485760,        # 10MB
@@ -194,7 +194,7 @@ Suitable for public services requiring stricter limits:
 
 Suitable for enterprise internal use with large file and chunked upload support:
 
-```python
+```jsonc
 {
     "name": "Enterprise File Transfer",
     "upload_size": 1073741824,      # 1GB

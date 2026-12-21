@@ -59,7 +59,7 @@ FileCodeBox 内置了基于 IP 的速率限制机制，可以有效防止滥用�
 
 **配置示例：**
 
-```python
+```jsonc
 # 宽松配置：5分钟内最多上传20次
 {
     "upload_minute": 5,
@@ -90,7 +90,7 @@ FileCodeBox 内置了基于 IP 的速率限制机制，可以有效防止滥用�
 
 **配置示例：**
 
-```python
+```jsonc
 # 防暴力破解配置：5分钟内最多允许3次错误
 {
     "error_minute": 5,
@@ -150,7 +150,7 @@ FileCodeBox 内置了基于 IP 的速率限制机制，可以有效防止滥用�
 2. 设置 `max_save_seconds` 限制最长保存时间
 3. 优先使用 `count` 方式，下载后自动删除
 
-```python
+```jsonc
 # 公开服务推荐配置
 {
     "expire_style": ["hour", "minute", "count"],
@@ -162,7 +162,7 @@ FileCodeBox 内置了基于 IP 的速率限制机制，可以有效防止滥用�
 
 在某些情况下，您可能需要临时关闭上传功能：
 
-```python
+```jsonc
 {
     "open_upload": 0  # 关闭上传功能
 }
@@ -227,7 +227,7 @@ server {
 
 FileCodeBox 只有在“直接连接方是可信代理”时才会读取转发头，否则一律使用直连地址，防止客户端伪造 `X-Forwarded-For` 绕过限流。信任方式有两种：
 
-- Docker 部署：设置 `FORWARDED_ALLOW_IPS` 为代理网段（健康检查与 uvicorn 都使用该值）；
+- Docker 部署：设置 `FORWARDED_ALLOW_IPS` 为代理网段（Go 服务与健康检查都使用该配置）；
 - 源码部署：在后台「认证与站点」把代理地址加入 `trusted_proxies`（如 `127.0.0.1/32,172.16.0.0/12`）。
 
 反向代理需要设置：
@@ -295,7 +295,7 @@ your-domain.com {
 
 ### 公开服务配置
 
-```python
+```jsonc
 {
     "show_admin_addr": 0,
     "upload_size": 10485760,           # 10MB
@@ -314,7 +314,7 @@ your-domain.com {
 
 ### 内部服务配置
 
-```python
+```jsonc
 {
     "show_admin_addr": 1,
     "upload_size": 104857600,          # 100MB

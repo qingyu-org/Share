@@ -1,26 +1,20 @@
 # Releasing
 
-The project uses Semantic Versioning and Conventional Commits.
+Run the **Publish release** workflow manually in GitHub Actions with a version such as `2.11.0` or `v2.11.0`.
 
-Complete these settings once in the backend GitHub repository:
+Before releasing, make sure that:
 
-- In `Settings → Actions → General → Workflow permissions`, grant read/write
-  access and allow GitHub Actions to create pull requests. The frontend repository
-  only needs the default read-only Actions permission.
-- Keep squash merging enabled. The release workflow waits for required checks
-  before merging the release pull request.
-- Add `DOCKER_USERNAME` and `DOCKER_PASSWORD` Actions secrets to the backend repository.
+1. `VERSION` is updated to the exact release version and matches `.release-please-manifest.json`, `docker-compose.yml`, the README, and the documentation home page.
+2. `release-notes/vX.Y.Z.md` exists and contains both `## 中文` and `## English` level-two headings.
+3. CI passes gofmt, go vet, golangci-lint, race tests, and govulncheck.
 
-1. Merge commits using Conventional Commit types such as `feat:` and `fix:` into the default branch.
-2. Release Please creates and merges the release pull request and updates `VERSION` and the changelog.
-3. The workflow then creates `vX.Y.Z`, a GitHub Release, and dispatches the production image build.
-4. Releases publish `X.Y.Z`, `X.Y`, and `latest`; branches publish `dev` or `edge-*` images.
-5. Each image build resolves the latest commit from both frontend default branches automatically.
+The workflow then:
 
-Every `fix:`, `feat:`, or breaking change merged into the default branch therefore
-creates a Patch, Minor, or Major release automatically. Non-release commits such
-as `docs:` and `chore:` do not publish a release on their own.
+1. Validates the SemVer tag, `VERSION`, tag/commit consistency, and bilingual release notes.
+2. Runs `go vet`, `go test ./...`, console syntax checks, and govulncheck.
+3. Builds six cross-platform archives (Linux/macOS/Windows × amd64/arm64) and `checksums.txt`.
+4. Builds and pushes multi-arch `linux/amd64` and `linux/arm64` images to `ghcr.io/qingyu-org/share`.
+   - Stable releases publish `X.Y.Z` and `latest`; prereleases publish only `X.Y.Z`.
+5. Creates a GitHub Release with all archives, checksums, and the bilingual release notes.
 
-The backend runtime version comes from `VERSION`. Container branch builds inject a
-commit-qualified development version through `APP_VERSION`; release tags must exactly
-match `VERSION`. OCI image labels record the resolved backend and frontend commits for traceability.
+The image build receives `VERSION` and `APP_VERSION` from the release version. The 2024/2023 frontend themes are resolved to exact commits from their default branches and recorded in OCI labels for traceability. Publishing only needs the default `GITHUB_TOKEN` permissions `contents: write` and `packages: write`; no extra registry secret is required.

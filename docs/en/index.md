@@ -2,33 +2,36 @@
 layout: home
 
 hero:
-  name: "FileCodeBox"
+  name: "Qingyu Share"
   text: "Share files like picking up a package"
-  tagline: A lightweight, modern, self-hosted service for files and text
+  tagline: Multi-user, deduplicated, secure self-hosted file and text sharing
   image:
     src: /logo_small.png
-    alt: FileCodeBox
+    alt: Qingyu Share
   actions:
     - theme: brand
       text: Get Started
       link: /en/guide/getting-started
     - theme: alt
       text: Live Demo
-      link: https://share.lanol.cn
+      link: https://share.liushen.fun
     - theme: alt
       text: Deployment Guide
       link: /en/guide/getting-started#docker-deployment-recommended
 
 features:
   - icon: 01
-    title: Share instantly
-    details: Files and text in one flow, with batch, chunked, and resumable uploads
+    title: Multi-user console
+    details: Admins and users share one interface; site login supports username / email + password
   - icon: 02
-    title: Flexible expiry
-    details: Expire by time or retrieval count, or keep content permanently
+    title: Content deduplication
+    details: Identical files reuse one stored object via ref_cnt; deleting or expiry only releases references
   - icon: 03
+    title: Flexible expiry
+    details: Expire by time or retrieval count, or keep content permanently with automatic cleanup
+  - icon: 04
     title: Own your data
-    details: Local, S3, OneDrive, WebDAV, and OpenDAL storage
+    details: Local, S3, OneDrive, WebDAV, and OpenDAL storage backends
 ---
 
 ## Start in 30 seconds
@@ -42,7 +45,7 @@ docker run -d --restart unless-stopped \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
   --name filecodebox \
-  ghcr.io/qingyu-org/share:2.11.0 # x-release-please-version
+  ghcr.io/qingyu-org/share:2.12.0 # x-release-please-version
 ```
 
 Open `http://localhost:12345` and complete the first-run setup.
@@ -51,7 +54,7 @@ Open `http://localhost:12345` and complete the first-run setup.
   <a class="doc-path" href="/en/guide/getting-started">
     <span>Get started</span>
     <strong>Deploy, initialize, and upgrade</strong>
-    <small>Run FileCodeBox from a clean server →</small>
+    <small>Run Qingyu Share from a clean server →</small>
   </a>
   <a class="doc-path" href="/en/guide/storage">
     <span>Operate</span>
@@ -86,5 +89,5 @@ Open `http://localhost:12345` and complete the first-run setup.
 </table>
 
 ::: warning Responsible use
-Use FileCodeBox only for lawful file and text sharing. Operators are responsible for deployment security, data compliance, and content moderation.
+Use Qingyu Share only for lawful file and text sharing. Operators are responsible for deployment security, data compliance, and content moderation.
 :::

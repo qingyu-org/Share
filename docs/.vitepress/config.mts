@@ -2,8 +2,8 @@ import { defineConfig } from 'vitepress'
 
 // https://vitepress.dev/reference/site-config
 export default defineConfig({
-  title: 'FileCodeBox',
-  description: 'FileCodeBox 自托管文件与文本分享服务文档',
+  title: '青羽分享 · Qingyu Share',
+  description: '青羽分享 · 轻量、安全、可自托管的文件与文本分享服务文档',
   lang: 'zh-CN',
   lastUpdated: true,
   cleanUrls: true,
@@ -18,8 +18,8 @@ export default defineConfig({
     root: {
       label: '简体中文',
       lang: 'zh-CN',
-      title: 'FileCodeBox',
-      description: '匿名口令分享文本，文件',
+      title: '青羽分享 · Qingyu Share',
+      description: '多用户、可去重的文件与文本口令分享服务',
       themeConfig: {
         logo: '/logo_small.png',
         nav: [
@@ -38,11 +38,11 @@ export default defineConfig({
           {
             text: '资源',
             items: [
-              { text: '在线体验', link: 'https://share.lanol.cn' },
+              { text: '在线体验', link: 'https://share.liushen.fun' },
               { text: '部署案例', link: '/showcase' },
               { text: '更新日志', link: '/changelog' },
               { text: '贡献指南', link: '/contributing' },
-              { text: 'GitHub', link: 'https://github.com/vastsa/FileCodeBox' },
+              { text: 'GitHub', link: 'https://github.com/qingyu-org/Share' },
             ],
           },
         ],
@@ -53,7 +53,7 @@ export default defineConfig({
               text: '开始',
               items: [
                 {
-                  text: '什么是 FileCodeBox',
+                  text: '什么是青羽分享',
                   link: '/guide/introduction',
                 },
                 { text: '快速开始', link: '/guide/getting-started' },
@@ -102,14 +102,14 @@ export default defineConfig({
           ],
         },
         socialLinks: [
-          { icon: 'github', link: 'https://github.com/vastsa/FileCodeBox' },
+          { icon: 'github', link: 'https://github.com/qingyu-org/Share' },
         ],
         footer: {
           message: '基于 LGPL-3.0 许可证发布',
-          copyright: 'Copyright © 2022-present FileCodeBox',
+          copyright: 'Copyright © 2022-present Qingyu Share',
         },
         editLink: {
-          pattern: 'https://github.com/vastsa/FileCodeBox/edit/master/docs/:path',
+          pattern: 'https://github.com/qingyu-org/Share/edit/master/docs/:path',
           text: '在 GitHub 上编辑此页',
         },
         docFooter: {
@@ -139,8 +139,8 @@ export default defineConfig({
     en: {
       label: 'English',
       lang: 'en-US',
-      title: 'FileCodeBox',
-      description: 'Simple and efficient file sharing tool',
+      title: '青羽分享 · Qingyu Share',
+      description: 'A lightweight, secure, self-hosted file and text sharing service',
       themeConfig: {
         logo: '/logo_small.png',
         nav: [
@@ -159,11 +159,11 @@ export default defineConfig({
           {
             text: 'Resources',
             items: [
-              { text: 'Live Demo', link: 'https://share.lanol.cn' },
+              { text: 'Live Demo', link: 'https://share.liushen.fun' },
               { text: 'Showcase', link: '/en/showcase' },
               { text: 'Changelog', link: '/en/changelog' },
               { text: 'Contributing', link: '/en/contributing' },
-              { text: 'GitHub', link: 'https://github.com/vastsa/FileCodeBox' },
+              { text: 'GitHub', link: 'https://github.com/qingyu-org/Share' },
             ],
           },
         ],
@@ -174,7 +174,7 @@ export default defineConfig({
               text: 'Start',
               items: [
                 {
-                  text: 'What is FileCodeBox',
+                  text: 'What is Qingyu Share',
                   link: '/en/guide/introduction',
                 },
                 {
@@ -229,14 +229,14 @@ export default defineConfig({
           ],
         },
         socialLinks: [
-          { icon: 'github', link: 'https://github.com/vastsa/FileCodeBox' },
+          { icon: 'github', link: 'https://github.com/qingyu-org/Share' },
         ],
         footer: {
           message: 'Released under the LGPL-3.0 license',
-          copyright: 'Copyright © 2022-present FileCodeBox',
+          copyright: 'Copyright © 2022-present Qingyu Share',
         },
         editLink: {
-          pattern: 'https://github.com/vastsa/FileCodeBox/edit/master/docs/:path',
+          pattern: 'https://github.com/qingyu-org/Share/edit/master/docs/:path',
           text: 'Edit this page on GitHub',
         },
         docFooter: {
@@ -271,13 +271,13 @@ export default defineConfig({
 
     // 社交链接
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/vastsa/FileCodeBox' },
+      { icon: 'github', link: 'https://github.com/qingyu-org/Share' },
     ],
 
     // 页脚
     footer: {
       message: '基于 LGPL-3.0 license 发布',
-      copyright: 'Copyright © 2022-present FileCodeBox',
+      copyright: 'Copyright © 2022-present Qingyu Share',
     },
 
     // 搜索

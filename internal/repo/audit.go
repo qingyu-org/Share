@@ -330,6 +330,25 @@ func (s *Store) UpdateEmailCode(id int64, fields map[string]any) error {
 	return err
 }
 
+// MarkEmailCodeUsed atomically consumes a verification code once.
+func (s *Store) MarkEmailCodeUsed(id int64) (bool, error) {
+	res, err := s.DB.Exec(`UPDATE email_codes SET used = 1 WHERE id = ? AND used = 0`, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n == 1, nil
+}
+
+// IncrementEmailCodeAttempts records a wrong guess atomically.
+func (s *Store) IncrementEmailCodeAttempts(id int64) error {
+	_, err := s.DB.Exec(`UPDATE email_codes SET attempts = attempts + 1 WHERE id = ? AND used = 0`, id)
+	return err
+}
+
 func (s *Store) DeleteEmailCode(id int64) error {
 	_, err := s.DB.Exec(`DELETE FROM email_codes WHERE id = ?`, id)
 	return err

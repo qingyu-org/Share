@@ -262,7 +262,7 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) error
 	if strings.Contains(strings.ToLower(r.Header.Get("Accept")), "application/json") {
 		return ok(w, map[string]any{"ok": true, "admin": "/#/admin"})
 	}
-	s.writeSetupHTML(w, http.StatusOK, s.App.SetupSuccessHTML())
+	s.writeSetupHTML(w, http.StatusOK, s.App.SetupSuccessHTML(""))
 	return nil
 }
 

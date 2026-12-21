@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"html"
 	"html/template"
 	"net/url"
 	"strconv"
@@ -388,7 +389,13 @@ func (a *App) SetupPageHTML(errMsg string, form map[string]any) (string, error) 
 	return buildSetupPage(a, errMsg, form)
 }
 
-func (a *App) SetupSuccessHTML() string { return setupSuccessPage }
+func (a *App) SetupSuccessHTML(adminUsername string) string {
+	username := strings.TrimSpace(adminUsername)
+	if username == "" {
+		username = a.Cfg.AdminUsername()
+	}
+	return strings.ReplaceAll(setupSuccessPage, "__ADMIN_USERNAME__", html.EscapeString(username))
+}
 
 // ReadSetupPayload parses either JSON or urlencoded setup submissions.
 func ReadSetupPayload(contentType string, body []byte) (map[string]any, error) {

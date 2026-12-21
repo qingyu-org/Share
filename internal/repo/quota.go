@@ -41,12 +41,17 @@ func (s *Store) reservedTotalTx(tx *sql.Tx, now time.Time, ownerID *int64, exclu
 }
 
 func (s *Store) usedStorageTx(tx *sql.Tx, ownerID *int64) (int64, error) {
-	q := `SELECT COALESCE(SUM(size), 0) FROM filecodes WHERE (file_path IS NULL OR file_path != '` + localRefMarker + `')`
+	q := `SELECT COALESCE(SUM(obj_size), 0) FROM (
+		SELECT MAX(size) AS obj_size FROM filecodes WHERE (file_path IS NULL OR file_path != '` + localRefMarker + `')`
 	args := []any{}
 	if ownerID != nil {
 		q += ` AND owner_id = ?`
 		args = append(args, *ownerID)
 	}
+	q += `
+		GROUP BY CASE WHEN file_path IS NOT NULL AND file_path != '' AND uuid_file_name IS NOT NULL AND uuid_file_name != ''
+			THEN file_path || char(31) || uuid_file_name ELSE 'row:' || CAST(id AS TEXT) END
+	)`
 	var total sql.NullInt64
 	err := tx.QueryRow(q, args...).Scan(&total)
 	return total.Int64, err

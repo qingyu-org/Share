@@ -1,6 +1,6 @@
 # Releasing
 
-Run the **Publish release** workflow manually in GitHub Actions with a version such as `2.11.0` or `v2.11.0`.
+Run the **Publish release** workflow manually in GitHub Actions with a version such as `2.12.0` or `v2.12.0`.
 
 Before releasing, make sure that:
 

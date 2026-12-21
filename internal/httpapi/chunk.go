@@ -85,9 +85,16 @@ func (s *Server) handleChunkInit(w http.ResponseWriter, r *http.Request) error {
 	if _, err := s.App.EnforceUploadQuota(actor, fileSize, false); err != nil {
 		return err
 	}
-	existing, err := s.App.Store.FindResumeSession(fileHash, fileSize, safeFileName, ownerID)
-	if err != nil {
-		return err
+	// Guest uploads have no stable owner, so resuming by public file metadata
+	// would let one guest take over another guest's upload session. Only
+	// authenticated owners may resume their own sessions; guests get a fresh
+	// upload_id each time.
+	var existing *repo.UploadChunk
+	if ownerID != nil {
+		existing, err = s.App.Store.FindResumeSession(fileHash, fileSize, safeFileName, ownerID)
+		if err != nil {
+			return err
+		}
 	}
 	if existing != nil {
 		if existing.SavePath == nil || *existing.SavePath == "" {
@@ -396,7 +403,7 @@ func (s *Server) completedShareForUpload(uploadID string, actor *service.Actor) 
 
 func completedShareDetail(fc *repo.FileCode) map[string]string {
 	name := fc.Prefix + fc.Suffix
-	if fc.UUIDFileName != nil && *fc.UUIDFileName != "" {
+	if name == "" && fc.UUIDFileName != nil && *fc.UUIDFileName != "" {
 		name = *fc.UUIDFileName
 	}
 	return map[string]string{"code": fc.Code, "name": name}

@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS filecodes (
     used_count INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     file_hash VARCHAR(64),
+    ref_cnt INTEGER NOT NULL DEFAULT 1,
     is_chunked BOOL NOT NULL DEFAULT 0,
     upload_id VARCHAR(36)
 );
@@ -257,6 +258,8 @@ CREATE INDEX IF NOT EXISTS idx_filecodes_code_1c7ee7 ON filecodes (code);
 CREATE INDEX IF NOT EXISTS idx_filecodes_expired_at ON filecodes (expired_at);
 CREATE INDEX IF NOT EXISTS idx_filecodes_created_at ON filecodes (created_at);
 CREATE INDEX IF NOT EXISTS idx_filecodes_owner_id ON filecodes (owner_id);
+CREATE INDEX IF NOT EXISTS idx_filecodes_hash_size ON filecodes (file_hash, size);
+CREATE INDEX IF NOT EXISTS idx_filecodes_object ON filecodes (file_path, uuid_file_name);
 CREATE INDEX IF NOT EXISTS idx_keyvalue_key_eab890 ON keyvalue (key);
 CREATE INDEX IF NOT EXISTS idx_uploadchunk_upload_chunk ON uploadchunk (upload_id, chunk_index);
 CREATE INDEX IF NOT EXISTS idx_uploadchunk_owner_id ON uploadchunk (owner_id);
@@ -293,6 +296,7 @@ CREATE INDEX IF NOT EXISTS idx_auth_tickets_expires_at ON auth_tickets (expires_
 // they are applied only when missing so existing databases migrate in place.
 var columnUpgrades = []struct{ table, column, ddl string }{
 	{"filecodes", "file_hash", "ALTER TABLE filecodes ADD COLUMN file_hash VARCHAR(128)"},
+	{"filecodes", "ref_cnt", "ALTER TABLE filecodes ADD COLUMN ref_cnt INTEGER NOT NULL DEFAULT 1"},
 	{"filecodes", "is_chunked", "ALTER TABLE filecodes ADD COLUMN is_chunked BOOL NOT NULL DEFAULT 0"},
 	{"filecodes", "upload_id", "ALTER TABLE filecodes ADD COLUMN upload_id VARCHAR(128)"},
 	{"filecodes", "owner_id", "ALTER TABLE filecodes ADD COLUMN owner_id INTEGER"},

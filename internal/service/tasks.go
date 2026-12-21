@@ -110,14 +110,8 @@ func (a *App) taskExpireFiles(ctx context.Context) {
 		return
 	}
 	for _, fc := range files {
-		if !shouldSkipStorageDelete(fc) {
-			if err := a.DeleteStoredObject(st, storedFileOf(fc)); err != nil {
-				logger.Errorf("删除过期文件失败 code=%s: %v", fc.Code, err)
-				continue
-			}
-		}
-		if err := a.Store.DeleteFileCode(fc.ID); err != nil {
-			logger.Errorf("删除记录失败 code=%s: %v", fc.Code, err)
+		if err := a.DeleteFileRecord(fc, st); err != nil {
+			logger.Errorf("删除过期文件失败 code=%s: %v", fc.Code, err)
 		}
 	}
 }

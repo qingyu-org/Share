@@ -40,12 +40,7 @@ func (a *App) ConsoleOverview() map[string]any {
 	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, repo.CST)
 	total, active, disabled, expired, _ := a.Store.CountUsers()
 	files, _ := a.Store.ListAllFiles()
-	var storageUsed int64
-	for _, fc := range files {
-		if !isLocalRef(fc) {
-			storageUsed += fc.Size
-		}
-	}
+	storageUsed, _ := a.Store.SumOwnedStorage(nil, nil, nil)
 	uploadsToday, _ := a.Store.CountLogs("upload", &start, false)
 	downloadsToday, _ := a.Store.CountLogs("download", &start, false)
 	guestUploads, _ := a.Store.CountLogs("upload", &start, true)
@@ -86,6 +81,26 @@ func (a *App) ConsoleOverview() map[string]any {
 	}
 }
 
+func uniqueStoredSize(files []*repo.FileCode, include func(*repo.FileCode) bool) int64 {
+	seen := map[string]bool{}
+	var total int64
+	for _, fc := range files {
+		if fc == nil || isLocalRef(fc) || (include != nil && !include(fc)) {
+			continue
+		}
+		key := fmt.Sprintf("row:%d", fc.ID)
+		if fc.FilePath != nil && *fc.FilePath != "" && fc.UUIDFileName != nil && *fc.UUIDFileName != "" {
+			key = "obj:" + *fc.FilePath + "\x1f" + *fc.UUIDFileName
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		total += fc.Size
+	}
+	return total
+}
+
 func (a *App) Dashboard() map[string]any {
 	now := repo.Now()
 	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, repo.CST)
@@ -93,7 +108,6 @@ func (a *App) Dashboard() map[string]any {
 	yesterdayEnd := todayStart.Add(-time.Microsecond)
 	all, _ := a.Store.ListAllFiles()
 	var totalFiles, expiredCount, textCount, chunkedCount, usedCount int64
-	var allSize, yesterdaySize, todaySize int64
 	var yesterdayCount, todayCount int
 	suffixCounts := map[string]int{}
 	for _, fc := range all {
@@ -108,20 +122,11 @@ func (a *App) Dashboard() map[string]any {
 			chunkedCount++
 		}
 		usedCount += int64(fc.UsedCount)
-		if !isLocalRef(fc) {
-			allSize += fc.Size
-		}
 		if !fc.CreatedAt.Before(yesterdayStart) && !fc.CreatedAt.After(yesterdayEnd) {
 			yesterdayCount++
-			if !isLocalRef(fc) {
-				yesterdaySize += fc.Size
-			}
 		}
 		if !fc.CreatedAt.Before(todayStart) {
 			todayCount++
-			if !isLocalRef(fc) {
-				todaySize += fc.Size
-			}
 		}
 		if fc.Text == nil {
 			suffix := fc.Suffix
@@ -131,6 +136,13 @@ func (a *App) Dashboard() map[string]any {
 			suffixCounts[suffix]++
 		}
 	}
+	allSize := uniqueStoredSize(all, nil)
+	yesterdaySize := uniqueStoredSize(all, func(fc *repo.FileCode) bool {
+		return !fc.CreatedAt.Before(yesterdayStart) && !fc.CreatedAt.After(yesterdayEnd)
+	})
+	todaySize := uniqueStoredSize(all, func(fc *repo.FileCode) bool {
+		return !fc.CreatedAt.Before(todayStart)
+	})
 	type suffixEntry struct {
 		suffix string
 		count  int

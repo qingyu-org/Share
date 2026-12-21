@@ -71,9 +71,9 @@ INSERT INTO migrates (migration_file) VALUES ('migrations_001.py');
 	}
 	// Legacy data preserved.
 	var code string
-	var size int64
-	if err := db.QueryRow(`SELECT code, size FROM filecodes WHERE code = 'legacy'`).Scan(&code, &size); err != nil || code != "legacy" || size != 42 {
-		t.Fatalf("legacy file row lost: %q %d %v", code, size, err)
+	var size, refCnt int64
+	if err := db.QueryRow(`SELECT code, size, ref_cnt FROM filecodes WHERE code = 'legacy'`).Scan(&code, &size, &refCnt); err != nil || code != "legacy" || size != 42 || refCnt != 1 {
+		t.Fatalf("legacy file row lost: %q %d ref_cnt=%d %v", code, size, refCnt, err)
 	}
 	// Legacy settings keys normalized and unknown keys preserved.
 	var raw string
@@ -92,7 +92,7 @@ INSERT INTO migrates (migration_file) VALUES ('migrations_001.py');
 	}
 	// Additive columns created.
 	for _, col := range []struct{ table, name string }{
-		{"filecodes", "file_hash"}, {"filecodes", "is_chunked"}, {"filecodes", "upload_id"},
+		{"filecodes", "file_hash"}, {"filecodes", "ref_cnt"}, {"filecodes", "is_chunked"}, {"filecodes", "upload_id"},
 		{"filecodes", "owner_id"}, {"uploadchunk", "save_path"}, {"uploadchunk", "owner_id"},
 	} {
 		ok, err := columnExistsQuery(db, col.table, col.name)

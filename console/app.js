@@ -390,10 +390,8 @@ function goHome() {
 
 function brandMark(size = 42) {
   const siteIcon = state.config && state.config.site && state.config.site.icon;
-  if (siteIcon) {
-    return `<span class="brand-mark" style="width:${size}px;height:${size}px"><img src="${e(siteIcon)}" alt=""></span>`;
-  }
-  return `<span class="brand-mark" style="width:${size}px;height:${size}px">${icon('external', Math.round(size * 0.52))}</span>`;
+  const source = siteIcon || '/console/favicon.png';
+  return `<span class="brand-mark" style="width:${size}px;height:${size}px"><img src="${e(source)}" alt=""></span>`;
 }
 
 function brandCopy(subtitle) {

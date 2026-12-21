@@ -1,0 +1,419 @@
+diff --git a/src/App.vue b/src/App.vue
+index b2d6bc4..fe3fc9e 100644
+--- a/src/App.vue
++++ b/src/App.vue
+@@ -26,7 +26,9 @@ const { config } = storeToRefs(configStore)
+ const adminStore = useAdminStore()
+ const { t } = useI18n()
+ const { verifySession } = useAdminSession()
+-const showAdminAddress = computed(() => config.value.show_admin_addr === 1)
++const showAdminAddress = computed(
++  () => config.value.show_admin_addr === 1 && (!adminStore.isAuthenticated || adminStore.isAdmin)
++)
+ const adminEntryLabel = computed(() =>
+   t(adminStore.isAuthenticated ? 'admin.session.loggedIn' : 'admin.session.loggedOut')
+ )
+diff --git a/src/composables/useAdminLogin.ts b/src/composables/useAdminLogin.ts
+index 2f68aaf..cbcd546 100644
+--- a/src/composables/useAdminLogin.ts
++++ b/src/composables/useAdminLogin.ts
+@@ -7,10 +7,16 @@ import { getErrorMessage } from '@/utils/common'
+ export function useAdminLogin() {
+   const alertStore = useAlertStore()
+   const adminStore = useAdminStore()
++  const account = ref('')
+   const password = ref('')
+   const isLoading = ref(false)
+ 
+   const validateForm = () => {
++    if (!account.value.trim()) {
++      alertStore.showAlert('请输入用户名或邮箱', 'error')
++      return false
++    }
++
+     if (!password.value) {
+       alertStore.showAlert('无效的密码', 'error')
+       return false
+@@ -29,18 +35,19 @@ export function useAdminLogin() {
+ 
+     isLoading.value = true
+     try {
+-      const response = await AuthService.login(password.value)
++      const response = await AuthService.login(account.value.trim(), password.value)
+       if (!response.detail?.token || !response.detail.expires_at) {
+         alertStore.showAlert('登录失败：未获取到有效令牌', 'error')
+         return false
+       }
+ 
+       adminStore.login({
+-        id: response.detail.id || 'admin',
+-        username: response.detail.username || 'admin',
++        id: response.detail.id || 'user',
++        username: response.detail.username || account.value.trim(),
+         token: response.detail.token,
+         token_type: response.detail.token_type,
+-        expires_at: response.detail.expires_at
++        expires_at: response.detail.expires_at,
++        is_admin: response.detail.is_admin === true
+       })
+       return true
+     } catch (error: unknown) {
+@@ -52,6 +59,7 @@ export function useAdminLogin() {
+   }
+ 
+   return {
++    account,
+     password,
+     isLoading,
+     handleSubmit
+diff --git a/src/constants/index.ts b/src/constants/index.ts
+index 4d2d0c8..9e963f8 100644
+--- a/src/constants/index.ts
++++ b/src/constants/index.ts
+@@ -6,6 +6,7 @@ export const STORAGE_KEYS = {
+   ADMIN_PASSWORD: 'adminPassword',
+   TOKEN: 'token',
+   TOKEN_EXPIRES_AT: 'tokenExpiresAt',
++  IS_ADMIN: 'isAdmin',
+   CONFIG: 'config',
+   NOTIFY: 'notify'
+ } as const
+diff --git a/src/layout/AdminLayout/AdminLayout.vue b/src/layout/AdminLayout/AdminLayout.vue
+index 75f4a3a..6f3e1c6 100644
+--- a/src/layout/AdminLayout/AdminLayout.vue
++++ b/src/layout/AdminLayout/AdminLayout.vue
+@@ -16,9 +16,9 @@
+       >
+         <div class="flex min-w-0 items-center">
+           <div
+-            class="theme-brand flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl transition-colors"
++            class="theme-brand flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-2xl transition-colors"
+           >
+-            <BoxIcon class="h-5 w-5 shrink-0" />
++            <img src="/assets/logo_small.png" alt="" class="h-full w-full object-cover" />
+           </div>
+           <h1
+             @click="router.push('/')"
+@@ -121,7 +121,6 @@
+ <script setup lang="ts">
+ import { computed, ref, onMounted, onUnmounted } from 'vue'
+ import {
+-  BoxIcon,
+   MenuIcon,
+   XIcon,
+   FolderIcon,
+diff --git a/src/router/index.ts b/src/router/index.ts
+index cead42e..ab36ec0 100644
+--- a/src/router/index.ts
++++ b/src/router/index.ts
+@@ -1,7 +1,7 @@
+ import { createRouter, createWebHashHistory } from 'vue-router'
+ import type { RouteRecordRaw } from 'vue-router'
+ import { ROUTE_NAMES, ROUTES } from '@/constants'
+-import { hasValidStoredAdminSession } from '@/utils/auth-storage'
++import { hasValidStoredAdminSession, readStoredIsAdmin } from '@/utils/auth-storage'
+ 
+ const publicPageMeta = {
+   showGlobalControls: true,
+@@ -11,6 +11,7 @@ const publicPageMeta = {
+ 
+ const adminPageMeta = {
+   requiresAuth: true,
++  requiresAdmin: true,
+   showGlobalControls: false,
+   showRouteLoading: false
+ }
+@@ -118,6 +119,9 @@ router.beforeEach((to) => {
+       }
+     }
+   }
++  if (to.meta.requiresAdmin && !readStoredIsAdmin()) {
++    return ROUTES.HOME
++  }
+ })
+ 
+ export default router
+diff --git a/src/services/auth.ts b/src/services/auth.ts
+index 47fb448..985d306 100644
+--- a/src/services/auth.ts
++++ b/src/services/auth.ts
+@@ -1,16 +1,62 @@
+ import api from './client'
++import { readStoredToken, readStoredTokenExpiresAt } from '@/utils/auth-storage'
+ import type { AdminUser, ApiResponse } from '@/types'
+ 
++interface LoginDetail {
++  token?: string
++  token_type?: string
++  expires_at?: number
++  is_admin?: boolean
++  user?: { id?: string | number; username?: string }
++}
++
++interface MeDetail {
++  is_admin?: boolean
++  user?: { id?: string | number; username?: string }
++}
++
+ export class AuthService {
+-  static async login(password: string): Promise<ApiResponse<AdminUser>> {
+-    return api.post('/admin/login', { password })
++  static async login(account: string, password: string): Promise<ApiResponse<AdminUser>> {
++    const response = (await api.post('/auth/login', { account, password })) as ApiResponse<LoginDetail>
++    const detail = response.detail
++    if (!detail?.token) {
++      return { ...response, detail: undefined }
++    }
++    return {
++      ...response,
++      detail: {
++        id: String(detail.user?.id ?? 'user'),
++        username: detail.user?.username || account,
++        token: detail.token,
++        token_type: detail.token_type || 'Bearer',
++        expires_at: Number(detail.expires_at) || 0,
++        is_admin: detail.is_admin === true
++      }
++    }
+   }
+ 
+   static async logout(): Promise<ApiResponse> {
+-    return api.post('/admin/logout')
++    return api.post('/auth/logout')
+   }
+ 
+   static async verifyToken(): Promise<ApiResponse<AdminUser>> {
+-    return api.get('/admin/verify')
++    const token = readStoredToken()
++    const expiresAt = readStoredTokenExpiresAt()
++    const response = (await api.get('/auth/me')) as unknown as ApiResponse<MeDetail>
++    const detail = response.detail
++    if (!detail?.user || !token || !expiresAt) {
++      return { ...response, detail: undefined }
++    }
++    return {
++      ...response,
++      detail: {
++        id: String(detail.user.id ?? 'user'),
++        username: detail.user.username || '',
++        token,
++        token_type: 'Bearer',
++        expires_at: expiresAt,
++        is_admin: detail.is_admin === true
++      }
++    }
+   }
+ }
+diff --git a/src/stores/adminStore.ts b/src/stores/adminStore.ts
+index f855f6e..f789541 100644
+--- a/src/stores/adminStore.ts
++++ b/src/stores/adminStore.ts
+@@ -6,9 +6,11 @@ import {
+   clearStoredToken,
+   hasValidStoredAdminSession,
+   readStoredAdminPassword,
++  readStoredIsAdmin,
+   readStoredToken,
+   readStoredTokenExpiresAt,
+   writeStoredAdminPassword,
++  writeStoredIsAdmin,
+   writeStoredToken
+ } from '@/utils/auth-storage'
+ 
+@@ -23,6 +25,7 @@ export const useAdminStore = defineStore('admin', () => {
+   const token = ref(storedSessionIsValid ? readStoredToken() : '')
+   const expiresAt = ref(storedSessionIsValid ? readStoredTokenExpiresAt() : null)
+   const isLoggedIn = ref(!!token.value)
++  const isAdmin = ref(storedSessionIsValid ? readStoredIsAdmin() : false)
+   const userInfo = ref<AdminUser | null>(null)
+ 
+   // 计算属性
+@@ -67,6 +70,10 @@ export const useAdminStore = defineStore('admin', () => {
+   const setUserInfo = (user: AdminUser) => {
+     userInfo.value = user
+     isLoggedIn.value = true
++    if (user.is_admin !== undefined) {
++      isAdmin.value = user.is_admin === true
++      writeStoredIsAdmin(isAdmin.value)
++    }
+     setToken(user.token, user.expires_at)
+   }
+ 
+@@ -80,6 +87,7 @@ export const useAdminStore = defineStore('admin', () => {
+     token.value = ''
+     expiresAt.value = null
+     isLoggedIn.value = false
++    isAdmin.value = false
+     userInfo.value = null
+ 
+     clearStoredAuth()
+@@ -91,6 +99,7 @@ export const useAdminStore = defineStore('admin', () => {
+       token.value = storedToken
+       expiresAt.value = readStoredTokenExpiresAt()
+       isLoggedIn.value = true
++      isAdmin.value = readStoredIsAdmin()
+       scheduleExpiration(expiresAt.value)
+     } else {
+       logout()
+@@ -105,6 +114,7 @@ export const useAdminStore = defineStore('admin', () => {
+     token,
+     expiresAt,
+     isLoggedIn,
++    isAdmin,
+     userInfo,
+ 
+     // 计算属性
+diff --git a/src/types/auth.ts b/src/types/auth.ts
+index 0f0bb18..d6e3e66 100644
+--- a/src/types/auth.ts
++++ b/src/types/auth.ts
+@@ -5,4 +5,5 @@ export interface AdminUser {
+   token_type?: string
+   expires_at: number
+   expires_in?: number
++  is_admin?: boolean
+ }
+diff --git a/src/utils/auth-storage.ts b/src/utils/auth-storage.ts
+index 36a7fd4..cc5be2b 100644
+--- a/src/utils/auth-storage.ts
++++ b/src/utils/auth-storage.ts
+@@ -34,6 +34,14 @@ export function hasValidStoredAdminSession(): boolean {
+   return !!token && expiresAt !== null && expiresAt > Date.now() / 1000
+ }
+ 
++export function readStoredIsAdmin(): boolean {
++  return localStorage.getItem(STORAGE_KEYS.IS_ADMIN) === '1'
++}
++
++export function writeStoredIsAdmin(value: boolean) {
++  localStorage.setItem(STORAGE_KEYS.IS_ADMIN, value ? '1' : '0')
++}
++
+ export function writeStoredToken(token: string, expiresAt?: number) {
+   localStorage.setItem(STORAGE_KEYS.TOKEN, token)
+   const normalizedExpiresAt = Number(expiresAt) || readTokenPayloadExpiration(token)
+@@ -48,9 +56,11 @@ export function clearStoredAuth() {
+   localStorage.removeItem(STORAGE_KEYS.ADMIN_PASSWORD)
+   localStorage.removeItem(STORAGE_KEYS.TOKEN)
+   localStorage.removeItem(STORAGE_KEYS.TOKEN_EXPIRES_AT)
++  localStorage.removeItem(STORAGE_KEYS.IS_ADMIN)
+ }
+ 
+ export function clearStoredToken() {
+   localStorage.removeItem(STORAGE_KEYS.TOKEN)
+   localStorage.removeItem(STORAGE_KEYS.TOKEN_EXPIRES_AT)
++  localStorage.removeItem(STORAGE_KEYS.IS_ADMIN)
+ }
+diff --git a/src/views/manage/LoginView.vue b/src/views/manage/LoginView.vue
+index aa73c01..4c0405c 100644
+--- a/src/views/manage/LoginView.vue
++++ b/src/views/manage/LoginView.vue
+@@ -14,24 +14,11 @@
+       :class="[isDarkMode ? 'bg-gray-800 border-gray-600' : 'bg-white/70 border-gray-200']"
+     >
+       <div>
+-        <div class="mx-auto h-16 w-16 relative">
+-          <div
+-            class="absolute inset-0 rounded-2xl"
+-            :class="isDarkMode ? 'bg-white/10' : 'bg-zinc-950'"
+-          ></div>
+-          <div
+-            class="absolute -inset-2 rounded-[1.35rem] opacity-40 blur-md"
+-            :class="isDarkMode ? 'bg-white/10' : 'bg-zinc-300'"
+-          ></div>
+-          <div
+-            :class="[
+-              'absolute inset-1 rounded-[1rem] flex items-center justify-center',
+-              isDarkMode ? 'bg-zinc-900' : 'bg-white'
+-            ]"
+-          >
+-            <BoxIcon :class="['h-8 w-8', isDarkMode ? 'text-zinc-100' : 'text-zinc-600']" />
+-          </div>
+-        </div>
++        <img
++          src="/assets/logo_small.png"
++          alt=""
++          class="mx-auto h-20 w-20 rounded-[1.35rem] shadow-lg"
++        />
+         <h2
+           :class="[
+             'mt-6 text-center text-3xl font-extrabold',
+@@ -43,18 +30,25 @@
+       </div>
+       <form class="mt-8 space-y-6" @submit.prevent="submitLogin">
+         <input type="hidden" name="remember" value="true" />
+-        <label for="username" class="sr-only">用户名</label>
+-        <input
+-          id="username"
+-          name="username"
+-          type="text"
+-          autocomplete="username"
+-          value="admin"
+-          readonly
+-          tabindex="-1"
+-          class="sr-only"
+-        />
+         <div class="rounded-md shadow-sm -space-y-px">
++          <div>
++            <label for="account" class="sr-only">用户名 / 邮箱</label>
++            <input
++              id="account"
++              name="account"
++              type="text"
++              autocomplete="username"
++              required
++              v-model="account"
++              :class="[
++                'appearance-none rounded-t-md relative block w-full px-4 py-3 border transition-all duration-200 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-zinc-500 focus:border-zinc-500 focus:z-10 sm:text-sm backdrop-blur-sm',
++                isDarkMode
++                  ? 'bg-gray-800/50 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500 focus:ring-zinc-500 focus:border-zinc-500'
++                  : 'bg-white/50 border-gray-300 text-gray-900 hover:border-gray-400'
++              ]"
++              placeholder="用户名 / 邮箱"
++            />
++          </div>
+           <div>
+             <label for="password" class="sr-only">密码</label>
+             <input
+@@ -65,7 +59,7 @@
+               required
+               v-model="password"
+               :class="[
+-                'appearance-none rounded-t-md relative block w-full px-4 py-3 border transition-all duration-200 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-zinc-500 focus:border-zinc-500 focus:z-10 sm:text-sm backdrop-blur-sm',
++                'appearance-none rounded-b-md relative block w-full px-4 py-3 border transition-all duration-200 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-zinc-500 focus:border-zinc-500 focus:z-10 sm:text-sm backdrop-blur-sm',
+                 isDarkMode
+                   ? 'bg-gray-800/50 border-gray-600 text-white placeholder-gray-400 hover:border-gray-500 focus:ring-zinc-500 focus:border-zinc-500'
+                   : 'bg-white/50 border-gray-300 text-gray-900 hover:border-gray-400'
+@@ -98,21 +92,28 @@
+ <script setup lang="ts">
+ import { inject } from 'vue'
+ import { useRoute, useRouter } from 'vue-router'
+-import { BoxIcon } from 'lucide-vue-next'
+ import { useAdminLogin } from '@/composables'
+ import { ROUTES } from '@/constants'
++import { useAdminStore } from '@/stores/adminStore'
+ 
+ const isDarkMode = inject('isDarkMode')
+ const router = useRouter()
+ const route = useRoute()
+-const { password, isLoading, handleSubmit } = useAdminLogin()
++const adminStore = useAdminStore()
++const { account, password, isLoading, handleSubmit } = useAdminLogin()
+ 
+ const getRedirectPath = () => {
+   const redirect = route.query.redirect
+-  if (typeof redirect === 'string' && redirect.startsWith('/')) {
++  if (typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//')) {
++    if (
++      !adminStore.isAdmin &&
++      (redirect === ROUTES.ADMIN || redirect.startsWith(`${ROUTES.ADMIN}/`))
++    ) {
++      return ROUTES.HOME
++    }
+     return redirect
+   }
+-  return ROUTES.ADMIN
++  return adminStore.isAdmin ? ROUTES.ADMIN : ROUTES.SEND
+ }
+ 
+ const submitLogin = async () => {

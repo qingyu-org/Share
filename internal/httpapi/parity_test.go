@@ -258,6 +258,78 @@ func TestSetupGateAndCustomAdminUsername(t *testing.T) {
 	}
 }
 
+func TestSetupHTMLFormFlowAndLayout(t *testing.T) {
+	env := newEnv(t)
+	if err := os.WriteFile(filepath.Join(env.base, "console", "favicon.png"), []byte("png-icon"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	asset := env.req(http.MethodGet, "/console/favicon.png", nil, map[string]string{"Accept": "image/png"})
+	assetBody, _ := io.ReadAll(asset.Body)
+	asset.Body.Close()
+	if asset.StatusCode != 200 || string(assetBody) != "png-icon" {
+		t.Fatalf("pre-init console asset = %d %q, want file (not setup HTML)", asset.StatusCode, assetBody)
+	}
+	page := env.req(http.MethodGet, "/setup", nil, map[string]string{"Accept": "text/html"})
+	bodyBytes, _ := io.ReadAll(page.Body)
+	page.Body.Close()
+	pageHTML := string(bodyBytes)
+	if page.StatusCode != http.StatusOK {
+		t.Fatalf("setup page status = %d", page.StatusCode)
+	}
+	for _, want := range []string{
+		`<section class="panel basic-panel">`,
+		`<div class="form-grid">`,
+		`name="admin_username"`,
+		`name="admin_password"`,
+	} {
+		if !strings.Contains(pageHTML, want) {
+			t.Fatalf("setup page missing %q", want)
+		}
+	}
+
+	form := url.Values{
+		"site_name":        {"Form Site"},
+		"admin_username":   {"siteowner"},
+		"admin_password":   {testAdminPassword},
+		"confirm_password": {testAdminPassword},
+		"expire_style":     {"day", "hour"},
+	}
+	resp := env.req(http.MethodPost, "/setup", strings.NewReader(form.Encode()), map[string]string{
+		"Content-Type": "application/x-www-form-urlencoded",
+		"Accept":       "text/html",
+	})
+	successBytes, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	successHTML := string(successBytes)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("setup submit status = %d body=%s", resp.StatusCode, successHTML)
+	}
+	for _, want := range []string{`<strong>siteowner</strong>`, `href="/console/#/login"`} {
+		if !strings.Contains(successHTML, want) {
+			t.Fatalf("setup success page missing %q", want)
+		}
+	}
+	if strings.Contains(successHTML, "__ADMIN_USERNAME__") {
+		t.Fatal("setup success page left username placeholder unreplaced")
+	}
+
+	loginResp, loginOut := env.jsonReq(http.MethodPost, "/auth/login", map[string]any{
+		"account": "siteowner", "password": testAdminPassword,
+	}, nil)
+	if loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("form-initialized admin login: %d %v", loginResp.StatusCode, loginOut)
+	}
+	if loginOut["detail"].(map[string]any)["is_admin"] != true {
+		t.Fatalf("expected admin login: %v", loginOut)
+	}
+
+	redirect := env.req(http.MethodGet, "/setup", nil, map[string]string{"Accept": "text/html"})
+	redirect.Body.Close()
+	if redirect.StatusCode != http.StatusSeeOther {
+		t.Fatalf("initialized setup page status = %d, want 303", redirect.StatusCode)
+	}
+}
+
 func TestAdminAuthSessionAndCsrf(t *testing.T) {
 	env := newEnv(t)
 	env.setup()

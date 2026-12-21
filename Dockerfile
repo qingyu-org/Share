@@ -3,7 +3,7 @@
 ARG VERSION=dev
 ARG APP_VERSION=
 ARG VCS_REF=unknown
-ARG FRONTEND_2024_REF=main
+ARG FRONTEND_2024_REF=3dbc857b43d6b43d7a5d57a6e4dfed45ae310bb2
 ARG FRONTEND_2023_REF=main
 
 # 第一阶段：构建前端主题
@@ -20,13 +20,18 @@ RUN npm install --global pnpm@9.15.9
 
 WORKDIR /build
 
-# 克隆并构建固定版本的 2024 主题
+# 克隆并构建固定版本的 2024 主题；应用多用户登录补丁（用户名 + 密码）。
+COPY scripts/theme-2024-login.patch /build/theme-2024-login.patch
+COPY console/favicon.png /build/theme-logo.png
 RUN git clone --filter=blob:none --no-checkout https://github.com/vastsa/FileCodeBoxFronted.git /build/fronted-2024 && \
     cd /build/fronted-2024 && \
     git fetch --depth 1 origin "${FRONTEND_2024_REF}" && \
     git checkout --detach FETCH_HEAD && \
+    git apply --check /build/theme-2024-login.patch && \
+    git apply /build/theme-2024-login.patch && \
     pnpm install --frozen-lockfile --prod=false && \
-    VITE_GIT_COMMIT="$(git rev-parse HEAD)" pnpm run build
+    VITE_GIT_COMMIT="$(git rev-parse HEAD)" pnpm run build && \
+    cp /build/theme-logo.png /build/FileCodeBox/themes/2024/assets/logo_small.png
 
 # 克隆并构建固定版本的 2023 主题
 RUN git clone --filter=blob:none --no-checkout https://github.com/vastsa/FileCodeBoxFronted2023.git /build/fronted-2023 && \
@@ -60,7 +65,7 @@ FROM debian:bookworm-slim
 ARG VERSION=dev
 ARG APP_VERSION=
 ARG VCS_REF=unknown
-ARG FRONTEND_2024_REF=main
+ARG FRONTEND_2024_REF=3dbc857b43d6b43d7a5d57a6e4dfed45ae310bb2
 ARG FRONTEND_2023_REF=main
 
 LABEL org.opencontainers.image.title="Qingyu Share" \

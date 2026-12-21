@@ -192,6 +192,17 @@ func isSetupPath(p string) bool {
 	return strings.TrimRight(p, "/") == "/setup"
 }
 
+// isSetupStaticAsset lets the setup page load console assets (favicon, icon)
+// before initialization while still showing the setup page for console/index
+// HTML navigations.
+func isSetupStaticAsset(p string) bool {
+	clean := strings.TrimRight(p, "/")
+	if clean == "/console" {
+		return false
+	}
+	return strings.HasPrefix(clean, "/console/") || strings.HasPrefix(clean, "/assets/")
+}
+
 func wantsHTMLResponse(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
@@ -219,7 +230,7 @@ func (s *Server) setupGateMiddleware(next http.Handler) http.Handler {
 		if path == "" {
 			path = "/"
 		}
-		if !s.App.IsRuntimeInitialized() && !isSetupPath(r.URL.Path) && path != "/health" {
+		if !s.App.IsRuntimeInitialized() && !isSetupPath(r.URL.Path) && path != "/health" && !isSetupStaticAsset(r.URL.Path) {
 			if wantsHTMLResponse(r) {
 				html, err := s.App.SetupPageHTML("", nil)
 				if err == nil {

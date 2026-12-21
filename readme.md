@@ -1,27 +1,42 @@
 <div align="center">
 
-<img src="./docs/public/logo_small.png" alt="FileCodeBox" width="96" />
+<img src="./docs/public/logo_small.png" alt="清羽分享 · Qingyu Share" width="112" />
 
-# FileCodeBox
+# 清羽分享 · Qingyu Share
 
-### 像取快递一样取文件
+### 轻量、安全、可自托管的文件与文本中转站
 
-一个轻量、现代的自托管文件分享工具。无需注册，上传后获得口令，对方输入即可取件。
-
-[在线演示](https://share.lanol.cn)　·　[使用文档](https://fcb-docs.aiuo.net/)　·　[English](./readme_en.md)
+像取快递一样取文件：上传即得口令，对方输入口令即可取件。
 
 [![Release](https://img.shields.io/github/v/release/qingyu-org/Share?style=flat-square&color=111111)](https://github.com/qingyu-org/Share/releases/latest)
+[![Go](https://img.shields.io/badge/Go-1.26%2B-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
 [![Container](https://img.shields.io/badge/GHCR-qingyu--org%2Fshare-111111?style=flat-square&logo=github)](https://github.com/qingyu-org/Share/pkgs/container/share)
-[![Stars](https://img.shields.io/github/stars/qingyu-org/Share?style=flat-square&logo=github&color=111111)](https://github.com/qingyu-org/Share/stargazers)
 [![License](https://img.shields.io/github/license/qingyu-org/Share?style=flat-square&color=111111)](./LICENSE)
+
+[在线实例](https://share.liushen.fun)　·　[使用文档](https://fcb-docs.aiuo.net/)　·　[English](./readme_en.md)
 
 <br />
 
-<img src="./.github/images/readme/banner_zh.webp" alt="FileCodeBox" width="100%" />
+<img src="./.github/images/readme/banner_zh.webp" alt="清羽分享 · Qingyu Share" width="100%" />
 
 </div>
 
-## 一条命令开始
+## ✨ 为什么选择清羽分享
+
+<table>
+<tr>
+<td width="33%" valign="top"><b>多用户与统一控制台</b><br /><sub>管理员与普通用户共用一套响应式控制台；站点登录支持用户名 / 邮箱 + 密码，支持 OAuth、邮箱验证码与配额策略。</sub></td>
+<td width="33%" valign="top"><b>文件内容去重</b><br /><sub>相同文件通过 SHA-256 与 <code>ref_cnt</code> 复用同一份存储对象，删除或过期仅解除引用，最后一份引用消失才清理物理文件。</sub></td>
+<td width="33%" valign="top"><b>灵活上传</b><br /><sub>文件、文本、拖拽、粘贴、批量上传、分片续传与预签名直传 / 代理上传，按场景自动选择最合适的链路。</sub></td>
+</tr>
+<tr>
+<td width="33%" valign="top"><b>按需失效</b><br /><sub>按天、小时、分钟、取件次数或永久保存；到期与次数耗尽自动清理，后台任务支持失败重试。</sub></td>
+<td width="33%" valign="top"><b>数据自主</b><br /><sub>本地磁盘、S3、WebDAV、OneDrive 与 OpenDAL 多后端；NAS 本地文件可直接生成取件口令，无需重复复制。</sub></td>
+<td width="33%" valign="top"><b>安全可控</b><br /><sub>scrypt 密码哈希、JWT 会话轮换、CSRF 同源校验、逐用户权限隔离、防越权校验、限流与完整审计日志。</sub></td>
+</tr>
+</table>
+
+## 🚀 一条命令开始
 
 ```bash
 docker run -d --restart unless-stopped \
@@ -31,98 +46,120 @@ docker run -d --restart unless-stopped \
   -e LOG_LEVEL=warning \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
-  --name filecodebox \
-  ghcr.io/qingyu-org/share:2.11.0 # x-release-please-version
+  --name qingyu-share \
+  ghcr.io/qingyu-org/share:2.12.0 # x-release-please-version
 ```
 
-访问 `http://localhost:12345`，完成首次初始化。生产环境建议固定版本号；`latest` 指向最新正式版。
+打开 `http://localhost:12345` 完成首次初始化。生产环境建议固定版本号；`latest` 始终指向最新正式版。
 
-## 首次使用：初始化与管理员账号
+也可以直接使用仓库自带的 Compose：
 
-FileCodeBox **没有内置默认账号或密码**，第一次启动后需要自己初始化：
+```bash
+docker compose up -d
+```
+
+## 🧭 首次使用：初始化与管理员账号
+
+清羽分享**没有内置默认账号或密码**，第一次启动后由你自行完成初始化：
 
 1. 打开 `http://localhost:12345/setup`
-2. 设置管理员账号（默认 `admin`）、密码（至少 8 位）和站点名称
-3. 初始化完成后进入控制台 `http://localhost:12345/console/`
+2. 设置站点名称、管理员账号（默认 `admin`）与管理员密码（至少 8 位）
+3. 初始化完成后自动前往登录页，使用刚设置的管理员账号登录
 
-登录时账号就是你初始化时设置的管理员账号（默认 `admin`），密码是刚设置的那个。
+- **统一控制台**：`/console/`，管理员与普通用户共用；管理员可在左上角切换「管理 / 用户」
+- **主站登录**：`/` 的登录页同样支持用户名 / 邮箱 + 密码，普通用户登录后即可使用上传等登录功能
+- **普通用户**：由管理员在「用户管理」中创建，或开启注册后自行注册
+- **忘记管理员密码**：停止服务后在拥有数据目录权限的主机执行 `./qingyu-share reset-admin-password`，按提示交互式输入新密码即可重置并轮换会话密钥，不会丢失账号、分享与配置；Docker 部署可执行：
 
-- 管理后台：`/console/`（旧入口 `/#/admin` 仍然兼容）
-- 普通用户：由管理员在「用户管理」中创建，或开放注册后自行注册
-- 忘记管理员密码：停止服务后在拥有数据目录权限的主机执行 `./qingyu-share reset-admin-password`，按提示交互式输入新密码即可重置并轮换会话密钥，不会丢失账号、分享与配置；使用 Docker 时可执行 `docker compose stop file-code-box && docker compose run --rm --no-deps file-code-box reset-admin-password`
-- 升级前请备份整个 `data/` 目录；SQLite 数据库会在启动时自动完成兼容迁移
+```bash
+docker compose stop qingyu-share
+docker compose run --rm --no-deps qingyu-share reset-admin-password
+```
 
-## 本地预览（不使用 Docker）
+> 升级或迁移前请先完整备份 `data/` 目录；SQLite 数据库会在启动时自动完成兼容迁移。
 
-仓库不包含 `themes/` 前端产物，因此本地直接运行时：
+## 🐳 Docker 与部署
 
-- `/console/` 控制台完整可用（登录、上传、用户管理、日志、设置等）
-- 公开首页 `/` 需要主题文件，默认会返回 404
+- **多阶段构建**：Node 阶段拉取并编译 2023 / 2024 主题（含多用户登录补丁与清羽品牌图标）；Go 阶段编译单二进制；运行时基于 Debian slim，仅保留二进制、静态资源与 OpenDAL 原生库所需的 glibc。
+- **数据目录**：`/app/data` 保存 `filecodebox.db`、上传文件、`ip2region.xdb` 等；升级时只替换镜像并保留数据卷。
+- **单进程运行**：请保持 `WORKERS=1`，进程内限流与配置写锁不跨进程共享。
+- **反向代理**：设置 `FORWARDED_ALLOW_IPS` 为代理网段，并在后台「认证与站点 → 站点公开地址」填写外部域名，确保日志归属地与 OAuth 回调地址正确。
+- **健康检查**：镜像与 Compose 均内置 `GET /health` 健康检查，初始化前也返回 200。
+- **自建镜像**：`docker build -t qingyu-share:local .`，然后把 `docker-compose.yml` 的 `image` 改为 `qingyu-share:local` 或直接使用 `build: .`。
 
-需要 Go 1.26 或更高版本：
+常用环境变量：
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PORT` | `12345` | 服务监听端口 |
+| `HOST` | `0.0.0.0` | 服务监听地址 |
+| `APP_ENV` | `production` | 运行环境 |
+| `WORKERS` | `1` | 保持单 worker |
+| `LOG_LEVEL` | `warning` | 日志级别 |
+| `ACCESS_LOG` | `false` | 是否输出逐请求访问日志 |
+| `FORWARDED_ALLOW_IPS` | 空 | 信任的反向代理网段 |
+| `APP_BASE_DIR` | 自动探测 | 静态资源与数据根目录 |
+| `DB_PATH` | `<数据目录>/filecodebox.db` | SQLite 数据库路径 |
+| `OPENDAL_CACHE_DIR` | `/tmp/opendal-go` | OpenDAL 原生库缓存目录 |
+
+## 💻 本地预览与开发
+
+本地直接运行需要 Go 1.26 或更高版本：
 
 ```bash
 go build -o qingyu-share ./cmd/qingyu-share
 ./qingyu-share serve
 ```
 
-然后打开：
+- Windows：`go build -o qingyu-share.exe ./cmd/qingyu-share` 后运行 `.\qingyu-share.exe serve`
+- 初始化页：`http://127.0.0.1:12345/setup`
+- 控制台：`http://127.0.0.1:12345/console/`
+- 仓库不包含 `themes/` 构建产物，因此从源码运行时公开首页 `/` 需要先准备主题；`/console/` 控制台可直接使用
+- 需要完整主站时请使用 Docker（构建阶段自动编译主题），或将 [FileCodeBoxFronted](https://github.com/vastsa/FileCodeBoxFronted) 的构建产物放入 `themes/2024/`
 
-- 初始化：`http://127.0.0.1:12345/setup`
-- 后台：`http://127.0.0.1:12345/console/`
+## 🧩 核心能力
 
-需要完整主站时用 Docker（构建时会编译主题），或把 [FileCodeBoxFronted](https://github.com/vastsa/FileCodeBoxFronted) 的构建产物放到 `themes/2024/`。Windows 下可用 `go build -o qingyu-share.exe ./cmd/qingyu-share` 后运行 `.\qingyu-share.exe serve`。
+### 分享与取件
 
-## Docker 说明
+- 文件与文本统一分享，支持拖拽、粘贴、批量、分片上传与断点续传
+- 始终可用的代理下载与预签名直传；下载支持 `HEAD` 探测且不会误耗取件次数或配额
+- 支持 `forever`、按时间、按取件次数过期，到期自动清理
+- 相同文件自动去重：新分享复用已有存储对象，独立维护口令、名称与失效策略
 
-- 镜像多阶段构建：Node 阶段从 GitHub 拉取并编译 2023/2024 主题，Go 阶段编译静态单二进制，运行阶段基于 Debian slim 仅保留二进制、静态产物与 glibc（OpenDAL 原生库依赖），首次构建需要网络。
-- 数据都在 `/app/data`：`filecodebox.db`、上传文件、`ip2region.xdb`。升级只换镜像并保留该卷即可，历史 Python SQLite 数据库会原地迁移。
-- 保持 `WORKERS=1`：限流计数与配置写锁是进程内状态，多 worker 会放大限流阈值。
-- 反向代理后部署：设置 `FORWARDED_ALLOW_IPS` 为代理网段，并在后台「认证与站点 → 站点公开地址」填写外部域名；否则日志/限流只能看到代理 IP，OAuth 回调地址也可能不正确。
-- 健康检查：`GET /health`（初始化前也返回 200）。镜像与 `docker-compose.yml` 均内置健康检查，compose 另带代理变量。
-- 使用 Compose：`docker compose up -d`，数据保存在 `fcb-data` 卷；改版本号只需修改 `docker-compose.yml` 里的 `image`。
-- 使用本仓库代码自建镜像：`docker build -t filecodebox:local .`，再把 `docker-compose.yml` 的 `image` 改成 `filecodebox:local`，或直接写成 `build: .`。发布工作流会自动构建 `ghcr.io/<你的仓库>` 镜像并产出跨平台压缩包。
+### 账户与管理
 
-## AI 客户端与 MCP
+- 用户名 / 邮箱 + 密码登录、邮箱验证码、OAuth2 第三方登录与账号绑定
+- 普通用户中心：每日 / 累计流量与次数、专项配额、持有文件、到期时间、自助续期、个人上传下载记录
+- 管理后台：用户与配额、全站文件、本地文件分享、访问日志、认证与站点设置、OAuth 服务商、ip2region IP 库
+- 管理员可开启或关闭游客上传、取件登录验证与用户注册，兼容单管理员到多用户的平滑过渡
+- 所有管理接口均要求管理员身份；用户侧接口按登录身份隔离数据，防止水平与垂直越权
 
-FileCodeBox 支持 **MCP Streamable HTTP**，可从兼容的 AI 客户端创建文本和文件分享。服务端点为 `http://<你的服务器地址>:12345/mcp`（本机部署可用 `http://localhost:12345/mcp`），默认无需 Token。工具包括 `share_text` 和 `share_file`。若关闭游客上传或启用 MCP Token 校验，客户端需配置 `Authorization: Bearer <管理员 Token>`。
+### 存储与 AI
 
-详见 [MCP 接入指南](https://fcb-docs.aiuo.net/guide/mcp)。
+- **存储后端**：本地目录、S3、WebDAV、OneDrive、OpenDAL（S3 / GCS / Azure Blob 等）
+- **NAS 本地分享**：将已有目录挂载到 `/app/data/local` 后，可直接为文件生成取件口令
+- **MCP**：支持 Streamable HTTP，提供 `share_text` 与 `share_file` 工具；默认无需 Token，也可要求管理员 Token
+- **审计**：上传、下载、登录、续期等操作记录 IP、归属地、文件名称与大小，默认保留 30 天
 
-## 账户与控制台
+## 📦 从旧版 FileCodeBox 迁移
 
-统一控制台位于 `/console/`，管理员与普通用户共用一套界面，管理员可在左上角切换「管理 / 用户」。
+- 直接使用原 `data/` 目录启动新镜像，SQLite 数据库会原地补齐历史迁移列、规范化旧配置键并保留账号、分享、日志和配置
+- 旧版上传文件目录结构与主题资源保持兼容；已有分享口令、下载与过期策略继续生效
+- 新版新增的 `ref_cnt` 与文件哈希字段会随迁移自动添加，旧文件默认按单引用处理
+- 建议在迁移前停止旧容器并完整备份 `data/` 目录
 
-- **推荐策略**：登录后上传、游客免认证下载；可在管理后台随时调整。
-- **用户中心**：每日流量/次数、持有文件、到期时间、一键续期、上传下载记录。
-- **管理后台**：用户与配额、全站文件、访问日志、认证设置、OAuth2 服务商、ip2region IP 库。
-- **认证方式**：用户名/密码、邮箱验证码、OAuth2/OIDC（可对接自有 SSO）。
-- **审计**：上传/下载/登录/续期记录 IP、归属地、文件大小与名称，默认保留 30 天。
-
-详见 [账户与权限](https://fcb-docs.aiuo.net/guide/account)。
-
-## 简单，但足够强大
-
-<table>
-<tr>
-<td width="33%" valign="top"><b>即传即取</b><br /><sub>文件与文本统一分享，支持拖拽、粘贴、批量与分片上传。</sub></td>
-<td width="33%" valign="top"><b>按需失效</b><br /><sub>按时间、取件次数或永久保存，自动清理过期内容。</sub></td>
-<td width="33%" valign="top"><b>数据自主</b><br /><sub>本地、S3、OneDrive、WebDAV 与 OpenDAL，数据留在自己的基础设施。</sub></td>
-</tr>
-</table>
-
-## 从分享，到管理
+## 🖼️ 界面一览
 
 <table>
 <tr>
 <td width="50%"><img src="./.github/images/readme/send.webp" alt="文件发送页面" /></td>
-<td width="50%"><img src="./.github/images/readme/dashboard.webp" alt="管理仪表盘" /></td>
+<td width="50%"><img src="./.github/images/readme/dashboard.webp" alt="管理控制台" /></td>
 </tr>
 </table>
 
 <table>
 <tr>
-<td width="33%"><img src="./.github/images/readme/login.webp" alt="管理登录" /></td>
+<td width="33%"><img src="./.github/images/readme/login.webp" alt="登录页面" /></td>
 <td width="33%"><img src="./.github/images/readme/files.webp" alt="文件管理" /></td>
 <td width="33%"><img src="./.github/images/readme/settings.webp" alt="系统设置" /></td>
 </tr>
@@ -130,28 +167,30 @@ FileCodeBox 支持 **MCP Streamable HTTP**，可从兼容的 AI 客户端创建�
 
 <div align="center">
 
-`Go`　`Vue 3`　`SQLite`　`Docker`　`S3`　`WebDAV`　`Dark Mode`
+`Go`　`Vue 3`　`SQLite`　`Docker`　`OpenDAL`　`S3`　`WebDAV`　`OneDrive`　`Dark Mode`
 
 </div>
 
-## 继续了解
+## 📚 继续了解
 
 - [快速开始](https://fcb-docs.aiuo.net/guide/getting-started) · 部署、初始化与升级
+- [账户与权限](https://fcb-docs.aiuo.net/guide/account) · 管理员与普通用户
 - [存储配置](https://fcb-docs.aiuo.net/guide/storage) · 本地与对象存储
 - [安全设置](https://fcb-docs.aiuo.net/guide/security) · 限流、会话与访问保护
+- [MCP 接入](https://fcb-docs.aiuo.net/guide/mcp) · AI 客户端接入指南
 - [API 文档](https://fcb-docs.aiuo.net/api/) · 上传、取件与管理接口
-- [前端源码](https://github.com/vastsa/FileCodeBoxFronted) · 当前 2024 主题
+- [前端源码](https://github.com/vastsa/FileCodeBoxFronted) · 2024 主题
 
-## 参与项目
+## 🤝 参与项目
 
-欢迎 [提交 Issue](https://github.com/vastsa/FileCodeBox/issues/new/choose) 或 Pull Request。项目基于 [LGPL-3.0](./LICENSE) 发布。
+欢迎 [提交 Issue](https://github.com/qingyu-org/Share/issues/new/choose) 或 Pull Request。项目基于 [LGPL-3.0](./LICENSE) 发布。
 
-## 免责声明
+## ⚠️ 免责声明
 
 本项目仅供合法的文件与文本分享场景使用。请勿上传、存储或传播违法、侵权或未经授权的内容；使用者应自行承担部署、数据合规与内容管理责任。
 
 <div align="center">
 
-**如果 FileCodeBox 对你有帮助，欢迎点亮一个 Star。**
+**如果清羽分享对你有帮助，欢迎点亮一个 Star。**
 
 </div>

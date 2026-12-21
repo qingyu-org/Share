@@ -496,10 +496,17 @@ func (a *App) VerifyEmailCode(email, code, purpose string) error {
 	}
 	expected := a.emailCodeHash(email, purpose, code)
 	if !hmacEqual(row.CodeHash, expected) {
-		_ = a.Store.UpdateEmailCode(row.ID, map[string]any{"attempts": row.Attempts + 1})
+		_ = a.Store.IncrementEmailCodeAttempts(row.ID)
 		return apperr.BadRequest("验证码不正确")
 	}
-	return a.Store.UpdateEmailCode(row.ID, map[string]any{"used": true})
+	consumed, err := a.Store.MarkEmailCodeUsed(row.ID)
+	if err != nil {
+		return err
+	}
+	if !consumed {
+		return apperr.BadRequest("验证码不存在或已使用，请重新获取")
+	}
+	return nil
 }
 
 func (a *App) ResetPasswordByEmail(ctx context.Context, email, code, newPassword, ip, region, ua string) (map[string]any, error) {
@@ -517,6 +524,9 @@ func (a *App) ResetPasswordByEmail(ctx context.Context, email, code, newPassword
 	}
 	if user == nil {
 		return nil, apperr.NotFound("该邮箱尚未注册")
+	}
+	if user.Status != StatusActive {
+		return nil, apperr.Forbidden("账号已被禁用")
 	}
 	hash := security.HashPassword(newPassword)
 	_, _ = a.Store.UpdateUserFields(user.ID, map[string]any{

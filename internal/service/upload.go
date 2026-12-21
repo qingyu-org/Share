@@ -2,10 +2,13 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
@@ -239,6 +242,113 @@ type UploadInput struct {
 	Header      []byte
 }
 
+type hashingReader struct {
+	r io.Reader
+	h hash.Hash
+	n int64
+}
+
+func newHashingReader(r io.Reader) *hashingReader {
+	return &hashingReader{r: r, h: sha256.New()}
+}
+
+func (hr *hashingReader) Read(p []byte) (int, error) {
+	n, err := hr.r.Read(p)
+	if n > 0 {
+		_, _ = hr.h.Write(p[:n])
+		hr.n += int64(n)
+	}
+	return n, err
+}
+
+func (hr *hashingReader) sumHex() string { return hex.EncodeToString(hr.h.Sum(nil)) }
+
+// DeleteFileRecord removes one share row and only deletes the physically
+// stored object when this row held the last reference to it.
+func (a *App) DeleteFileRecord(fc *repo.FileCode, st storage.Storage) error {
+	if fc == nil {
+		return nil
+	}
+	if shouldSkipStorageDelete(fc) {
+		return a.Store.DeleteFileCode(fc.ID)
+	}
+	claimed, deleteObject, err := a.Store.ClaimFileDeletion(fc.ID)
+	if err != nil {
+		return err
+	}
+	if claimed == nil || !deleteObject {
+		return nil
+	}
+	if err := a.DeleteStoredObject(st, storedFileOf(claimed)); err != nil {
+		logger.Warnf("删除存储对象失败 code=%s: %v", claimed.Code, err)
+		return apperr.Unavailable("存储文件删除失败，请稍后重试")
+	}
+	return a.Store.DeleteClaimedFileCode(claimed.ID)
+}
+
+// discardDuplicateObject removes a freshly written object that was replaced by
+// an existing deduplicated object. If deletion fails temporarily, retain a
+// short-lived expired row so the cleanup task can remove the orphan later.
+func (a *App) discardDuplicateObject(st storage.Storage, dir, name string, size int64, ownerID *int64) {
+	if err := a.DeleteStoredObject(st, storage.FileRef{FilePath: dir, UUIDFileName: name}); err == nil {
+		return
+	} else {
+		logger.Warnf("去重后清理冗余文件失败 file_path=%s uuid=%s: %v", dir, name, err)
+	}
+	now := repo.Now()
+	dirPtr, namePtr := dir, name
+	_ = a.Store.CreateFileCode(&repo.FileCode{
+		Code: "dedup-" + security.RandomHex(16), Prefix: name, UUIDFileName: &namePtr, FilePath: &dirPtr,
+		Size: size, ExpiredAt: &now, ExpiredCount: 0, UsedCount: 0, OwnerID: ownerID,
+	})
+}
+
+func hashDownload(dl *storage.Download) (string, error) {
+	if dl == nil {
+		return "", errors.New("empty download")
+	}
+	h := sha256.New()
+	switch {
+	case dl.Content != nil:
+		_, _ = h.Write(dl.Content)
+	case dl.File != nil:
+		defer func() { _ = dl.File.Close() }()
+		if _, err := io.Copy(h, dl.File); err != nil {
+			return "", err
+		}
+	case dl.Stream != nil:
+		rc, err := dl.Stream()
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = rc.Close() }()
+		if _, err := io.Copy(h, rc); err != nil {
+			return "", err
+		}
+	case dl.Path != "":
+		f, err := os.Open(dl.Path)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = f.Close() }()
+		if _, err := io.Copy(h, f); err != nil {
+			return "", err
+		}
+	default:
+		return "", errors.New("download has no readable content")
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func (a *App) hashStoredObject(ctx context.Context, st storage.Storage, savePath string) (string, error) {
+	ref := storage.FileRef{FilePath: parentDirPosix(savePath), UUIDFileName: pathBasePosix(savePath)}
+	dl, err := st.GetFileResponse(ctx, ref)
+	if err != nil {
+		return "", err
+	}
+	return hashDownload(dl)
+}
+
 func (a *App) rollbackFile(st storage.Storage, path, uuidName, context string, uploadID string) bool {
 	err := a.DeleteStoredObject(st, storage.FileRef{FilePath: path, UUIDFileName: uuidName})
 	if err != nil {
@@ -291,14 +401,21 @@ func (a *App) CreateFileShare(in UploadInput, expireValue int64, expireStyle str
 	}
 	a.ReleaseStorage(token)
 	tokenReleased = true
-	if err := st.SaveFile(context.Background(), in.Reader, savePath, in.ContentType); err != nil {
+	hr := newHashingReader(in.Reader)
+	if err := st.SaveFile(context.Background(), hr, savePath, in.ContentType); err != nil {
 		a.cleanupFailedPlaceholder(st, record, dir, namePtr, code, prefix, suffix, in.Size, ownerID)
 		return nil, err
 	}
-	updated, err := a.Store.UpdateFileFields(record.ID, map[string]any{
+	if hr.n != in.Size {
+		a.cleanupFailedPlaceholder(st, record, dir, namePtr, code, prefix, suffix, in.Size, ownerID)
+		return nil, apperr.BadRequest("文件大小与声明不符")
+	}
+	fileHash := hr.sumHex()
+	updated, reused, err := a.Store.FinalizeFileCodePlaceholder(record.ID, map[string]any{
 		"expired_at": expiredAt, "expired_count": expiredCount, "used_count": usedCount,
-	})
-	if err != nil || updated == 0 {
+		"file_hash": fileHash,
+	}, repo.Now())
+	if err != nil || !updated {
 		// Placeholder was deleted concurrently; avoid leaving an untracked object.
 		if derr := a.DeleteStoredObject(st, storage.FileRef{FilePath: dir, UUIDFileName: namePtr}); derr != nil {
 			logger.Warnf("分享上传：占位记录已删除且清理已存文件失败，重建追踪记录 file_path=%s uuid=%s: %v", dir, namePtr, derr)
@@ -312,6 +429,9 @@ func (a *App) CreateFileShare(in UploadInput, expireValue int64, expireStyle str
 			return nil, err
 		}
 		return nil, apperr.Conflict("分享记录已失效，上传已取消")
+	}
+	if reused {
+		a.discardDuplicateObject(st, dir, namePtr, in.Size, ownerID)
 	}
 	return map[string]string{"code": code, "name": in.Name}, nil
 }
@@ -442,6 +562,7 @@ func (a *App) CompleteChunkedUpload(uploadID string, session *repo.UploadChunk, 
 			logger.Warnf("分片合并后读取文件大小失败 upload_id=%s: %v", uploadID, serr)
 		}
 	}
+	reused := false
 	if mergeErr == nil {
 		tx, err := a.Store.DB.Begin()
 		if err != nil {
@@ -451,6 +572,7 @@ func (a *App) CompleteChunkedUpload(uploadID string, session *repo.UploadChunk, 
 			if err = tx.QueryRow(`SELECT COUNT(1) FROM filecodes WHERE upload_id = ?`, uploadID).Scan(&n); err == nil && n > 0 {
 				err = apperr.Conflict("上传会话已完成，仅待清理")
 			}
+			txDeduped := false
 			if err == nil {
 				dirPtr, namePtr := pathDir, safeName
 				record := &repo.FileCode{
@@ -458,10 +580,12 @@ func (a *App) CompleteChunkedUpload(uploadID string, session *repo.UploadChunk, 
 					OwnerID: effectiveOwner, Size: session.FileSize, ExpiredAt: expiredAt, ExpiredCount: expiredCount,
 					UsedCount: usedCount, FileHash: &fileHash, IsChunked: true, UploadID: &uploadID,
 				}
-				if err = a.Store.CreateFileCodeTx(tx, record); err != nil {
+				if txDeduped, err = a.Store.CreateFileCodeWithDedupTx(tx, record, repo.Now()); err != nil {
 					_ = tx.Rollback()
 				} else if err = tx.Commit(); err != nil {
 					_ = tx.Rollback()
+				} else {
+					reused = txDeduped
 				}
 			} else {
 				_ = tx.Rollback()
@@ -488,6 +612,9 @@ func (a *App) CompleteChunkedUpload(uploadID string, session *repo.UploadChunk, 
 			}
 		}
 		return nil, apperr.Internal("文件合并失败: " + mergeErr.Error())
+	}
+	if reused {
+		a.discardDuplicateObject(st, pathDir, safeName, session.FileSize, effectiveOwner)
 	}
 	session.Completed = true
 	cleanupFailed := false
@@ -863,10 +990,10 @@ func (a *App) DiscardPresignedUpload(session *repo.PresignSession, st storage.St
 	return true
 }
 
-func (a *App) createFileRecord(fileName string, fileSize int64, dir string, expireValue int64, expireStyle string, ownerID *int64, extra map[string]any) (string, error) {
+func (a *App) createFileRecord(fileName string, fileSize int64, dir string, expireValue int64, expireStyle string, ownerID *int64, extra map[string]any) (string, bool, error) {
 	expiredAt, expiredCount, usedCount, code, err := a.GetExpireInfo(expireValue, expireStyle)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	prefix, suffix := splitExt(fileName)
 	dirPtr, namePtr := dir, fileName
@@ -885,10 +1012,16 @@ func (a *App) createFileRecord(fileName string, fileSize int64, dir string, expi
 			fc.UploadID = &v
 		}
 	}
-	if err := a.Store.CreateFileCode(fc); err != nil {
-		return "", err
+	reused := false
+	if fc.Text == nil && fc.FileHash != nil && *fc.FileHash != "" {
+		reused, err = a.Store.CreateFileCodeWithDedup(fc, repo.Now())
+	} else {
+		err = a.Store.CreateFileCode(fc)
 	}
-	return code, nil
+	if err != nil {
+		return "", false, err
+	}
+	return code, reused, nil
 }
 
 func (a *App) CommitProxyUpload(session *repo.PresignSession, in UploadInput, storageLimit int64) (string, error) {
@@ -925,7 +1058,8 @@ func (a *App) CommitProxyUpload(session *repo.PresignSession, in UploadInput, st
 	}
 	dir := parentDirPosix(session.SavePath)
 	base := pathBasePosix(session.SavePath)
-	if err := st.SaveFile(context.Background(), in.Reader, session.SavePath, in.ContentType); err != nil {
+	hr := newHashingReader(in.Reader)
+	if err := st.SaveFile(context.Background(), hr, session.SavePath, in.ContentType); err != nil {
 		if a.rollbackFile(st, dir, base, "预签名代理上传：保存失败", session.UploadID) {
 			restore()
 		} else {
@@ -933,7 +1067,17 @@ func (a *App) CommitProxyUpload(session *repo.PresignSession, in UploadInput, st
 		}
 		return "", apperr.Internal("文件保存失败: " + err.Error())
 	}
-	code, err := a.createFileRecord(session.FileName, in.Size, dir, int64(session.ExpireValue), session.ExpireStyle, session.OwnerID, map[string]any{"upload_id": session.UploadID})
+	if hr.n != in.Size {
+		if a.rollbackFile(st, dir, base, "预签名代理上传：大小不一致", session.UploadID) {
+			restore()
+		} else {
+			a.markPresignCleanup(session.UploadID)
+		}
+		return "", apperr.BadRequest("文件大小与声明不符")
+	}
+	code, reused, err := a.createFileRecord(session.FileName, in.Size, dir, int64(session.ExpireValue), session.ExpireStyle, session.OwnerID, map[string]any{
+		"upload_id": session.UploadID, "file_hash": hr.sumHex(),
+	})
 	if err != nil {
 		if a.rollbackFile(st, dir, base, "预签名代理上传：记录创建失败", session.UploadID) {
 			restore()
@@ -941,6 +1085,9 @@ func (a *App) CommitProxyUpload(session *repo.PresignSession, in UploadInput, st
 			a.markPresignCleanup(session.UploadID)
 		}
 		return "", err
+	}
+	if reused {
+		a.discardDuplicateObject(st, dir, base, in.Size, session.OwnerID)
 	}
 	if err := a.Store.DeletePresignSession(session.UploadID); err != nil {
 		logger.Warnf("预签名代理上传：删除会话记录失败 upload_id=%s: %v", session.UploadID, err)
@@ -991,10 +1138,19 @@ func (a *App) ConfirmDirectUpload(session *repo.PresignSession, storageLimit int
 	}
 	session.FileSize = *actual
 	dir := parentDirPosix(session.SavePath)
-	code, err := a.createFileRecord(session.FileName, session.FileSize, dir, int64(session.ExpireValue), session.ExpireStyle, session.OwnerID, map[string]any{"upload_id": session.UploadID})
+	extra := map[string]any{"upload_id": session.UploadID}
+	if hash, herr := a.hashStoredObject(context.Background(), st, session.SavePath); herr == nil && hash != "" {
+		extra["file_hash"] = hash
+	} else if herr != nil {
+		logger.Warnf("预签名确认：无法计算对象哈希，跳过去重 upload_id=%s: %v", session.UploadID, herr)
+	}
+	code, reused, err := a.createFileRecord(session.FileName, session.FileSize, dir, int64(session.ExpireValue), session.ExpireStyle, session.OwnerID, extra)
 	if err != nil {
 		a.DiscardPresignedUpload(session, st)
 		return "", err
+	}
+	if reused {
+		a.discardDuplicateObject(st, dir, pathBasePosix(session.SavePath), session.FileSize, session.OwnerID)
 	}
 	if err := a.Store.DeletePresignSession(session.UploadID); err != nil {
 		logger.Warnf("预签名确认：删除会话记录失败 upload_id=%s: %v", session.UploadID, err)

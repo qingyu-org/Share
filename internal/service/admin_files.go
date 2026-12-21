@@ -555,13 +555,11 @@ func (a *App) ListAdminFiles(page, size int, keyword, status, fileType, health, 
 }
 
 func (a *App) deleteFileCode(fc *repo.FileCode, st storage.Storage) error {
-	if !shouldSkipStorageDelete(fc) {
-		if err := a.DeleteStoredObject(st, storedFileOf(fc)); err != nil {
-			return err
-		}
+	if err := a.DeleteFileRecord(fc, st); err != nil {
+		return err
 	}
 	_ = a.Store.DeleteKV(fmt.Sprintf("%s%d", fileMetadataKeyPrefix, fc.ID))
-	return a.Store.DeleteFileCode(fc.ID)
+	return nil
 }
 
 func (a *App) fileActivityName(fc *repo.FileCode) string {

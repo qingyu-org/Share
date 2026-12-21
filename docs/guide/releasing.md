@@ -1,6 +1,6 @@
 # 版本发布
 
-发布只需要在 GitHub Actions 中手动运行 **Publish release** 工作流并输入版本号（例如 `2.11.0` 或 `v2.11.0`）。
+发布只需要在 GitHub Actions 中手动运行 **Publish release** 工作流并输入版本号（例如 `2.12.0` 或 `v2.12.0`）。
 
 发布前请确认：
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/qingyu-org/Share/internal/apperr"
 	"github.com/qingyu-org/Share/internal/repo"
+	"github.com/qingyu-org/Share/internal/storage"
 )
 
 func (a *App) PublicUser(actor *Actor) map[string]any {
@@ -96,17 +97,14 @@ func (a *App) UserOverview(actor *Actor) map[string]any {
 	}
 	files, _ := a.Store.ListAllFiles()
 	var count int
-	var size int64
 	var downloads int64
 	for _, fc := range files {
 		if fc.OwnerID != nil && *fc.OwnerID == uidVal {
 			count++
-			if !isLocalRef(fc) {
-				size += fc.Size
-			}
 			downloads += int64(fc.UsedCount)
 		}
 	}
+	size := a.OwnedStorageBytes(uidVal)
 	uploads, _ := a.Store.RecentUserLogs(uidVal, "upload", 6)
 	downloadLogs, _ := a.Store.RecentUserLogs(uidVal, "download", 6)
 	toItems := func(rows []*repo.AccessLog) []map[string]any {
@@ -180,16 +178,15 @@ func (a *App) DeleteUserFile(actor *Actor, fileID int64) error {
 	if isUploadPlaceholder(fc, repo.Now()) {
 		return apperr.Conflict("文件正在上传中，暂时无法删除")
 	}
+	var st storage.Storage
 	if !shouldSkipStorageDelete(fc) {
-		st, err := a.Storage()
+		var err error
+		st, err = a.Storage()
 		if err != nil {
 			return err
 		}
-		if err := a.DeleteStoredObject(st, storedFileOf(fc)); err != nil {
-			return apperr.Unavailable("存储文件删除失败，请稍后重试")
-		}
 	}
-	if err := a.Store.DeleteFileCode(fileID); err != nil {
+	if err := a.DeleteFileRecord(fc, st); err != nil {
 		return err
 	}
 	a.WriteLog("file_delete", LogInput{

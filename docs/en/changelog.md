@@ -1,6 +1,21 @@
 # Changelog
 
+## 2.14.0 (2026-12-23)
+
+### Features
+
+* Added an admin-only 管理 / 用户 workspace switch at the top-left of the console with per-view route memory; regular users cannot see or access the admin view.
+* Completed user settings with account renewal, an email-code reset link, and logout-all-devices; users can rename, renew, and delete their own shares.
+* Added OAuth2.0, email registration, and email-code login actions to auth pages; email authentication requires configured and tested SMTP and is suspended after SMTP changes until retested.
+* Unified branding as 清羽分享 / QingyuShare, removed FileCodeBox and upstream branding remnants, and rewrote built theme assets during Docker builds.
+
+### Bug Fixes
+
+* Passwords reject whitespace; configuration updates are serialized to prevent lost updates and SMTP verification races.
+* Session reset now increments `token_version` atomically; fixed S3 text-share links breaking after rename.
+
 ## 2.13.0 (2026-12-22)
+
 
 ### Features
 
@@ -31,7 +46,7 @@
 
 ## [Unreleased]
 
-<!-- Current release: 2.13.0 x-release-please-version -->
+<!-- Current release: 2.14.0 x-release-please-version -->
 
 ### Added
 

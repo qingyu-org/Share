@@ -47,7 +47,7 @@ docker run -d --restart unless-stopped \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
   --name qingyu-share \
-  ghcr.io/qingyu-org/share:2.13.0 # x-release-please-version
+  ghcr.io/qingyu-org/share:2.14.0 # x-release-please-version
 ```
 
 Open `http://localhost:12345` to run the first-time setup. Pin a version in production; `latest` tracks the newest stable release.

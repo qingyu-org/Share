@@ -4,7 +4,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestMigrateLegacyDatabaseInPlaceAndIdempotent(t *testing.T) {
@@ -57,7 +59,8 @@ CREATE TABLE migrates (
   executed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 INSERT INTO filecodes (code, prefix, suffix, size, expired_count, used_count) VALUES ('legacy', 'doc', '.txt', 42, -1, 2);
-INSERT INTO keyvalue (key, value) VALUES ('settings', '{"adminToken":"old","uploadSize":123,"themesSelect":"themes/2024","customKey":1}');
+INSERT INTO filecodes (code, prefix, suffix, size, expired_at, expired_count, used_count, created_at) VALUES ('over', 'big', '.bin', 10, '2026-04-01 00:00:00', 9999, 0, '2026-01-01 00:00:00');
+INSERT INTO keyvalue (key, value) VALUES ('settings', '{"adminToken":"old","uploadSize":123,"themesSelect":"themes/2024","customKey":1,"expire_style":["day","forever","count"],"max_expire_count":100000,"max_save_seconds":0,"max_user_valid_days":0,"default_user_valid_days":0,"user_session_expire_days":365,"admin_session_expire":2592000,"default_expire_style":"minute","default_expire_value":500,"file_renew_days":999,"chunk_expire_hours":0,"error_count":0,"login_count":9999}');
 INSERT INTO migrates (migration_file) VALUES ('migrations_001.py');
 `
 	if _, err := db.Exec(legacy); err != nil {
@@ -72,8 +75,32 @@ INSERT INTO migrates (migration_file) VALUES ('migrations_001.py');
 	// Legacy data preserved.
 	var code string
 	var size, refCnt int64
-	if err := db.QueryRow(`SELECT code, size, ref_cnt FROM filecodes WHERE code = 'legacy'`).Scan(&code, &size, &refCnt); err != nil || code != "legacy" || size != 42 || refCnt != 1 {
+	var legacyCount int
+	var legacyExpired sql.NullString
+	if err := db.QueryRow(`SELECT code, size, ref_cnt, expired_count, expired_at FROM filecodes WHERE code = 'legacy'`).Scan(&code, &size, &refCnt, &legacyCount, &legacyExpired); err != nil || code != "legacy" || size != 42 || refCnt != 1 {
 		t.Fatalf("legacy file row lost: %q %d ref_cnt=%d %v", code, size, refCnt, err)
+	}
+	if legacyCount != 20 || !legacyExpired.Valid || strings.TrimSpace(legacyExpired.String) == "" {
+		t.Fatalf("legacy permanent/unbounded row was not normalized: count=%d expired=%v", legacyCount, legacyExpired)
+	}
+	var overCount int
+	var overExpired string
+	if err := db.QueryRow(`SELECT expired_count, expired_at FROM filecodes WHERE code = 'over'`).Scan(&overCount, &overExpired); err != nil {
+		t.Fatal(err)
+	}
+	if overCount != 100 {
+		t.Fatalf("legacy oversized count = %d, want clamped 100", overCount)
+	}
+	created, ok := parsePolicyTimeText("2026-01-01 00:00:00", time.FixedZone("CST", 8*3600))
+	if !ok {
+		t.Fatal("cannot parse seeded created_at")
+	}
+	expired, ok := parsePolicyTimeText(overExpired, time.FixedZone("CST", 8*3600))
+	if !ok {
+		t.Fatalf("cannot parse migrated expiry %q", overExpired)
+	}
+	if expired.After(created.Add(30*24*time.Hour + time.Second)) {
+		t.Fatalf("legacy oversized expiry = %s, want <= created+30d", overExpired)
 	}
 	// Legacy settings keys normalized and unknown keys preserved.
 	var raw string
@@ -89,6 +116,20 @@ INSERT INTO migrates (migration_file) VALUES ('migrations_001.py');
 	}
 	if _, old := settings["uploadSize"]; old {
 		t.Fatalf("old camelCase key kept: %v", settings)
+	}
+	styles, _ := settings["expire_style"].([]any)
+	for _, item := range styles {
+		if item == "forever" {
+			t.Fatalf("forever expire_style survived migration: %v", settings["expire_style"])
+		}
+	}
+	if settings["max_expire_count"] != float64(100) || settings["max_save_seconds"] != float64(604800) ||
+		settings["max_user_valid_days"] != float64(365) || settings["default_user_valid_days"] != float64(30) ||
+		settings["user_session_expire_days"] != float64(3) || settings["admin_session_expire"] != float64(86400) ||
+		settings["default_expire_value"] != float64(1) || settings["file_renew_days"] != float64(7) ||
+		settings["chunk_expire_hours"] != float64(24) || settings["error_count"] != float64(10) ||
+		settings["login_count"] != float64(5) || settings["default_expire_style"] != "day" {
+		t.Fatalf("unbounded policy settings were not normalized: %v", settings)
 	}
 	// Additive columns created.
 	for _, col := range []struct{ table, name string }{
@@ -191,5 +232,73 @@ func TestMigrateSettingsCanonicalKeysWinConflicts(t *testing.T) {
 				t.Fatalf("legacy key %s kept: %v", legacy, got)
 			}
 		}
+	}
+}
+
+func TestMigrateNormalizesLegacyPermanentUsersAndCreatesIPGuardTables(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy-users.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO app_users (username, role, status, created_at, updated_at, expire_at) VALUES ('olduser', 'user', 'active', '2024-01-01 00:00:00', '2024-01-01 00:00:00', NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	var expire sql.NullString
+	if err := db.QueryRow(`SELECT expire_at FROM app_users WHERE username = 'olduser'`).Scan(&expire); err != nil {
+		t.Fatal(err)
+	}
+	if !expire.Valid || strings.TrimSpace(expire.String) == "" {
+		t.Fatal("legacy permanent user was not assigned an expiry")
+	}
+	for _, table := range []string{"ip_failures", "ip_blacklist"} {
+		var name string
+		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&name); err != nil {
+			t.Fatalf("missing table %s: %v", table, err)
+		}
+	}
+	ok, err := columnExistsQuery(db, "app_users", "last_renew_at")
+	if err != nil || !ok {
+		t.Fatalf("missing app_users.last_renew_at: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestMigrateNormalizesInconsistentDefaultSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "defaults.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	payload := `{"max_save_seconds":43200,"expire_style":["day","hour"],"default_expire_style":"day","default_expire_value":100,"max_user_valid_days":7,"default_user_valid_days":30}`
+	if _, err := db.Exec(`INSERT INTO keyvalue (key, value) VALUES ('settings', ?)`, payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	if err := db.QueryRow(`SELECT value FROM keyvalue WHERE key = 'settings'`).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var settings map[string]any
+	if err := json.Unmarshal([]byte(raw), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings["default_expire_style"] != "hour" || settings["default_expire_value"] != float64(12) {
+		t.Fatalf("default expiry not normalized for 12h cap: %v", settings)
+	}
+	if settings["default_user_valid_days"] != float64(7) || settings["max_user_valid_days"] != float64(7) {
+		t.Fatalf("default user validity not clamped to max: %v", settings)
 	}
 }

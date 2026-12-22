@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"html"
 	"html/template"
 	"net/url"
@@ -11,12 +12,13 @@ import (
 	"strings"
 
 	"github.com/qingyu-org/Share/internal/apperr"
+	"github.com/qingyu-org/Share/internal/config"
 )
 
 var fileSizeUnits = map[string]int64{"KB": 1024, "MB": 1024 * 1024, "GB": 1024 * 1024 * 1024}
 var saveTimeUnits = map[string]int64{"second": 1, "minute": 60, "hour": 3600, "day": 86400}
 var expireStyleOptions = [][2]string{
-	{"day", "按天"}, {"hour", "按小时"}, {"minute", "按分钟"}, {"forever", "永久"}, {"count", "按取件次数"},
+	{"day", "按天"}, {"hour", "按小时"}, {"minute", "按分钟"}, {"count", "按取件次数"},
 }
 
 func formValue(data map[string]any, key, def string) string {
@@ -184,11 +186,15 @@ func (a *App) ParseSetupOptions(data map[string]any) (map[string]any, error) {
 	if !ok {
 		return nil, apperr.BadRequest("最长保存时间单位不正确")
 	}
-	saveTimeValue, err := parseSetupInt(data, "save_time_value", 0, "最长保存时间", 0, nil)
+	saveTimeValue, err := parseSetupInt(data, "save_time_value", 7, "最长保存时间", 1, nil)
 	if err != nil {
 		return nil, err
 	}
-	validStyles := map[string]bool{"day": true, "hour": true, "minute": true, "forever": true, "count": true}
+	maxSaveSeconds := saveTimeValue * saveFactor
+	if maxSaveSeconds < 3600 || maxSaveSeconds > config.MaxSaveSecondsHard {
+		return nil, apperr.BadRequest(fmt.Sprintf("最长保存时间必须在 1 小时到 %d 天之间", config.MaxSaveSecondsHard/86400))
+	}
+	validStyles := map[string]bool{"day": true, "hour": true, "minute": true, "count": true}
 	styles := []string{}
 	for _, s := range formList(data, "expire_style") {
 		if validStyles[s] {
@@ -245,7 +251,7 @@ func (a *App) ParseSetupOptions(data map[string]any) (map[string]any, error) {
 		"login_count":        loginCount,
 		"login_minute":       loginMinute,
 		"expire_style":       styles,
-		"max_save_seconds":   saveTimeValue * saveFactor,
+		"max_save_seconds":   maxSaveSeconds,
 		"open_upload":        boolToInt(normalizeBoolField(data, "open_upload", true)),
 		"upload_count":       uploadCount,
 		"upload_minute":      uploadMinute,
@@ -290,10 +296,7 @@ func buildSetupPage(a *App, errMsg string, form map[string]any) (string, error) 
 	codeType := formValue(form, "code_generate_type", a.Cfg.String("code_generate_type"))
 	selectedStyles := formList(form, "expire_style")
 	if len(selectedStyles) == 0 {
-		selectedStyles = a.Cfg.Strings("expire_style")
-		if len(selectedStyles) == 0 {
-			selectedStyles = []string{"day", "hour", "minute", "forever", "count"}
-		}
+		selectedStyles = a.Cfg.EffectiveExpireStyles()
 	}
 	styleSet := map[string]bool{}
 	for _, s := range selectedStyles {
@@ -366,7 +369,7 @@ func buildSetupPage(a *App, errMsg string, form map[string]any) (string, error) 
 		ErrorMinute:         formValue(form, "error_minute", itoaInt(a.Cfg.Int64("error_minute"))),
 		LoginCount:          formValue(form, "login_count", itoaInt(a.Cfg.Int64("login_count"))),
 		LoginMinute:         formValue(form, "login_minute", itoaInt(a.Cfg.Int64("login_minute"))),
-		SaveTimeValue:       formValue(form, "save_time_value", "0"),
+		SaveTimeValue:       formValue(form, "save_time_value", "7"),
 		SizeUnitOptions:     trustedSetupHTML(sizeOpts.String()),
 		SaveTimeUnitOptions: trustedSetupHTML(saveOpts.String()),
 		CodeTypeOptions:     trustedSetupHTML(codeOpts.String()),

@@ -481,7 +481,7 @@ const setupPageTemplate = `<!doctype html>
 
           <label for="save_time_value">最长保存时间</label>
           <div class="row">
-            <input id="save_time_value" name="save_time_value" type="number" min="0" value="{{.SaveTimeValue}}" required>
+            <input id="save_time_value" name="save_time_value" type="number" min="1" value="{{.SaveTimeValue}}" required>
             <select name="save_time_unit" aria-label="最长保存时间单位">
               {{.SaveTimeUnitOptions}}
             </select>

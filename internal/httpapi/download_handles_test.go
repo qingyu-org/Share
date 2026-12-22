@@ -20,7 +20,7 @@ func localShareDownloadRoutes(t *testing.T, env *testEnv) (string, []string) {
 	if err := os.WriteFile(target, []byte(payload), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	share, err := env.app.ShareLocalFile("handles.txt", 1, "day")
+	share, err := env.app.ShareLocalFile("handles.txt", 100, "count")
 	if err != nil {
 		t.Fatal(err)
 	}

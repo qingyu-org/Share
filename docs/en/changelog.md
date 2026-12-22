@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.13.0 (2026-12-22)
+
+### Features
+
+* Disabled forever shares and near-unlimited downloads with hard 100-download / 30-day caps and legacy-data migration; account and file renewal now require password verification with renewal windows, cooldowns, and absolute caps; cookies and JWTs enforce current session lifetimes.
+* Added persistent automatic IP failure blacklisting, admin IP/CIDR blacklist maintenance, and configurable rate limits.
+* Added admin-configurable default expiry mode/value, file-renewal days, unfinished upload retention, and rate limits; fixed default user validity consistency and built-in admin personal usage/file ownership.
+* Admin file management can search by responsible owner; the console gained a top-left Personal Space / Admin Console workspace switch with route memory and polished personal pages.
+
+### Bug Fixes
+
+* Fixed legacy shares bypassing new caps after upgrade, admin renewals rolling forward from the action time, successful metadata previews escalating to IP blacklisting, presigned uploads ignoring retention settings, and built-in admin lifetime download totals staying zero.
+* Fixed shorter session policies leaving older built-in admin tokens valid for their original lifetime and normalized inconsistent default configuration values.
+
 ## 2.12.0 (2026-12-22)
 
 ### Features
@@ -17,7 +31,7 @@
 
 ## [Unreleased]
 
-<!-- Current release: 2.12.0 x-release-please-version -->
+<!-- Current release: 2.13.0 x-release-please-version -->
 
 ### Added
 

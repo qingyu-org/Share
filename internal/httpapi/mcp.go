@@ -82,7 +82,10 @@ func (s *Server) readMCPBody(r *http.Request) ([]byte, error) {
 	return body, nil
 }
 
-func mcpToolDefinitions() []map[string]any {
+func (s *Server) mcpToolDefinitions() []map[string]any {
+	defaultValue := s.App.Cfg.DefaultExpireValue()
+	defaultStyle := s.App.Cfg.DefaultExpireStyle()
+	styles := s.App.Cfg.EffectiveExpireStyles()
 	return []map[string]any{
 		{
 			"name":        "share_text",
@@ -91,8 +94,8 @@ func mcpToolDefinitions() []map[string]any {
 				"type": "object",
 				"properties": map[string]any{
 					"text":         map[string]any{"type": "string", "description": "要分享的文本"},
-					"expire_value": map[string]any{"type": "integer", "minimum": 1, "default": 1},
-					"expire_style": map[string]any{"type": "string", "enum": []string{"day", "hour", "minute", "forever", "count"}, "default": "day"},
+					"expire_value": map[string]any{"type": "integer", "minimum": 1, "default": defaultValue},
+					"expire_style": map[string]any{"type": "string", "enum": styles, "default": defaultStyle},
 				},
 				"required": []string{"text"},
 			},
@@ -106,8 +109,8 @@ func mcpToolDefinitions() []map[string]any {
 					"filename":       map[string]any{"type": "string", "description": "文件名"},
 					"content_base64": map[string]any{"type": "string", "description": "文件内容的标准 Base64 编码"},
 					"content_type":   map[string]any{"type": "string", "default": "application/octet-stream"},
-					"expire_value":   map[string]any{"type": "integer", "minimum": 1, "default": 1},
-					"expire_style":   map[string]any{"type": "string", "enum": []string{"day", "hour", "minute", "forever", "count"}, "default": "day"},
+					"expire_value":   map[string]any{"type": "integer", "minimum": 1, "default": defaultValue},
+					"expire_style":   map[string]any{"type": "string", "enum": styles, "default": defaultStyle},
 				},
 				"required": []string{"filename", "content_base64"},
 			},
@@ -260,11 +263,11 @@ func (s *Server) callMCPTool(r *http.Request, toolName string, arguments map[str
 		if textSize > limit {
 			return nil, toolValueError(fmt.Sprintf("内容超过限制，最大为 %.2f MB", float64(limit)/(1024*1024)))
 		}
-		expireValue, err := argInt(arguments, "expire_value", 1)
+		expireValue, err := argInt(arguments, "expire_value", s.App.Cfg.DefaultExpireValue())
 		if err != nil {
 			return nil, err
 		}
-		expireStyle, err := argString(arguments, "expire_style", "day")
+		expireStyle, err := argString(arguments, "expire_style", s.App.Cfg.DefaultExpireStyle())
 		if err != nil {
 			return nil, err
 		}
@@ -331,11 +334,11 @@ func (s *Server) callMCPTool(r *http.Request, toolName string, arguments map[str
 		if err := s.App.ValidateFileMagic(safeName, contentType, header); err != nil {
 			return nil, err
 		}
-		expireValue, err := argInt(arguments, "expire_value", 1)
+		expireValue, err := argInt(arguments, "expire_value", s.App.Cfg.DefaultExpireValue())
 		if err != nil {
 			return nil, err
 		}
-		expireStyle, err := argString(arguments, "expire_style", "day")
+		expireStyle, err := argString(arguments, "expire_style", s.App.Cfg.DefaultExpireStyle())
 		if err != nil {
 			return nil, err
 		}
@@ -422,7 +425,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) error {
 	case "ping":
 		result = map[string]any{}
 	case "tools/list":
-		result = map[string]any{"tools": mcpToolDefinitions()}
+		result = map[string]any{"tools": s.mcpToolDefinitions()}
 	case "tools/call":
 		params, pok := msgMap["params"].(map[string]any)
 		if !pok {

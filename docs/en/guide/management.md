@@ -210,7 +210,7 @@ Sharing is a **zero-copy reference**: the file is not copied into `data/share` a
 | Parameter | Description |
 |-----------|-------------|
 | `filename` | Path relative to `data/local`, e.g. `movies/a.mp4` |
-| `expire_style` | Expiration method (day/hour/minute/forever/count) |
+| `expire_style` | Expiration method (day/hour/minute/count) |
 | `expire_value` | Expiration value (days/hours/minutes/download count) |
 
 ## System Settings

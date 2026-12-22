@@ -45,7 +45,7 @@ docker run -d --restart unless-stopped \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
   --name filecodebox \
-  ghcr.io/qingyu-org/share:2.12.0 # x-release-please-version
+  ghcr.io/qingyu-org/share:2.13.0 # x-release-please-version
 ```
 
 Open `http://localhost:12345` and complete the first-run setup.

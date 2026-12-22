@@ -7,11 +7,16 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
+
+	"github.com/qingyu-org/Share/internal/config"
 
 	_ "modernc.org/sqlite"
 	_ "time/tzdata"
@@ -82,7 +87,7 @@ CREATE TABLE IF NOT EXISTS filecodes (
     size BIGINT NOT NULL DEFAULT 0,
     text TEXT,
     expired_at TIMESTAMP,
-    expired_count INTEGER NOT NULL DEFAULT -1,
+    expired_count INTEGER NOT NULL DEFAULT 20,
     used_count INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     file_hash VARCHAR(64),
@@ -157,6 +162,7 @@ CREATE TABLE IF NOT EXISTS app_users (
     token_version INTEGER NOT NULL DEFAULT 0,
     failed_login_count INTEGER NOT NULL DEFAULT 0,
     locked_until DATETIME,
+    last_renew_at DATETIME,
     remark VARCHAR(500),
     created_at DATETIME NOT NULL,
     updated_at DATETIME NOT NULL,
@@ -171,6 +177,14 @@ CREATE TABLE IF NOT EXISTS daily_usage (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
     day DATE NOT NULL,
+    upload_bytes BIGINT NOT NULL DEFAULT 0,
+    download_bytes BIGINT NOT NULL DEFAULT 0,
+    upload_count INTEGER NOT NULL DEFAULT 0,
+    download_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS usage_totals (
+    user_id INTEGER PRIMARY KEY,
     upload_bytes BIGINT NOT NULL DEFAULT 0,
     download_bytes BIGINT NOT NULL DEFAULT 0,
     upload_count INTEGER NOT NULL DEFAULT 0,
@@ -251,6 +265,26 @@ CREATE TABLE IF NOT EXISTS auth_tickets (
     used INTEGER NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS ip_failures (
+    ip VARCHAR(128) NOT NULL PRIMARY KEY,
+    failure_count INTEGER NOT NULL DEFAULT 0,
+    window_started_at DATETIME,
+    last_failure_at DATETIME,
+    updated_at DATETIME NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ip_blacklist (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ip VARCHAR(128) NOT NULL UNIQUE,
+    reason VARCHAR(500) NOT NULL DEFAULT '',
+    source VARCHAR(16) NOT NULL DEFAULT 'auto',
+    failure_count INTEGER NOT NULL DEFAULT 0,
+    expires_at DATETIME,
+    created_by VARCHAR(64),
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL
+);
 `
 
 const baselineIndexes = `
@@ -290,6 +324,9 @@ CREATE INDEX IF NOT EXISTS idx_oauth_states_state ON oauth_states (state);
 CREATE INDEX IF NOT EXISTS idx_oauth_states_expires_at ON oauth_states (expires_at);
 CREATE INDEX IF NOT EXISTS idx_auth_tickets_hash ON auth_tickets (ticket_hash);
 CREATE INDEX IF NOT EXISTS idx_auth_tickets_expires_at ON auth_tickets (expires_at);
+CREATE INDEX IF NOT EXISTS idx_ip_blacklist_expires_at ON ip_blacklist (expires_at);
+CREATE INDEX IF NOT EXISTS idx_ip_blacklist_source ON ip_blacklist (source);
+CREATE INDEX IF NOT EXISTS idx_ip_failures_updated_at ON ip_failures (updated_at);
 `
 
 // columnUpgrades are additive columns introduced by later Python migrations;
@@ -308,6 +345,7 @@ var columnUpgrades = []struct{ table, column, ddl string }{
 	{"app_users", "locked_until", "ALTER TABLE app_users ADD COLUMN locked_until DATETIME"},
 	{"app_users", "download_bytes_limit", "ALTER TABLE app_users ADD COLUMN download_bytes_limit BIGINT"},
 	{"app_users", "storage_bytes_limit", "ALTER TABLE app_users ADD COLUMN storage_bytes_limit BIGINT"},
+	{"app_users", "last_renew_at", "ALTER TABLE app_users ADD COLUMN last_renew_at DATETIME"},
 }
 
 var legacyMigrations = []string{
@@ -352,12 +390,15 @@ func Migrate(db *sql.DB) error {
 	if err := migrateSettingsKeys(tx); err != nil {
 		return err
 	}
+	if err := normalizeHardPolicyData(tx); err != nil {
+		return err
+	}
 	for _, name := range legacyMigrations {
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO migrates (migration_file) VALUES (?)`, name); err != nil {
 			return err
 		}
 	}
-	for _, name := range []string{"go_001_baseline_schema", "go_002_settings_snake_case"} {
+	for _, name := range []string{"go_001_baseline_schema", "go_002_settings_snake_case", "go_003_hard_policy_and_ip_guard"} {
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO migrates (migration_file) VALUES (?)`, name); err != nil {
 			return err
 		}
@@ -485,6 +526,319 @@ func migrateSettingsKeys(tx *sql.Tx) error {
 		}
 	}
 	return nil
+}
+
+// normalizeHardPolicyData migrates legacy unlimited/permanent values in place.
+// It is idempotent and only ever tightens legacy rows: active shares must keep
+// a finite expiry and a finite remaining download counter, and ordinary user
+// accounts must have an expiry timestamp.
+func normalizeHardPolicyData(tx *sql.Tx) error {
+	now := time.Now().In(time.FixedZone("CST", 8*3600))
+	fallbackExpiry := now.Add(time.Duration(config.DefaultMaxSaveSeconds) * time.Second).Format("2006-01-02 15:04:05.999999")
+	fallbackUserExpiry := now.AddDate(0, 0, config.DefaultUserValidDays).Format("2006-01-02 15:04:05.999999")
+
+	// Legacy time-limited rows used -1 as an unlimited-download sentinel. Give
+	// them a bounded remaining count instead, and make sure nothing has a NULL
+	// expiry time or survives past the hard count / holding caps.
+	if _, err := tx.Exec(`UPDATE filecodes SET expired_count = ? WHERE expired_count < 0`, config.DefaultShareDownloads); err != nil {
+		return fmt.Errorf("normalize filecodes expired_count: %w", err)
+	}
+	if _, err := tx.Exec(`UPDATE filecodes SET expired_at = ? WHERE expired_at IS NULL`, fallbackExpiry); err != nil {
+		return fmt.Errorf("normalize filecodes expired_at: %w", err)
+	}
+	if _, err := tx.Exec(`UPDATE filecodes SET expired_count = ? WHERE expired_count > ?`, config.MaxShareDownloads, config.MaxShareDownloads); err != nil {
+		return fmt.Errorf("clamp filecodes expired_count: %w", err)
+	}
+	if err := clampLegacyShareExpiry(tx); err != nil {
+		return err
+	}
+	// Legacy users with no expiry were treated as permanent.
+	if _, err := tx.Exec(`UPDATE app_users SET expire_at = ? WHERE expire_at IS NULL`, fallbackUserExpiry); err != nil {
+		return fmt.Errorf("normalize app_users expire_at: %w", err)
+	}
+
+	return normalizePolicySettingsTx(tx)
+}
+
+func clampLegacyShareExpiry(tx *sql.Tx) error {
+	type expiryUpdate struct {
+		id        int64
+		expiredAt string
+	}
+	updates := []expiryUpdate{}
+	err := func() error {
+		rows, err := tx.Query(`SELECT id, created_at, expired_at FROM filecodes WHERE expired_at IS NOT NULL`)
+		if err != nil {
+			return fmt.Errorf("read filecodes expiry for normalization: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id int64
+			var createdRaw, expiredRaw any
+			if err := rows.Scan(&id, &createdRaw, &expiredRaw); err != nil {
+				return err
+			}
+			created, okCreated := parsePolicyTime(createdRaw)
+			expired, okExpired := parsePolicyTime(expiredRaw)
+			if !okCreated || !okExpired {
+				continue
+			}
+			hardCap := created.Add(time.Duration(config.MaxSaveSecondsHard) * time.Second)
+			if expired.After(hardCap) {
+				updates = append(updates, expiryUpdate{id: id, expiredAt: hardCap.In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05.999999")})
+			}
+		}
+		return rows.Err()
+	}()
+	if err != nil {
+		return err
+	}
+	for _, u := range updates {
+		if _, err := tx.Exec(`UPDATE filecodes SET expired_at = ? WHERE id = ?`, u.expiredAt, u.id); err != nil {
+			return fmt.Errorf("clamp filecodes expired_at: %w", err)
+		}
+	}
+	return nil
+}
+
+func parsePolicyTime(raw any) (time.Time, bool) {
+	cst := time.FixedZone("CST", 8*3600)
+	switch v := raw.(type) {
+	case time.Time:
+		if v.IsZero() {
+			return time.Time{}, false
+		}
+		return v.In(cst), true
+	case []byte:
+		return parsePolicyTimeText(string(v), cst)
+	case string:
+		return parsePolicyTimeText(v, cst)
+	}
+	return time.Time{}, false
+}
+
+func parsePolicyTimeText(raw string, loc *time.Location) (time.Time, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{
+		"2006-01-02 15:04:05.999999999-07:00",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02T15:04:05.999999999Z07:00",
+		"2006-01-02T15:04:05.999999999",
+		"2006-01-02 15:04:05",
+		"2006-01-02T15:04:05",
+		time.RFC3339Nano,
+		time.RFC3339,
+	} {
+		if t, err := time.ParseInLocation(layout, raw, loc); err == nil {
+			return t.In(loc), true
+		}
+	}
+	return time.Time{}, false
+}
+
+type policySettingsUpdate struct {
+	id    int64
+	value map[string]any
+}
+
+func normalizePolicySettingsTx(tx *sql.Tx) error {
+	updates, err := readPolicySettingsUpdates(tx)
+	if err != nil {
+		return err
+	}
+	for _, u := range updates {
+		payload, err := json.Marshal(u.value)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE keyvalue SET value = ? WHERE id = ?`, string(payload), u.id); err != nil {
+			return fmt.Errorf("update policy settings: %w", err)
+		}
+	}
+	return nil
+}
+
+func readPolicySettingsUpdates(tx *sql.Tx) ([]policySettingsUpdate, error) {
+	rows, err := tx.Query(`SELECT id, value FROM keyvalue WHERE key = 'settings'`)
+	if err != nil {
+		return nil, fmt.Errorf("read settings for policy normalization: %w", err)
+	}
+	defer rows.Close()
+	var updates []policySettingsUpdate
+	for rows.Next() {
+		var id int64
+		var raw any
+		if err := rows.Scan(&id, &raw); err != nil {
+			return nil, err
+		}
+		value := raw
+		switch v := raw.(type) {
+		case []byte:
+			var parsed any
+			if json.Unmarshal(v, &parsed) == nil {
+				value = parsed
+			}
+		case string:
+			var parsed any
+			if json.Unmarshal([]byte(v), &parsed) == nil {
+				value = parsed
+			}
+		}
+		m, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		changed := false
+		allowedStyles := map[string]bool{"day": true, "hour": true, "minute": true, "count": true}
+		if styles, ok := m["expire_style"].([]any); ok {
+			filtered := make([]any, 0, len(styles))
+			for _, item := range styles {
+				style := fmt.Sprint(item)
+				if allowedStyles[style] {
+					filtered = append(filtered, style)
+				}
+			}
+			if len(filtered) == 0 {
+				filtered = []any{"day", "hour", "minute", "count"}
+			}
+			if fmt.Sprint(styles) != fmt.Sprint(filtered) {
+				m["expire_style"] = filtered
+				changed = true
+			}
+		}
+		allowedList := []string{"day", "hour", "minute", "count"}
+		if styles, ok := m["expire_style"].([]any); ok && len(styles) > 0 {
+			allowedList = make([]string, 0, len(styles))
+			for _, item := range styles {
+				allowedList = append(allowedList, fmt.Sprint(item))
+			}
+		}
+		if raw, exists := m["default_expire_style"]; exists {
+			style := strings.TrimSpace(fmt.Sprint(raw))
+			valid := false
+			for _, allowed := range allowedList {
+				if style == allowed {
+					valid = true
+					break
+				}
+			}
+			if !valid {
+				m["default_expire_style"] = allowedList[0]
+				changed = true
+			}
+		}
+		intClamp := func(key string, min, max int64, fallback int64) {
+			raw, exists := m[key]
+			if !exists {
+				return
+			}
+			n, ok := numberFromAny(raw)
+			if !ok {
+				return
+			}
+			if n < min || n > max {
+				m[key] = fallback
+				changed = true
+			}
+		}
+		intClamp("max_expire_count", 1, config.MaxShareDownloads, config.MaxShareDownloads)
+		intClamp("default_download_limit", 1, config.MaxShareDownloads, config.DefaultShareDownloads)
+		intClamp("default_expire_value", 1, config.DefaultExpireValueMax, 1)
+		intClamp("file_renew_days", 1, config.FileRenewDaysMax, config.FileRenewDaysDefault)
+		intClamp("max_save_seconds", 3600, config.MaxSaveSecondsHard, config.DefaultMaxSaveSeconds)
+		intClamp("chunk_expire_hours", 1, config.ChunkExpireHoursMax, config.ChunkExpireHoursDefault)
+		intClamp("error_count", 1, config.RateLimitCountMax, 10)
+		intClamp("error_minute", 1, config.RateLimitWindowMax, 1)
+		intClamp("login_count", 1, config.RateLimitCountMax, 5)
+		intClamp("login_minute", 1, config.RateLimitWindowMax, 15)
+		intClamp("upload_count", 1, config.RateLimitCountMax, 10)
+		intClamp("upload_minute", 1, config.RateLimitWindowMax, 1)
+		intClamp("max_user_valid_days", 1, config.MaxUserValidDaysHard, config.DefaultMaxUserValidDays)
+		intClamp("default_user_valid_days", 1, config.MaxUserValidDaysHard, config.DefaultUserValidDays)
+		intClamp("renew_days", 1, config.MaxUserValidDaysHard, 30)
+		intClamp("renew_window_days", 1, config.RenewWindowDaysMax, 7)
+		intClamp("renew_cooldown_hours", 0, config.RenewCooldownHoursMax, 24)
+		intClamp("user_session_expire_days", 1, config.UserSessionExpireMaxDays, config.UserSessionExpireDefault)
+		intClamp("admin_session_expire", config.AdminSessionExpireMin, config.AdminSessionExpireMax, config.AdminSessionExpireDefault)
+		intClamp("ip_blacklist_threshold", 3, 100, 10)
+		intClamp("ip_blacklist_window_minutes", 1, 1440, 10)
+		intClamp("ip_blacklist_duration_minutes", 1, 10080, 60)
+		maxSave := int64(config.DefaultMaxSaveSeconds)
+		if n, ok := numberFromAny(m["max_save_seconds"]); ok && n > 0 {
+			maxSave = n
+		}
+		maxCount := int64(config.MaxShareDownloads)
+		if n, ok := numberFromAny(m["max_expire_count"]); ok && n > 0 {
+			maxCount = n
+		}
+		if maxDays := (maxSave + 86399) / 86400; maxDays > 0 {
+			if n, ok := numberFromAny(m["file_renew_days"]); ok && n > maxDays {
+				m["file_renew_days"] = maxDays
+				changed = true
+			}
+		}
+		effectiveStyles := []string{"day", "hour", "minute", "count"}
+		if styles, ok := m["expire_style"].([]any); ok && len(styles) > 0 {
+			effectiveStyles = make([]string, 0, len(styles))
+			for _, item := range styles {
+				effectiveStyles = append(effectiveStyles, fmt.Sprint(item))
+			}
+		}
+		requestedStyle := strings.TrimSpace(fmt.Sprint(m["default_expire_style"]))
+		requestedValue := int64(1)
+		if n, ok := numberFromAny(m["default_expire_value"]); ok {
+			requestedValue = n
+		}
+		if style, value, ok := config.NormalizeDefaultExpire(effectiveStyles, maxSave, maxCount, requestedStyle, requestedValue); ok {
+			if strings.TrimSpace(fmt.Sprint(m["default_expire_style"])) != style {
+				m["default_expire_style"] = style
+				changed = true
+			}
+			if n, exists := numberFromAny(m["default_expire_value"]); !exists || n != value {
+				m["default_expire_value"] = value
+				changed = true
+			}
+		}
+		maxUserDays := int64(config.DefaultMaxUserValidDays)
+		if n, ok := numberFromAny(m["max_user_valid_days"]); ok && n > 0 {
+			maxUserDays = n
+		}
+		if n, ok := numberFromAny(m["default_user_valid_days"]); ok && n > maxUserDays {
+			m["default_user_valid_days"] = maxUserDays
+			changed = true
+		}
+		if changed {
+			updates = append(updates, policySettingsUpdate{id: id, value: m})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return updates, nil
+}
+
+func numberFromAny(v any) (int64, bool) {
+	switch t := v.(type) {
+	case int:
+		return int64(t), true
+	case int64:
+		return t, true
+	case float64:
+		if t != math.Trunc(t) {
+			return 0, false
+		}
+		return int64(t), true
+	case json.Number:
+		n, err := t.Int64()
+		return n, err == nil
+	case string:
+		n, err := strconv.ParseInt(strings.TrimSpace(t), 10, 64)
+		return n, err == nil
+	}
+	return 0, false
 }
 
 // DBPathFromEnv resolves the SQLite path used by the deployment.

@@ -312,12 +312,9 @@ func (a *App) FindOrCreateOAuthUser(provider *repo.OAuthProvider, subject, email
 		}
 	}
 	now := repo.Now()
-	validDays := a.Cfg.Int("default_user_valid_days")
-	var expireAt *time.Time
-	if validDays > 0 {
-		t := now.AddDate(0, 0, validDays)
-		expireAt = &t
-	}
+	validDays := a.Cfg.DefaultUserValidDays()
+	expireVal := now.AddDate(0, 0, validDays)
+	expireAt := &expireVal
 	regIP := truncateRunes(ip, 64)
 	regRegion := truncateRunes(region, 255)
 	var emailPtr *string

@@ -30,13 +30,10 @@ func (s *Server) registerShare(r chi.Router) {
 }
 
 func fileExpired(fc *repo.FileCode, now time.Time) bool {
-	if fc == nil || fc.ExpiredAt == nil {
-		return false
+	if fc == nil || fc.ExpiredAt == nil || fc.ExpiredCount <= 0 {
+		return true
 	}
-	if fc.ExpiredCount < 0 {
-		return fc.ExpiredAt.Before(now)
-	}
-	return fc.ExpiredCount == 0
+	return !fc.ExpiredAt.After(now)
 }
 
 func isLocalRefFC(fc *repo.FileCode) bool {
@@ -129,7 +126,7 @@ func (s *Server) handleShareText(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	expireValue := int64(1)
+	expireValue := s.App.Cfg.DefaultExpireValue()
 	if v, ok, err := optionalInt64(data, "expire_value"); err != nil {
 		return err
 	} else if ok {
@@ -138,7 +135,7 @@ func (s *Server) handleShareText(w http.ResponseWriter, r *http.Request) error {
 	if expireValue <= 0 {
 		return validationError("expire_value", "Input should be greater than 0", "greater_than")
 	}
-	expireStyle := stringField(data, "expire_style", "day")
+	expireStyle := stringField(data, "expire_style", s.App.Cfg.DefaultExpireStyle())
 	if err := s.App.ValidateExpireStyle(expireStyle); err != nil {
 		return err
 	}
@@ -177,8 +174,8 @@ func (s *Server) handleShareFile(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer func() { _ = form.RemoveAll() }()
-	expireValue := int64(1)
-	if raw := formString(form, "expire_value", "1"); raw != "" {
+	expireValue := s.App.Cfg.DefaultExpireValue()
+	if raw := formString(form, "expire_value", strconv.FormatInt(expireValue, 10)); raw != "" {
 		n, perr := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
 		if perr != nil {
 			return validationError("expire_value", "Input should be a valid integer", "int_parsing")
@@ -188,7 +185,7 @@ func (s *Server) handleShareFile(w http.ResponseWriter, r *http.Request) error {
 	if expireValue <= 0 {
 		return validationError("expire_value", "Input should be greater than 0", "greater_than")
 	}
-	expireStyle := formString(form, "expire_style", "day")
+	expireStyle := formString(form, "expire_style", s.App.Cfg.DefaultExpireStyle())
 	f, fh, err := formFile(form, "file")
 	if err != nil {
 		return err
@@ -237,9 +234,9 @@ func (s *Server) handleShareMetadataGet(w http.ResponseWriter, r *http.Request) 
 	fc, msg := s.lookupShareCode(code, true)
 	if fc == nil {
 		s.App.Limiter("metadata").Add(ip)
+		s.recordIPFailure(r, "取件失败", "取件码不存在或已过期")
 		return okCode(w, 404, msg)
 	}
-	s.App.Limiter("metadata").Add(ip)
 	return ok(w, buildFileMetadata(fc))
 }
 
@@ -259,9 +256,9 @@ func (s *Server) handleShareMetadataPost(w http.ResponseWriter, r *http.Request)
 	fc, msg := s.lookupShareCode(code, true)
 	if fc == nil {
 		s.App.Limiter("metadata").Add(ip)
+		s.recordIPFailure(r, "取件失败", "取件码不存在或已过期")
 		return okCode(w, 404, msg)
 	}
-	s.App.Limiter("metadata").Add(ip)
 	return ok(w, buildFileMetadata(fc))
 }
 
@@ -278,6 +275,7 @@ func (s *Server) handleShareSelectGet(w http.ResponseWriter, r *http.Request) er
 	fc, msg := s.lookupShareCode(code, true)
 	if fc == nil {
 		s.App.Limiter("error").Add(ip)
+		s.recordIPFailure(r, "取件失败", "取件码不存在或已过期")
 		return okCode(w, 404, msg)
 	}
 	st, err := s.App.Storage()
@@ -370,6 +368,7 @@ func (s *Server) handleShareSelectPost(w http.ResponseWriter, r *http.Request) e
 	fc, msg := s.lookupShareCode(code, true)
 	if fc == nil {
 		s.App.Limiter("error").Add(ip)
+		s.recordIPFailure(r, "取件失败", "取件码不存在或已过期")
 		return okCode(w, 404, msg)
 	}
 	st, err := s.App.Storage()
@@ -437,10 +436,12 @@ func (s *Server) handleShareDownload(w http.ResponseWriter, r *http.Request) err
 		subtle.ConstantTimeCompare([]byte(key), []byte(previous)) == 1
 	if !valid {
 		s.App.Limiter("error").Add(ip)
+		s.recordIPFailure(r, "取件鉴权失败", "下载密钥错误")
 		return apperr.Forbidden("下载鉴权失败")
 	}
 	fc, msg := s.lookupShareCode(normalizedCode, true)
 	if fc == nil {
+		s.recordIPFailure(r, "取件失败", "取件码不存在或已过期")
 		return okCode(w, 404, msg)
 	}
 	st, err := s.App.Storage()

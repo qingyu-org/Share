@@ -89,6 +89,8 @@ func (a *App) RecordUpload(actor *Actor, fileCode, fileName string, size int64, 
 	}
 	if *uid > 0 {
 		_ = a.Store.BumpUserTotals(*uid, size, 0, 1, 0)
+	} else {
+		_ = a.Store.BumpUsageTotals(*uid, size, 0, 1, 0)
 	}
 }
 
@@ -104,5 +106,7 @@ func (a *App) RecordDownload(actor *Actor, fileCode, fileName string, size int64
 	_ = a.Store.BumpUsage(*uid, 0, size, 0, 1)
 	if *uid > 0 {
 		_ = a.Store.BumpUserTotals(*uid, 0, size, 0, 1)
+	} else {
+		_ = a.Store.BumpUsageTotals(*uid, 0, size, 0, 1)
 	}
 }

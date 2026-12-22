@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -79,7 +80,45 @@ func (a *App) VerifyToken(token string) (map[string]any, error) {
 	if secret == "" {
 		return nil, errors.New("JWT签名密钥未初始化")
 	}
-	return security.VerifyToken(secret, token, time.Now())
+	now := time.Now()
+	payload, err := security.VerifyToken(secret, token, now)
+	if err != nil {
+		return nil, err
+	}
+	// Tokens issued before iat existed (or with an iat older than the current
+	// configured lifetime) must not outlive a shortened session policy.
+	iat, ok := claimUnix(payload["iat"])
+	if !ok {
+		return nil, errors.New("登录状态已过期，请重新登录")
+	}
+	maxAge := int64(a.Cfg.UserSessionExpireSeconds())
+	if fmt.Sprint(payload["typ"]) == "admin" {
+		maxAge = int64(a.Cfg.AdminSessionExpireSeconds())
+	}
+	if maxAge > 0 && now.Unix()-iat > maxAge {
+		return nil, errors.New("登录状态已超过有效期，请重新登录")
+	}
+	return payload, nil
+}
+
+func claimUnix(v any) (int64, bool) {
+	switch t := v.(type) {
+	case float64:
+		return int64(t), true
+	case int64:
+		return t, true
+	case int:
+		return int64(t), true
+	case json.Number:
+		n, err := t.Int64()
+		return n, err == nil
+	case string:
+		var n int64
+		if _, err := fmt.Sscanf(strings.TrimSpace(t), "%d", &n); err == nil {
+			return n, true
+		}
+	}
+	return 0, false
 }
 
 func (a *App) CreateUserToken(user *repo.User, expiresIn *int64, scope string) (string, error) {

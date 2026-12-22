@@ -142,11 +142,7 @@ func (a *App) EnforceDownloadQuota(actor *Actor, size int64) (*QuotaReservation,
 	if err != nil {
 		return nil, err
 	}
-	res := &QuotaReservation{UserID: *userID, UsageID: usage.ID, Kind: "download", Bytes: size, Count: 1}
-	if actor.User != nil {
-		res.LifetimeBytes = size
-		res.LifetimeCount = 1
-	}
+	res := &QuotaReservation{UserID: *userID, UsageID: usage.ID, Kind: "download", Bytes: size, Count: 1, LifetimeBytes: size, LifetimeCount: 1}
 	return res, nil
 }
 
@@ -207,6 +203,10 @@ func (a *App) UsageSnapshot(userID *int64) map[string]any {
 	var total int64
 	if user != nil {
 		total = user.DownloadBytesTotal
+	} else if uid == AdminUserID {
+		if totals, _ := a.Store.GetUsageTotals(uid); totals != nil {
+			total = totals.DownloadBytes
+		}
 	}
 	lifetime := map[string]any{
 		"download_bytes": total,
@@ -230,11 +230,7 @@ func (a *App) ReleaseStorage(token string) {
 }
 
 func (a *App) ChunkReservationTTL() int64 {
-	hours := a.Cfg.Int64("chunk_expire_hours")
-	if hours < 1 {
-		hours = 1
-	}
-	return hours * 3600
+	return int64(a.Cfg.ChunkExpireHours()) * 3600
 }
 
 func (a *App) StorageUsage() map[string]any {

@@ -464,14 +464,13 @@ func (s *Server) handleChunkComplete(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		return err
 	}
-	expireValue, err := requireInt64(data, "expire_value")
-	if err != nil {
+	expireValue := s.App.Cfg.DefaultExpireValue()
+	if v, ok, err := optionalInt64(data, "expire_value"); err != nil {
 		return err
+	} else if ok {
+		expireValue = v
 	}
-	expireStyle, err := requireString(data, "expire_style")
-	if err != nil {
-		return err
-	}
+	expireStyle := stringField(data, "expire_style", s.App.Cfg.DefaultExpireStyle())
 	ip, err := s.checkLimit(r, "upload")
 	if err != nil {
 		return err

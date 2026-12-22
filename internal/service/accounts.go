@@ -96,6 +96,9 @@ func (a *App) SerializeUser(user *repo.User, includeAdminFields bool) map[string
 		"expire_at":            repo.FormatISO(user.ExpireAt),
 		"is_expired":           a.isUserExpired(user, repo.Now()),
 		"created_at":           repo.FormatISOValue(user.CreatedAt),
+		"last_renew_at":        repo.FormatISO(user.LastRenewAt),
+		"max_valid_days":       a.Cfg.MaxUserValidDays(),
+		"max_expire_at":        func() any { t := user.CreatedAt.AddDate(0, 0, a.Cfg.MaxUserValidDays()); return repo.FormatISO(&t) }(),
 		"last_login_at":        repo.FormatISO(user.LastLoginAt),
 		"last_login_ip":        nullableString(user.LastLoginIP),
 		"last_login_region":    nullableString(user.LastLoginRegion),
@@ -330,12 +333,9 @@ func (a *App) RegisterUser(username, email, password, code, ip, region, ua strin
 		return nil, apperr.Conflict("该邮箱已被注册")
 	}
 	now := repo.Now()
-	validDays := a.Cfg.Int("default_user_valid_days")
-	var expireAt *time.Time
-	if validDays > 0 {
-		t := now.AddDate(0, 0, validDays)
-		expireAt = &t
-	}
+	validDays := a.Cfg.DefaultUserValidDays()
+	expireAtVal := now.AddDate(0, 0, validDays)
+	expireAt := &expireAtVal
 	hash := security.HashPassword(password)
 	regIP := truncateRunes(ip, 64)
 	regRegion := truncateRunes(region, 255)
@@ -638,59 +638,80 @@ func (a *App) ChangeAdminUsername(currentPassword, newUsername, ip, ua string) (
 	return map[string]any{"token": token, "user": a.AdminPublicAccount()}, nil
 }
 
-func (a *App) RenewUser(user *repo.User, days *int) (map[string]any, error) {
+func (a *App) RenewUser(user *repo.User, days *int, currentPassword, ip, region, ua string) (map[string]any, error) {
 	if !a.Cfg.Bool("self_renew_enabled") {
 		return nil, apperr.Forbidden("管理员已关闭自助续期，请联系管理员")
 	}
+	if user == nil {
+		return nil, apperr.BadRequest("管理员账号无需续期")
+	}
 	if user.ExpireAt == nil {
-		return nil, apperr.Conflict("账号永久有效，无需续期")
+		return nil, apperr.Conflict("账号有效期状态异常，请联系管理员")
 	}
-	maxDays := a.Cfg.Int("max_user_valid_days")
-	renewDays := a.Cfg.Int("renew_days")
-	if renewDays == 0 {
-		renewDays = 30
+	if user.PasswordHash == nil || *user.PasswordHash == "" {
+		return nil, apperr.Forbidden("请先设置登录密码后再使用自助续期，或联系管理员续期")
 	}
-	requested := renewDays
-	if days != nil {
-		requested = *days
-	}
-	upper := maxDays
-	if upper == 0 {
-		upper = 3650
-	}
-	if requested < 1 {
-		requested = 1
-	}
-	if requested > upper {
-		requested = upper
+	if !security.VerifyPassword(currentPassword, *user.PasswordHash) {
+		return nil, apperr.BadRequest("当前密码不正确，无法续期")
 	}
 	now := repo.Now()
+	windowDays := a.Cfg.RenewWindowDays()
+	windowStart := user.ExpireAt.AddDate(0, 0, -windowDays)
+	if now.Before(windowStart) && user.ExpireAt.After(now) {
+		return nil, apperr.Conflict("尚未进入续期窗口，到期前 " + itoaInt(int64(windowDays)) + " 天内才可自助续期")
+	}
+	cooldownHours := a.Cfg.RenewCooldownHours()
+	if cooldownHours > 0 && user.LastRenewAt != nil {
+		nextAllowed := user.LastRenewAt.Add(time.Duration(cooldownHours) * time.Hour)
+		if now.Before(nextAllowed) {
+			return nil, apperr.Conflict("续期过于频繁，请于 " + nextAllowed.Format("2006-01-02 15:04") + " 后再试")
+		}
+	}
+	requested := a.Cfg.RenewDays()
+	if days != nil && *days > 0 {
+		// Self-service renewal is bounded by the configured per-renewal days;
+		// callers cannot inflate the request arbitrarily.
+		if *days < requested {
+			requested = *days
+		}
+	}
 	base := now
 	if user.ExpireAt.After(now) {
 		base = *user.ExpireAt
 	}
-	var capTime *time.Time
-	if maxDays > 0 {
-		t := now.AddDate(0, 0, maxDays)
-		capTime = &t
-		if user.ExpireAt.After(t.Add(-time.Second)) {
-			return nil, apperr.Conflict("账号已达到最大有效期，无法继续续期")
-		}
-	}
+	maxExpire := a.userMaxExpireAt(user, now)
 	newExpire := base.AddDate(0, 0, requested)
-	if capTime != nil && newExpire.After(*capTime) {
-		newExpire = *capTime
+	if newExpire.After(maxExpire) {
+		newExpire = maxExpire
 	}
-	if !newExpire.After(*user.ExpireAt) {
+	if !newExpire.After(now) || !newExpire.After(*user.ExpireAt) {
 		return nil, apperr.Conflict("账号已达到最大有效期，无法继续续期")
 	}
-	_, _ = a.Store.UpdateUserFields(user.ID, map[string]any{"expire_at": newExpire})
-	a.WriteLog("renew", LogInput{Actor: &Actor{UserID: &user.ID, Username: user.Username}, Detail: "有效期延长至 " + newExpire.Format("2006-01-02T15:04:05+08:00")})
+	var cutoff *time.Time
+	if cooldownHours > 0 {
+		t := now.Add(-time.Duration(cooldownHours) * time.Hour)
+		cutoff = &t
+	}
+	updated, err := a.Store.UpdateUserRenewal(user.ID, newExpire, now, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	if !updated {
+		return nil, apperr.Conflict("续期状态已变化，请刷新后重试")
+	}
+	a.WriteLog("renew", LogInput{
+		Actor:  &Actor{UserID: &user.ID, Username: user.Username, IP: ip, Region: region},
+		Detail: "有效期延长至 " + newExpire.Format("2006-01-02T15:04:05+08:00"), IP: ip, Region: region, UserAgent: ua,
+	})
 	daysAdded := int(newExpire.Sub(base).Hours() / 24)
 	if daysAdded < 0 {
 		daysAdded = 0
 	}
-	return map[string]any{"expire_at": repo.FormatISO(&newExpire), "days_added": daysAdded, "max_user_valid_days": maxDays}, nil
+	return map[string]any{
+		"expire_at": repo.FormatISO(&newExpire), "days_added": daysAdded,
+		"max_user_valid_days": a.Cfg.MaxUserValidDays(),
+		"max_expire_at":       repo.FormatISO(&maxExpire),
+	}, nil
 }
 
 var _ = logger.Infof

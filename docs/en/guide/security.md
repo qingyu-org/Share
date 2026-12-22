@@ -134,8 +134,8 @@ Through file expiration mechanisms, you can automatically clean up expired files
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `expire_style` | list | `["day","hour","minute","forever","count"]` | Available expiration methods |
-| `max_save_seconds` | int | `0` | Maximum file retention time (seconds), 0 means no limit |
+| `expire_style` | list | `["day","hour","minute","count"]` | Available expiration methods |
+| `max_save_seconds` | int | `604800` | Maximum file retention time (seconds), 1 hour to 30 days |
 
 **Expiration methods explained:**
 - `day` - Expire by days

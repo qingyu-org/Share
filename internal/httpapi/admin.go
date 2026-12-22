@@ -61,6 +61,10 @@ func (s *Server) registerAdmin(r chi.Router) {
 	r.Post("/admin/users/{user_id}/unlock", s.wrap(s.handleAdminUserUnlock))
 	r.Post("/admin/users/{user_id}/renew", s.wrap(s.handleAdminUserRenew))
 	r.Post("/admin/users/{user_id}/logout", s.wrap(s.handleAdminUserLogout))
+	r.Get("/admin/ip-blacklist", s.wrap(s.handleAdminIPBlacklistList))
+	r.Post("/admin/ip-blacklist", s.wrap(s.handleAdminIPBlacklistAdd))
+	r.Delete("/admin/ip-blacklist/{rule_id}", s.wrap(s.handleAdminIPBlacklistDelete))
+	r.Post("/admin/ip-blacklist/delete", s.wrap(s.handleAdminIPBlacklistDelete))
 	r.Get("/admin/logs", s.wrap(s.handleAdminLogs))
 	r.Get("/admin/auth-settings", s.wrap(s.handleAdminAuthSettingsGet))
 	r.Patch("/admin/auth-settings", s.wrap(s.handleAdminAuthSettingsUpdate))
@@ -91,6 +95,7 @@ func (s *Server) handleAdminLogin(w http.ResponseWriter, r *http.Request) error 
 	result, err := s.App.AdminLogin(password, ip, ua)
 	if err != nil {
 		s.App.Limiter("login").Add(ip)
+		s.recordIPFailure(r, "管理员登录失败", "管理员密码错误")
 		return err
 	}
 	expiresIn := s.App.Cfg.AdminSessionExpireSeconds()
@@ -120,6 +125,7 @@ func (s *Server) handleAdminLogout(w http.ResponseWriter, r *http.Request) error
 	if _, err := s.adminActor(r); err != nil {
 		return err
 	}
+	clearSessionCookie(w, r)
 	return ok(w, map[string]any{"ok": true})
 }
 
@@ -204,7 +210,7 @@ func parseExpiredAtValue(v any) (time.Time, bool, error) {
 		str = fmt.Sprint(v)
 	}
 	str = strings.ReplaceAll(str, "Z", "+00:00")
-	layouts := []string{time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05.999999", "2006-01-02T15:04:05", "2006-01-02 15:04:05", "2006-01-02"}
+	layouts := []string{time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05.999999", "2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02 15:04:05", "2006-01-02"}
 	for _, layout := range layouts {
 		if t, err := time.ParseInLocation(layout, str, repo.CST); err == nil {
 			return t.In(repo.CST), true, nil
@@ -265,35 +271,45 @@ func (s *Server) handleAdminFileBatchUpdate(w http.ResponseWriter, r *http.Reque
 		return apperr.BadRequest("请选择要更新的文件")
 	}
 	update := map[string]any{}
-	clearExpired := false
 	if v, ok := body["clear_expired_at"]; ok {
-		clearExpired, _ = v.(bool)
+		if clear, _ := v.(bool); clear {
+			return apperr.BadRequest("已禁用永久分享，不能清空到期时间")
+		}
 	}
-	if clearExpired {
-		update["expired_at"] = nil
-		update["expired_count"] = -1
-	} else if v, ok := body["expired_at"]; ok {
+	if v, ok := body["expired_at"]; ok {
 		if v == nil {
-			update["expired_at"] = nil
-		} else if t, present, terr := parseExpiredAtValue(v); terr != nil {
+			return apperr.BadRequest("分享必须有明确的到期时间，不允许永久分享")
+		}
+		t, present, terr := parseExpiredAtValue(v)
+		if terr != nil {
 			return terr
-		} else if present {
-			update["expired_at"] = t
 		}
+		if !present {
+			return apperr.BadRequest("分享必须有明确的到期时间，不允许永久分享")
+		}
+		update["expired_at"] = t
 	}
-	if !clearExpired {
-		if v, ok := body["expired_count"]; ok && v != nil {
-			n, nerr := requireInt64(map[string]any{"expired_count": v}, "expired_count")
-			if nerr != nil {
-				return nerr
-			}
-			update["expired_count"] = int(n)
+	if v, ok := body["expired_count"]; ok {
+		if v == nil {
+			return apperr.BadRequest("取件次数不能为空，且不再支持无限次数")
 		}
+		n, nerr := requireInt64(map[string]any{"expired_count": v}, "expired_count")
+		if nerr != nil {
+			return nerr
+		}
+		if n < 1 {
+			return apperr.BadRequest("取件次数必须大于 0，且不再支持无限次数")
+		}
+		update["expired_count"] = int(n)
 	}
 	if len(update) == 0 {
 		return apperr.BadRequest("请选择要更新的字段")
 	}
-	return ok(w, s.App.UpdateAdminFiles(ids, update))
+	result, err := s.App.UpdateAdminFiles(ids, update)
+	if err != nil {
+		return err
+	}
+	return ok(w, result)
 }
 
 func (s *Server) handleAdminFilePolicyAction(w http.ResponseWriter, r *http.Request) error {
@@ -621,7 +637,8 @@ func (s *Server) handleAdminLocalDelete(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleAdminLocalShare(w http.ResponseWriter, r *http.Request) error {
-	if _, err := s.adminActor(r); err != nil {
+	actor, err := s.adminActor(r)
+	if err != nil {
 		return err
 	}
 	body, err := decodeBodyMap(r)
@@ -632,12 +649,14 @@ func (s *Server) handleAdminLocalShare(w http.ResponseWriter, r *http.Request) e
 	if err != nil {
 		return err
 	}
-	expireValue, err := requireInt64(body, "expire_value")
-	if err != nil {
+	expireValue := s.App.Cfg.DefaultExpireValue()
+	if v, ok, err := optionalInt64(body, "expire_value"); err != nil {
 		return err
+	} else if ok {
+		expireValue = v
 	}
-	expireStyle := stringField(body, "expire_style", "day")
-	shareInfo, err := s.App.ShareLocalFile(filename, expireValue, expireStyle)
+	expireStyle := stringField(body, "expire_style", s.App.Cfg.DefaultExpireStyle())
+	shareInfo, err := s.App.ShareLocalFileOwned(filename, expireValue, expireStyle, s.App.ActorOwnerID(actor))
 	if err != nil {
 		return err
 	}
@@ -673,16 +692,25 @@ func (s *Server) handleAdminFileUpdate(w http.ResponseWriter, r *http.Request) e
 		suffix = &s
 	}
 	var expiredAt any
-	if v, ok := body["expired_at"]; ok && v != nil {
-		if t, present, terr := parseExpiredAtValue(v); terr != nil {
-			return terr
-		} else if present {
-			expiredAt = t
+	if v, ok := body["expired_at"]; ok {
+		if v == nil {
+			return apperr.BadRequest("分享必须有明确的到期时间，不允许永久分享")
 		}
+		t, present, terr := parseExpiredAtValue(v)
+		if terr != nil {
+			return terr
+		}
+		if !present {
+			return apperr.BadRequest("分享必须有明确的到期时间，不允许永久分享")
+		}
+		expiredAt = t
 	}
 	expiredCount, err := optionalIntField(body, "expired_count")
 	if err != nil {
 		return err
+	}
+	if _, exists := body["expired_count"]; exists && body["expired_count"] == nil {
+		return apperr.BadRequest("取件次数不能为空")
 	}
 	if _, err := s.App.UpdateAdminFile(id, code, prefix, suffix, expiredAt, expiredCount); err != nil {
 		return err
@@ -1048,6 +1076,7 @@ func (s *Server) handleAdminUsername(w http.ResponseWriter, r *http.Request) err
 		if asAppErr(err, &ae) && ae.Status == 400 {
 			if msg, ok := ae.Detail.(string); ok && msg == "当前密码不正确" {
 				s.App.Limiter("login").Add(ip)
+				s.recordIPFailure(r, "管理员验证失败", "修改管理员账号时当前密码错误")
 			}
 		}
 		return err
@@ -1074,6 +1103,79 @@ func (s *Server) handleAdminIP2RegionUpdate(w http.ResponseWriter, r *http.Reque
 		return err
 	}
 	return ok(w, result)
+}
+
+func (s *Server) handleAdminIPBlacklistList(w http.ResponseWriter, r *http.Request) error {
+	if _, err := s.adminActor(r); err != nil {
+		return err
+	}
+	q := r.URL.Query()
+	page, err := queryInt(r, "page", 1)
+	if err != nil {
+		return err
+	}
+	size, err := queryInt(r, "size", 20)
+	if err != nil {
+		return err
+	}
+	return ok(w, s.App.ListIPBlacklist(page, size, q.Get("keyword"), q.Get("source")))
+}
+
+func (s *Server) handleAdminIPBlacklistAdd(w http.ResponseWriter, r *http.Request) error {
+	actor, err := s.adminActor(r)
+	if err != nil {
+		return err
+	}
+	body, err := decodeBodyMap(r)
+	if err != nil {
+		return err
+	}
+	rawIP := stringField(body, "ip", "")
+	reason := stringField(body, "reason", "")
+	var duration *int
+	if raw, ok := body["duration_minutes"]; ok && raw != nil {
+		n, nerr := requireInt64(map[string]any{"duration_minutes": raw}, "duration_minutes")
+		if nerr != nil {
+			return nerr
+		}
+		v := int(n)
+		duration = &v
+	}
+	entry, err := s.App.AddIPBlacklist(actor, rawIP, reason, duration, s.clientIP(r))
+	if err != nil {
+		return err
+	}
+	return ok(w, map[string]any{"entry": map[string]any{
+		"id": entry.ID, "ip": entry.IP, "reason": entry.Reason, "source": entry.Source,
+		"expires_at": repo.FormatISO(entry.ExpiresAt), "created_at": repo.FormatISOValue(entry.CreatedAt),
+	}})
+}
+
+func (s *Server) handleAdminIPBlacklistDelete(w http.ResponseWriter, r *http.Request) error {
+	actor, err := s.adminActor(r)
+	if err != nil {
+		return err
+	}
+	var id int64
+	if raw := chi.URLParam(r, "rule_id"); raw != "" {
+		id, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return validationError("rule_id", "Input should be a valid integer", "int_parsing")
+		}
+	} else {
+		body, berr := decodeBodyMap(r)
+		if berr != nil {
+			return berr
+		}
+		id, err = requireID(body)
+		if err != nil {
+			return err
+		}
+	}
+	if err := s.App.RemoveIPBlacklist(actor, id); err != nil {
+		return err
+	}
+	return ok(w, map[string]any{"ok": true})
 }
 
 var _ = json.Marshal

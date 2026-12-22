@@ -42,7 +42,10 @@ func (a *App) ValidateFileMagic(name, contentType string, header []byte) error {
 }
 
 func (a *App) ValidateExpireStyle(style string) error {
-	for _, s := range a.Cfg.Strings("expire_style") {
+	if style == "forever" {
+		return apperr.BadRequest("已禁用永久分享，请选择有限有效期")
+	}
+	for _, s := range a.Cfg.EffectiveExpireStyles() {
 		if s == style {
 			return nil
 		}
@@ -100,58 +103,56 @@ func (a *App) GenerateCode() (string, error) {
 }
 
 // GetExpireInfo validates expiry parameters and returns (expired_at, expired_count, used_count, code).
+// Every share always receives a non-null bounded expiry and a finite positive
+// remaining download counter; time-based shares use the configured default
+// download limit while count-based shares use expireValue directly.
 func (a *App) GetExpireInfo(expireValue int64, expireStyle string) (*time.Time, int, int, string, error) {
-	expiredCount, usedCount := -1, 0
+	usedCount := 0
 	now := repo.Now()
-	maxSave := a.Cfg.Int64("max_save_seconds")
-	if maxSave <= 0 {
-		maxSave = 7 * 24 * 3600
-	}
+	maxSave := a.Cfg.MaxSaveSeconds()
 	maxDuration := time.Duration(maxSave) * time.Second
-	if expireStyle != "forever" && expireValue <= 0 {
+	if expireStyle == "forever" {
+		return nil, 0, 0, "", apperr.BadRequest("已禁用永久分享，请选择有限有效期")
+	}
+	if err := a.ValidateExpireStyle(expireStyle); err != nil {
+		return nil, 0, 0, "", err
+	}
+	if expireValue <= 0 {
 		return nil, 0, 0, "", apperr.BadRequest("有效期数值必须大于 0")
 	}
-	if expireStyle == "count" {
-		maxCount := a.Cfg.Int64("max_expire_count")
-		if maxCount < 0 {
-			maxCount = 0
-		}
-		if maxCount > 0 && expireValue > maxCount {
-			return nil, 0, 0, "", apperr.BadRequest(fmt.Sprintf("单次分享的取件次数不能超过 %d 次", maxCount))
-		}
-	}
-	var expiredAt *time.Time
+	var expiredAt time.Time
+	expiredCount := a.Cfg.DefaultDownloadLimit()
 	switch expireStyle {
 	case "day":
-		t := now.Add(time.Duration(expireValue) * 24 * time.Hour)
-		expiredAt = &t
+		expiredAt = now.Add(time.Duration(expireValue) * 24 * time.Hour)
 	case "hour":
-		t := now.Add(time.Duration(expireValue) * time.Hour)
-		expiredAt = &t
+		expiredAt = now.Add(time.Duration(expireValue) * time.Hour)
 	case "minute":
-		t := now.Add(time.Duration(expireValue) * time.Minute)
-		expiredAt = &t
+		expiredAt = now.Add(time.Duration(expireValue) * time.Minute)
 	case "count":
-		t := now.Add(24 * time.Hour)
-		expiredAt = &t
+		maxCount := a.Cfg.MaxExpireCount()
+		if expireValue > maxCount {
+			return nil, 0, 0, "", apperr.BadRequest(fmt.Sprintf("单次分享的取件次数不能超过 %d 次", maxCount))
+		}
+		ttl := 24 * time.Hour
+		if ttl > maxDuration {
+			ttl = maxDuration
+		}
+		expiredAt = now.Add(ttl)
 		expiredCount = int(expireValue)
-	case "forever":
-		expiredAt = nil
-		expiredCount = -1
 	default:
-		t := now.Add(24 * time.Hour)
-		expiredAt = &t
+		return nil, 0, 0, "", apperr.BadRequest("过期时间类型错误")
 	}
-	if expiredAt != nil && expiredAt.Sub(now) > maxDuration {
+	if expiredAt.Sub(now) > maxDuration {
 		return nil, 0, 0, "", apperr.New(403, maxSaveTimesDesc(maxSave)+"，可换用其他方式")
 	}
+	expiredPtr := expiredAt
 	code, err := a.GenerateCode()
 	if err != nil {
 		return nil, 0, 0, "", err
 	}
-	return expiredAt, expiredCount, usedCount, code, nil
+	return &expiredPtr, expiredCount, usedCount, code, nil
 }
-
 func splitExt(name string) (string, string) {
 	idx := strings.LastIndex(name, ".")
 	if idx <= 0 {
@@ -811,7 +812,8 @@ func (a *App) PresignUploadInit(fileName string, fileSize int64, expireValue int
 	uploadID := security.RandomHex(16)
 	token := "presign:" + uploadID
 	ownerID := actor.EffectiveUserID()
-	if err := a.ReserveStorage(token, fileSize, PresignSessionExpires, ownerID, a.UploadStorageLimit(actor)); err != nil {
+	ttl := a.ChunkReservationTTL()
+	if err := a.ReserveStorage(token, fileSize, ttl, ownerID, a.UploadStorageLimit(actor)); err != nil {
 		return nil, err
 	}
 	dir, _, _, filename, savePath := a.BuildFilePath(fileName, uploadID)
@@ -821,7 +823,7 @@ func (a *App) PresignUploadInit(fileName string, fileSize int64, expireValue int
 		a.ReleaseStorage(token)
 		return nil, err
 	}
-	presigned, err := st.GeneratePresignedUploadURL(context.Background(), savePath, PresignSessionExpires)
+	presigned, err := st.GeneratePresignedUploadURL(context.Background(), savePath, int(ttl))
 	if err != nil {
 		a.ReleaseStorage(token)
 		return nil, err
@@ -834,7 +836,7 @@ func (a *App) PresignUploadInit(fileName string, fileSize int64, expireValue int
 	session := &repo.PresignSession{
 		UploadID: uploadID, FileName: filename, FileSize: fileSize, SavePath: savePath, Mode: mode,
 		OwnerID: ownerID, ExpireValue: int(expireValue), ExpireStyle: expireStyle,
-		CreatedAt: now, ExpiresAt: now.Add(PresignSessionExpires * time.Second),
+		CreatedAt: now, ExpiresAt: now.Add(time.Duration(ttl) * time.Second),
 	}
 	if err := a.Store.CreatePresignSession(session); err != nil {
 		a.ReleaseStorage(token)
@@ -845,7 +847,7 @@ func (a *App) PresignUploadInit(fileName string, fileSize int64, expireValue int
 		uploadURL = "/presign/upload/proxy/" + uploadID
 	}
 	detail := map[string]any{
-		"upload_id": uploadID, "upload_url": uploadURL, "mode": mode, "expires_in": PresignSessionExpires,
+		"upload_id": uploadID, "upload_url": uploadURL, "mode": mode, "expires_in": ttl,
 	}
 	if mode == "proxy" {
 		for k, v := range a.buildProxyUploadURLs(uploadID) {
@@ -1052,7 +1054,7 @@ func (a *App) CommitProxyUpload(session *repo.PresignSession, in UploadInput, st
 			a.markPresignCleanup(session.UploadID)
 		}
 	}
-	if err := a.ReserveStorage("presign:"+session.UploadID, session.FileSize, PresignSessionExpires, session.OwnerID, storageLimit); err != nil {
+	if err := a.ReserveStorage("presign:"+session.UploadID, session.FileSize, a.ChunkReservationTTL(), session.OwnerID, storageLimit); err != nil {
 		restore()
 		return "", err
 	}
@@ -1112,7 +1114,7 @@ func (a *App) ConfirmDirectUpload(session *repo.PresignSession, storageLimit int
 		return "", apperr.Conflict("上传会话已处理或正在处理")
 	}
 	defer a.untrackPresignClaim(session.UploadID)
-	if err := a.ReserveStorage("presign:"+session.UploadID, session.FileSize, PresignSessionExpires, session.OwnerID, storageLimit); err != nil {
+	if err := a.ReserveStorage("presign:"+session.UploadID, session.FileSize, a.ChunkReservationTTL(), session.OwnerID, storageLimit); err != nil {
 		a.DiscardPresignedUpload(session, st)
 		return "", err
 	}

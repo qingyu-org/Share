@@ -343,7 +343,7 @@ func findReusableFileTx(tx *sql.Tx, fileHash string, size, excludeID int64, now 
 		WHERE file_hash = ? AND size = ? AND id != ? AND ref_cnt > 0
 			AND text IS NULL AND file_path IS NOT NULL AND file_path != '' AND file_path != 'local-ref'
 			AND uuid_file_name IS NOT NULL AND uuid_file_name != ''
-			AND (expired_count > 0 OR (expired_count < 0 AND (expired_at IS NULL OR expired_at > ?)))
+			AND expired_count > 0 AND expired_at IS NOT NULL AND expired_at > ?
 		ORDER BY id ASC LIMIT 1`, fileHash, size, excludeID, FormatDB(now))
 	f, err := scanFile(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -519,17 +519,15 @@ func (s *Store) DeleteFileCode(id int64) error {
 	return err
 }
 
-// ConsumeFileUsage atomically checks eligibility, decrements count and bumps
-// used_count, then marks exhausted count shares expired.
+// ConsumeFileUsage atomically checks eligibility, decrements the finite
+// remaining download counter and bumps used_count, then marks exhausted shares
+// expired.
 func (s *Store) ConsumeFileUsage(id int64, now time.Time) (*FileCode, bool, error) {
 	nowStr := FormatDB(now)
 	res, err := s.DB.Exec(`UPDATE filecodes SET
-		expired_count = CASE WHEN expired_count > 0 THEN expired_count - 1 ELSE expired_count END,
+		expired_count = expired_count - 1,
 		used_count = used_count + 1
-		WHERE id = ? AND (
-			expired_count > 0 OR
-			(expired_count < 0 AND (expired_at > ? OR expired_at IS NULL))
-		)`, id, nowStr)
+		WHERE id = ? AND expired_count > 0 AND expired_at IS NOT NULL AND expired_at > ?`, id, nowStr)
 	if err != nil {
 		return nil, false, err
 	}
@@ -566,7 +564,7 @@ func (s *Store) ListAllFiles() ([]*FileCode, error) {
 }
 
 func (s *Store) ListUserFiles(ownerID int64, page, size int, keyword, status string, now time.Time) ([]*FileCode, int, error) {
-	where := []string{"owner_id = ?", "NOT (expired_count = 0 AND expired_at > ?)"}
+	where := []string{"owner_id = ?", "NOT (expired_count = 0 AND expired_at IS NOT NULL AND expired_at > ?)"}
 	args := []any{ownerID, FormatDB(now)}
 	if keyword = strings.TrimSpace(keyword); keyword != "" {
 		like := "%" + strings.ToLower(keyword) + "%"
@@ -575,10 +573,10 @@ func (s *Store) ListUserFiles(ownerID int64, page, size int, keyword, status str
 	}
 	switch status {
 	case "expired":
-		where = append(where, "(expired_count = 0 OR (expired_at <= ? AND expired_count < 0))")
+		where = append(where, "(expired_count <= 0 OR expired_at IS NULL OR expired_at <= ?)")
 		args = append(args, FormatDB(now))
 	case "active":
-		where = append(where, "(expired_count > 0 OR (expired_count < 0 AND expired_at IS NULL) OR (expired_count < 0 AND expired_at > ?))")
+		where = append(where, "expired_count > 0 AND expired_at IS NOT NULL AND expired_at > ?")
 		args = append(args, FormatDB(now))
 	}
 	cond := strings.Join(where, " AND ")
@@ -631,7 +629,7 @@ func (s *Store) SumOwnedStorage(ownerID *int64, since, until *time.Time) (int64,
 
 func (s *Store) ExpiredFiles(now time.Time) ([]*FileCode, error) {
 	rows, err := s.DB.Query(`SELECT `+fileColumns+` FROM filecodes
-		WHERE ref_cnt <= 0 OR expired_at < ? OR (expired_count = 0 AND expired_at <= ?) OR (expired_count = 0 AND expired_at IS NULL)`,
+		WHERE ref_cnt <= 0 OR (expired_at IS NOT NULL AND expired_at <= ?) OR (expired_count <= 0 AND (expired_at IS NULL OR expired_at <= ?))`,
 		FormatDB(now), FormatDB(now))
 	if err != nil {
 		return nil, err

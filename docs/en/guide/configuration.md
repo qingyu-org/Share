@@ -68,15 +68,22 @@ Example: Default configuration allows up to 10 uploads per minute.
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `expire_style` | list | `["day","hour","minute","forever","count"]` | Available expiration methods |
-| `max_save_seconds` | int | `0` | Maximum file retention time (seconds), 0 means no limit |
+| `expire_style` | list | `["day","hour","minute","count"]` | Available expiration methods |
+| `default_expire_style` | string | `"day"` | Default expiration mode selected when creating a share; must be enabled in `expire_style` |
+| `default_expire_value` | int | `1` | Default expiration value filled in when creating a share (1-100, clamped to limits) |
+| `max_save_seconds` | int | `604800` | Maximum share retention time (seconds), 1 hour to 30 days |
+| `max_expire_count` | int | `100` | Hard cap for count-based downloads (1-100) |
+| `default_download_limit` | int | `20` | Default download limit for time-based shares (1-100) |
+| `file_renew_days` | int | `7` | Default days filled in when users renew their own share (1-365, bounded by `max_save_seconds`) |
+| `chunk_expire_hours` | int | `24` | Retention hours for presigned and unfinished chunk uploads (1-168) |
 
 Expiration methods explained:
 - `day` - Expire by days
 - `hour` - Expire by hours
 - `minute` - Expire by minutes
-- `forever` - Never expire
 - `count` - Expire by download count
+
+`forever` is removed: every new share has a finite expiry and finite pickup count.
 
 ## Theme Settings
 
@@ -118,7 +125,7 @@ Default available themes:
 |---------|------|---------|-------------|
 | `admin_token` | string | Set during setup | Admin login password |
 | `show_admin_addr` | int | `0` | Show admin panel entry on homepage (1=show, 0=hide) |
-| `admin_session_expire` | int | `2592000` | Admin session lifetime in seconds (30 days) |
+| `admin_session_expire` | int | `86400` | Admin session lifetime in seconds (1-7 whole days, default 1 day); the cookie uses absolute expiry and is never sliding |
 
 ::: danger Security Warning
 The setup page is shown automatically while the system is uninitialized. Complete setup before exposing a production service to the public internet.
@@ -167,7 +174,7 @@ Suitable for personal or small team use with relaxed limits:
     "upload_size": 52428800,        # 50MB
     "upload_minute": 5,             # 5 minutes
     "upload_count": 20,             # Max 20 uploads
-    "expire_style": ["day", "hour", "forever"],
+    "expire_style": ["day", "hour", "count"],
     "show_admin_addr": 1
 }
 ```
@@ -201,7 +208,7 @@ Suitable for enterprise internal use with large file and chunked upload support:
     "enable_chunk": 1,              # Enable chunked upload
     "upload_minute": 10,            # 10 minutes
     "upload_count": 100,            # Max 100 uploads
-    "expire_style": ["day", "forever"],
+    "expire_style": ["day", "hour", "count"],
     "file_storage": "s3",          # Use S3 storage
     "show_admin_addr": 1
 }

@@ -19,6 +19,7 @@ const state = {
   configError: null,
   me: null,
   mode: 'user',
+  modeRoutes: { admin: 'admin/overview', user: 'user/overview' },
   cache: { users: {}, providers: {} },
   lists: {},
   uploadTab: 'file',
@@ -140,7 +141,7 @@ function fmtInputDateTime(value) {
 }
 
 function expiryLabel(expireAt) {
-  if (!expireAt) return '永久有效';
+  if (!expireAt) return '未设置';
   const date = parseDate(expireAt);
   if (!date) return '—';
   return date.getTime() <= Date.now() ? `已到期 · ${fmtDate(date)}` : `到期 ${fmtDate(date)}`;
@@ -231,6 +232,9 @@ async function api(path, options = {}) {
 function clearSession() {
   state.me = null;
   state.authChecked = true;
+  state.mode = 'user';
+  state.modeRoutes = { admin: 'admin/overview', user: 'user/overview' };
+  state.shareConfig = null;
 }
 
 function toast(message, type = '') {
@@ -682,7 +686,7 @@ async function renderOAuth(params) {
 const NAV = {
   user: [
     {
-      label: '我的账户',
+      label: '个人空间',
       items: [
         ['overview', '概览', 'home'],
         ['upload', '上传', 'upload'],
@@ -701,6 +705,7 @@ const NAV = {
         ['files', '文件管理', 'folder'],
         ['local', '本地文件', 'drive'],
         ['logs', '访问日志', 'list'],
+        ['blacklist', 'IP 黑名单', 'shield'],
       ],
     },
     {
@@ -715,16 +720,17 @@ const NAV = {
 };
 
 const TITLES = {
-  'user/overview': ['概览', '上传、下载与账号状态一目了然'],
-  'user/upload': ['上传', '登录状态下直接上传文件或文本'],
-  'user/files': ['我的文件', '管理你上传的文件与文本分享'],
-  'user/records': ['上传 / 下载记录', '最近 30 天的操作记录'],
-  'user/settings': ['账户设置', '密码与第三方登录绑定'],
+  'user/overview': ['个人概览', '仅统计与展示当前账号自己的上传、下载与文件'],
+  'user/upload': ['上传文件', '上传后文件归属当前账号，仅你和管理员可见'],
+  'user/files': ['我的文件', '这里只列出归你负责的文件与文本分享'],
+  'user/records': ['上传 / 下载记录', '仅记录当前账号的操作（按系统保留期清理）'],
+  'user/settings': ['账户设置', '密码、登录状态与第三方账号绑定'],
   'admin/overview': ['管理概览', '站点运行状态与今日数据'],
   'admin/users': ['用户管理', '账号、有效期与每日配额'],
   'admin/files': ['文件管理', '全站分享与归属追溯'],
   'admin/local': ['本地文件', '浏览 data/local 目录并直接生成分享'],
   'admin/logs': ['访问日志', '上传、下载与登录审计（按保留期自动清理）'],
+  'admin/blacklist': ['IP 黑名单', '自动失败封禁与手动维护的黑名单规则'],
   'admin/settings': ['认证与站点', '登录方式、注册策略、SMTP 与配额默认值'],
   'admin/oauth': ['OAuth 服务商', '对接自有 SSO / OIDC 应用'],
   'admin/system': ['系统与 IP 库', '存储、ip2region 与管理员密码'],
@@ -738,9 +744,12 @@ function shell(mode, view, content) {
   const [title, subtitle] = meta;
   const initial = (user.username || '?').slice(0, 1).toUpperCase();
   const modeSwitch = me.is_admin ? `
-    <div class="mode-switch" role="group" aria-label="切换控制台">
-      <button type="button" class="${mode === 'admin' ? 'active' : ''}" data-mode="admin" aria-pressed="${mode === 'admin'}">${icon('shield')}管理</button>
-      <button type="button" class="${mode === 'user' ? 'active' : ''}" data-mode="user" aria-pressed="${mode === 'user'}">${icon('user')}用户</button>
+    <div class="workspace-switch">
+      <div class="workspace-switch-label">工作区切换</div>
+      <div class="mode-switch" role="group" aria-label="切换个人空间与管理后台">
+        <button type="button" class="${mode === 'user' ? 'active' : ''}" data-mode="user" aria-pressed="${mode === 'user'}" title="个人空间：我的文件、上传与记录">${icon('user')}<span>个人空间</span></button>
+        <button type="button" class="${mode === 'admin' ? 'active' : ''}" data-mode="admin" aria-pressed="${mode === 'admin'}" title="管理后台：全站用户、文件与配置">${icon('shield')}<span>管理后台</span></button>
+      </div>
     </div>` : '';
   const navHtml = navSections.map((section) => `
     <div class="nav-group">
@@ -758,7 +767,7 @@ function shell(mode, view, content) {
       <aside class="sidebar" id="sidebar" aria-label="${mode === 'admin' ? '管理控制台侧栏' : '用户控制台侧栏'}">
         <div class="sidebar-brand">
           ${brandMark(36)}
-          ${brandCopy(mode === 'admin' ? '管理控制台' : '用户控制台')}
+          ${brandCopy(mode === 'admin' ? '管理后台' : '个人空间')}
         </div>
         ${modeSwitch}
         <nav class="nav" aria-label="控制台导航">
@@ -767,7 +776,7 @@ function shell(mode, view, content) {
         <div class="sidebar-footer">
           <div class="sidebar-user">
             <span class="avatar" aria-hidden="true">${e(initial)}</span>
-            <div><strong>${e(user.username || '未登录')}</strong><span>${mode === 'admin' ? '管理员' : (user.role === 'admin' ? '管理员' : '普通用户')}</span></div>
+            <div><strong>${e(user.username || '未登录')}</strong><span>${mode === 'admin' ? '管理员 · 管理后台' : (user.role === 'admin' ? '管理员 · 个人空间' : '普通用户')}</span></div>
           </div>
           <div class="sidebar-actions">
             <button class="btn btn-sm btn-ghost" type="button" data-action="back-site">${icon('home')}站点</button>
@@ -779,7 +788,7 @@ function shell(mode, view, content) {
         <header class="topbar">
           <button class="icon-btn menu-btn" id="sidebar-toggle" type="button" data-action="open-sidebar" aria-label="打开菜单" aria-controls="sidebar" aria-expanded="false">${icon('menu')}</button>
           <div class="title-block">
-            <div class="breadcrumb">控制台 <span>/</span> ${mode === 'admin' ? '管理中心' : '用户中心'}</div>
+            <div class="breadcrumb">清羽中转 <span>/</span> ${mode === 'admin' ? '管理后台' : (user.role === 'admin' ? '个人空间 · 管理员' : '个人空间')}</div>
             <h1>${e(title)}</h1>
             ${subtitle ? `<p>${e(subtitle)}</p>` : ''}
           </div>
@@ -981,6 +990,7 @@ async function renderRoute() {
     return;
   }
   state.mode = mode;
+  state.modeRoutes[mode] = `${path}${params.toString() ? `?${params.toString()}` : ''}`;
   const routeKey = `${path}?${params.toString()}`;
   const shouldScroll = state.lastScrollKey !== routeKey;
   app.innerHTML = shell(mode, view, loadingBlock());
@@ -1010,7 +1020,7 @@ async function renderRoute() {
 async function buildView(mode, view, params) {
   if (mode === 'user') {
     if (view === 'overview') return userOverviewHtml(await api('/user/overview'));
-    if (view === 'upload') return userUploadHtml(await fetchShareConfig());
+    if (view === 'upload') return userUploadHtml(await fetchShareConfig(true));
     if (view === 'files') return userFilesHtml(await fetchUserFiles());
     if (view === 'records') return userRecordsHtml(await fetchUserRecords());
     if (view === 'settings') return userSettingsHtml(await api('/user/oauth-accounts'));
@@ -1031,6 +1041,7 @@ async function buildView(mode, view, params) {
     }
   }
   if (view === 'logs') return adminLogsHtml(await fetchAdminLogs());
+  if (view === 'blacklist') return adminBlacklistHtml(await fetchAdminBlacklist());
   if (view === 'settings') return adminSettingsHtml(await api('/admin/auth-settings'));
   if (view === 'oauth') return adminOAuthHtml(await api('/admin/oauth-providers'));
   if (view === 'system') {
@@ -1074,6 +1085,11 @@ async function fetchLocalFiles() {
   return data;
 }
 
+async function fetchAdminBlacklist() {
+  const list = listState('admin/blacklist', { page: 1, size: 20, keyword: '', source: '' });
+  return api(`/admin/ip-blacklist?${queryString(list)}`);
+}
+
 async function fetchAdminUsers() {
   const list = listState('admin/users', { page: 1, size: 20, keyword: '', status: '', role: '' });
   return api(`/admin/users?${queryString(list)}`);
@@ -1089,8 +1105,8 @@ async function fetchAdminLogs() {
   return api(`/admin/logs?${queryString(list)}`);
 }
 
-async function fetchShareConfig() {
-  if (!state.shareConfig) {
+async function fetchShareConfig(force = false) {
+  if (!state.shareConfig || force) {
     const data = await api('/api/v1/config', { auth: false });
     state.shareConfig = data.config || {};
   }
@@ -1166,7 +1182,9 @@ function kindBadge(kind) {
     login: ['登录', ''],
     register: ['注册', ''],
     renew: ['续期', 'warning'],
+    file_renew: ['分享续期', 'warning'],
     file_delete: ['删除文件', 'danger'],
+    ip_blacklist: ['IP 拉黑', 'danger'],
     password_reset: ['重置密码', 'warning'],
     oauth_bind: ['绑定', ''],
     admin_user_create: ['创建用户', ''],
@@ -1176,6 +1194,8 @@ function kindBadge(kind) {
     admin_password_reset: ['重置用户密码', 'warning'],
     admin_username_change: ['管理员改名', 'warning'],
     admin_user_unlock: ['解除锁定', ''],
+    admin_ip_blacklist_add: ['添加黑名单', 'danger'],
+    admin_ip_blacklist_remove: ['移除黑名单', ''],
   };
   const [label, cls] = map[kind] || [kind || '事件', ''];
   return badge(label, cls);
@@ -1191,10 +1211,71 @@ function userOverviewHtml(data) {
   const lifetime = usage.lifetime || {};
   const held = data.held_files || {};
   const expiry = data.expiry || {};
-  const expireText = account.expire_at ? expiryLabel(account.expire_at) : '永久有效';
+  const personalAdmin = !!(data.personal_admin || (data.is_admin && Number(account.id) === 0));
+  const expireText = account.expire_at ? expiryLabel(account.expire_at) : '未设置';
   const expired = expiry.is_expired || isExpired(account.expire_at);
+  const scopeBanner = personalAdmin ? `
+    <div class="card workspace-banner">
+      <div class="card-body">
+        <span class="workspace-banner-icon" aria-hidden="true">${icon('shield', 20)}</span>
+        <div class="workspace-banner-copy">
+          <h2>管理员个人空间</h2>
+          <p>这里只统计和展示归你本人负责的上传、下载与文件。需要管理全站时，可从左上角「工作区切换」进入管理后台，两边会记住各自停留的页面。</p>
+        </div>
+        <div class="workspace-banner-actions">
+          <button class="btn btn-sm" type="button" data-nav="user/upload">${icon('upload')}上传文件</button>
+          <button class="btn btn-sm btn-primary" type="button" data-mode="admin">${icon('shield')}进入管理后台</button>
+        </div>
+      </div>
+    </div>` : '';
+  const scopeCard = personalAdmin ? `
+        <div class="card mini-stat"><div class="card-body">
+          <div class="stat-label">${icon('shield')} 当前工作区</div>
+          <div class="stat-value" style="font-size:18px">个人空间</div>
+          <div class="stat-sub">管理员账号 · 文件归属本人</div>
+        </div></div>` : `
+        <div class="card mini-stat"><div class="card-body">
+          <div class="stat-label">${icon('clock')} 账号有效期</div>
+          <div class="stat-value" style="font-size:18px">${e(expireText)}</div>
+          <div class="stat-sub">${expired ? '已到期，可验证密码后续期' : '到期后需要续期'}</div>
+        </div></div>`;
+  const sideCard = personalAdmin ? `
+        <div class="card">
+          <div class="card-head"><div><h2>个人空间快捷入口</h2><p>个人操作与全站管理分开，避免误操作</p></div></div>
+          <div class="card-body">
+            <div class="toolbar" style="margin:0">
+              <button class="btn btn-sm" type="button" data-nav="user/upload">${icon('upload')}上传文件</button>
+              <button class="btn btn-sm" type="button" data-nav="user/files">${icon('folder')}我的文件</button>
+              <button class="btn btn-sm" type="button" data-nav="user/records">${icon('list')}我的记录</button>
+            </div>
+            <div class="inline-note" style="margin-top:14px">
+              管理员上传的文件归属「管理员」个人空间，不会出现在其他用户的文件列表中；可在管理后台「文件管理」中按责任人检索。管理员账号不设有效期和自助续期限制，密码在「账户设置」中修改。
+            </div>
+          </div>
+        </div>` : `
+        <div class="card">
+          <div class="card-head"><div><h2>账号续期</h2><p>续期需验证密码，且有续期窗口、冷却与绝对有效上限</p></div></div>
+          <div class="card-body">
+            <dl class="kv">
+              <dt>当前到期时间</dt><dd>${e(expireText)}</dd>
+              <dt>最大可到</dt><dd>${expiry.max_expire_at ? e(fmtDate(expiry.max_expire_at)) : '—'}</dd>
+              <dt>每次续期</dt><dd>${Number(expiry.renew_days || 0)} 天</dd>
+              <dt>续期窗口</dt><dd>到期前 ${Number(expiry.renew_window_days || 0)} 天内</dd>
+              <dt>续期冷却</dt><dd>${Number(expiry.renew_cooldown_hours || 0)} 小时</dd>
+              <dt>最大有效期</dt><dd>${Number(expiry.max_user_valid_days || 0) > 0 ? `${Number(expiry.max_user_valid_days)} 天（自账号创建起）` : '—'}</dd>
+            </dl>
+            <div style="margin-top:16px">
+              ${expiry.self_renew_enabled
+                ? (expiry.can_renew
+                  ? `<button class="btn btn-primary" type="button" data-action="renew">${icon('clock')}验证密码并续期</button>`
+                  : `<span class="inline-note">${expiry.renew_window_open ? (expiry.renew_available_at ? `下次可续期时间：${e(fmtDateTime(expiry.renew_available_at))}` : '已达到最大有效期，无法继续续期') : `尚未进入续期窗口（${e(fmtDate(expiry.renew_available_at))} 后可续期）`}</span>`)
+                : `<span class="inline-note">管理员已关闭自助续期，请联系管理员。</span>`}
+            </div>
+          </div>
+        </div>`;
   return `
     <div class="stack">
+      ${scopeBanner}
       <div class="stat-grid">
         ${statCard('今日上传流量', fmtBytes(used.upload_bytes), limits.upload_bytes ? `上限 ${fmtBytes(limits.upload_bytes)}` : '不限流量', true, 'upload')}
         ${statCard('今日下载流量', fmtBytes(used.download_bytes), limits.download_bytes ? `上限 ${fmtBytes(limits.download_bytes)}` : '不限流量', false, 'download')}
@@ -1204,25 +1285,21 @@ function userOverviewHtml(data) {
 
       <div class="grid-3">
         <div class="card mini-stat"><div class="card-body">
-          <div class="stat-label">${icon('folder')} 持有文件</div>
+          <div class="stat-label">${icon('folder')} 归我负责的文件</div>
           <div class="stat-value">${Number(held.count || 0).toLocaleString('zh-CN')}</div>
           <div class="stat-sub">占用 ${fmtBytes(held.size)}</div>
         </div></div>
-        <div class="card mini-stat"><div class="card-body">
-          <div class="stat-label">${icon('clock')} 账号有效期</div>
-          <div class="stat-value" style="font-size:18px">${e(expireText)}</div>
-          <div class="stat-sub">${expired ? '续期后可继续上传' : '到期后需要续期'}</div>
-        </div></div>
+        ${scopeCard}
         <div class="card mini-stat"><div class="card-body">
           <div class="stat-label">${icon('download')} 分享被领取</div>
           <div class="stat-value">${Number(held.downloads || 0).toLocaleString('zh-CN')}</div>
-          <div class="stat-sub">所有分享累计</div>
+          <div class="stat-sub">我的分享累计</div>
         </div></div>
       </div>
 
       <div class="grid-2">
         <div class="card">
-          <div class="card-head"><div><h2>今日额度</h2><p>0 表示管理员未设置上限</p></div></div>
+          <div class="card-head"><div><h2>${personalAdmin ? '今日用量' : '今日额度'}</h2><p>${personalAdmin ? '管理员账号不设配额上限，以下为本人实际用量' : '0 表示管理员未设置上限；仅统计当前账号'}</p></div></div>
           <div class="card-body">
             ${quotaBar('上传流量', used.upload_bytes, limits.upload_bytes)}
             ${quotaBar('下载流量', used.download_bytes, limits.download_bytes)}
@@ -1233,21 +1310,7 @@ function userOverviewHtml(data) {
             ${quotaBar('当前存储占用', lifetime.storage_used ?? held.size, lifetime.storage_limit)}
           </div>
         </div>
-        <div class="card">
-          <div class="card-head"><div><h2>账号续期</h2><p>续期不能超过站点设置的最大有效期</p></div></div>
-          <div class="card-body">
-            <dl class="kv">
-              <dt>当前到期时间</dt><dd>${e(expireText)}</dd>
-              <dt>每次续期</dt><dd>${Number(expiry.renew_days || 0)} 天</dd>
-              <dt>最大有效期</dt><dd>${Number(expiry.max_user_valid_days || 0) > 0 ? `${Number(expiry.max_user_valid_days)} 天` : '不限'}</dd>
-            </dl>
-            <div style="margin-top:16px">
-              ${expiry.self_renew_enabled
-                ? `<button class="btn btn-primary" type="button" data-action="renew">${icon('clock')}一键续期</button>`
-                : `<span class="inline-note">管理员已关闭自助续期，请联系管理员。</span>`}
-            </div>
-          </div>
-        </div>
+        ${sideCard}
       </div>
 
       <div class="grid-2">
@@ -1279,20 +1342,23 @@ const EXPIRE_LABELS = {
   day: '天',
   hour: '小时',
   minute: '分钟',
-  forever: '永久',
   count: '次取件',
 };
 
 function expiryFields(config, idPrefix = 'share-expire') {
   const styles = Array.isArray(config.expire_style) && config.expire_style.length
-    ? config.expire_style
-    : ['day', 'hour', 'minute', 'forever', 'count'];
-  const options = styles.map((style) => `<option value="${e(style)}">${e(EXPIRE_LABELS[style] || style)}</option>`).join('');
+    ? config.expire_style.filter((style) => style !== 'forever')
+    : ['day', 'hour', 'minute', 'count'];
+  const defaultStyle = styles.includes(config.default_expire_style) ? config.default_expire_style : styles[0];
+  const requestedDefault = Math.floor(Number(config.default_expire_value));
+  const defaultValue = Number.isFinite(requestedDefault) && requestedDefault >= 1 ? requestedDefault : 1;
+  const options = styles.map((style) => `<option value="${e(style)}" ${style === defaultStyle ? 'selected' : ''}>${e(EXPIRE_LABELS[style] || style)}</option>`).join('');
   const maxHint = Number(config.max_save_seconds) > 0
     ? `最长保存 ${fmtDuration(config.max_save_seconds)}（管理员限制）`
-    : '未设置最长保存时间时默认最多 7 天';
-  const maxCount = Number(config.max_expire_count) || 0;
-  const countHint = maxCount ? `取件次数最多 ${maxCount} 次` : '';
+    : '最长保存 7 天';
+  const maxCount = Number(config.max_expire_count) || 100;
+  const defaultLimit = Number(config.default_download_limit) || 20;
+  const countHint = `限时方式默认最多 ${defaultLimit} 次取件，次数方式最多 ${maxCount} 次，不允许永久`;
   return `
     <div class="form-grid">
       <div class="field">
@@ -1301,8 +1367,8 @@ function expiryFields(config, idPrefix = 'share-expire') {
       </div>
       <div class="field">
         <label for="${e(idPrefix)}-value">有效期数值</label>
-        <input class="input" id="${e(idPrefix)}-value" name="expire_value" type="number" min="1" value="1" data-count-max="${maxCount}">
-        <p class="field-hint">选择「永久」时忽略此值 · ${e(maxHint)}${countHint ? ` · ${e(countHint)}` : ''}</p>
+        <input class="input" id="${e(idPrefix)}-value" name="expire_value" type="number" min="1" value="${defaultValue}" data-count-max="${maxCount}">
+        <p class="field-hint">${e(maxHint)} · ${e(countHint)}</p>
       </div>
     </div>`;
 }
@@ -1715,10 +1781,13 @@ async function uploadChunkedFile(form) {
   const file = fileInput && fileInput.files && fileInput.files[0];
   if (!file) throw new Error('请选择文件');
   const data = new FormData(form);
-  const expireStyle = String(data.get('expire_style') || 'day');
-  let expireValue = Number(data.get('expire_value') || 1);
-  if (expireStyle === 'forever' || !Number.isFinite(expireValue) || expireValue < 1) {
-    expireValue = 1;
+  const shareConfig = state.shareConfig || {};
+  const fallbackStyle = shareConfig.default_expire_style || 'day';
+  const fallbackValue = Number(shareConfig.default_expire_value) >= 1 ? Number(shareConfig.default_expire_value) : 1;
+  const expireStyle = String(data.get('expire_style') || fallbackStyle);
+  let expireValue = Number(data.get('expire_value') || fallbackValue);
+  if (!Number.isFinite(expireValue) || expireValue < 1) {
+    expireValue = fallbackValue;
   }
   const chunkSize = 5 * 1024 * 1024;
   const task = {
@@ -1896,9 +1965,11 @@ function showShareResult(code, name, options = {}) {
 
 function userFilesHtml(data) {
   const list = listState('user/files', {});
+  const me = state.me || {};
+  const personalAdmin = !!(me.is_admin && Number((me.user || {}).id) === 0);
   return `
     <div class="card">
-      <div class="card-head"><div><h2>我的文件</h2><p>${data.total || 0} 个分享</p></div><button class="btn btn-sm" type="button" data-action="reload">${icon('refresh')}刷新</button></div>
+      <div class="card-head"><div><h2>我的文件</h2><p>${data.total || 0} 个分享 · ${personalAdmin ? '管理员个人空间，仅显示归你本人负责的文件' : '仅显示归你本人负责的文件，其他用户无法查看或操作'}</p></div><button class="btn btn-sm" type="button" data-action="reload">${icon('refresh')}刷新</button></div>
       <div class="card-body" style="padding-bottom:0">
         <form class="toolbar" data-filter="user/files">
           <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="搜索文件名 / 口令" aria-label="搜索文件名或口令">
@@ -1911,17 +1982,19 @@ function userFilesHtml(data) {
         </form>
       </div>
       <div class="table-wrap"><table>
-        <thead><tr><th>文件 / 文本</th><th>口令</th><th>大小</th><th>状态</th><th>到期</th><th>取件</th><th>创建时间</th><th></th></tr></thead>
+        <thead><tr><th>文件 / 文本</th><th>口令</th><th>大小</th><th>状态</th><th>到期</th><th>剩余取件</th><th>创建时间</th><th></th></tr></thead>
         <tbody>${(data.data || []).map((row) => `<tr>
-          <td><div class="cell-main">${e(row.name)}</div><div class="cell-sub">${row.is_text ? '文本' : '文件'}${row.is_chunked ? ' · 分片' : ''}</div></td>
+          <td><div class="cell-main">${e(row.name)}</div><div class="cell-sub">${row.is_text ? '文本' : '文件'}${row.is_chunked ? ' · 分片' : ''} · 归属：${personalAdmin ? '管理员本人' : '我'}</div></td>
           <td><span class="badge mono">${e(row.code)}</span></td>
           <td>${fmtBytes(row.size)}</td>
           <td>${row.is_expired ? badge('已过期', 'warning') : badge('有效', 'success')}</td>
-          <td class="cell-sub">${row.expired_at ? fmtDate(row.expired_at) : '永久'}</td>
-          <td>${Number(row.used_count || 0)}</td>
+          <td class="cell-sub">${row.expired_at ? fmtDateTime(row.expired_at) : '—'}</td>
+          <td><span class="badge">${Number(row.remaining_downloads ?? row.expired_count ?? 0)} 次</span><div class="cell-sub">已用 ${Number(row.used_count || 0)}</div></td>
           <td class="cell-sub">${fmtDateTime(row.created_at)}</td>
           <td><div class="actions">
+            ${!row.is_expired ? `<button class="btn btn-sm" type="button" data-action="copy" data-value="${e(`${location.origin}/#/?code=${encodeURIComponent(row.code)}`)}" title="复制分享链接">${icon('link')}链接</button>` : ''}
             <button class="btn btn-sm" type="button" data-action="copy" data-value="${e(row.code)}">${icon('copy')}口令</button>
+            ${row.can_renew ? `<button class="btn btn-sm" type="button" data-action="renew-my-file" data-id="${row.id}" data-name="${e(row.name)}" data-default-days="${Number(row.renew_default_days || 7)}" data-max="${e(row.max_expire_at || '')}" title="续期不能超过最大持有期限">${icon('clock')}续期</button>` : ''}
             <button class="btn btn-sm btn-danger" type="button" data-action="delete-my-file" data-id="${row.id}" data-name="${e(row.name)}" aria-label="删除 ${e(row.name)}" title="删除分享">${icon('trash')}</button>
           </div></td>
         </tr>`).join('') || `<tr><td colspan="8">${emptyBlock('还没有上传文件', '登录状态下在首页上传即可在这里看到')}</td></tr>`}</tbody>
@@ -1965,15 +2038,28 @@ function userSettingsHtml(oauthData) {
   const bound = (oauthData && oauthData.data) || [];
   const boundIds = new Set(bound.map((item) => item.provider_id));
   return `
+    ${isRootAdmin ? `<div class="card workspace-banner">
+      <div class="card-body">
+        <span class="workspace-banner-icon" aria-hidden="true">${icon('shield', 20)}</span>
+        <div class="workspace-banner-copy">
+          <h2>管理员个人空间</h2>
+          <p>这里修改的是管理员账号本身的登录/password；全站用户、文件与系统策略请从左上角切换到「管理后台」。</p>
+        </div>
+        <div class="workspace-banner-actions">
+          <button class="btn btn-sm btn-primary" type="button" data-mode="admin">${icon('shield')}进入管理后台</button>
+        </div>
+      </div>
+    </div>` : ''}
     <div class="grid-2">
       <div class="card">
-        <div class="card-head"><div><h2>账号信息</h2><p>如需修改用户名或邮箱请联系管理员</p></div></div>
+        <div class="card-head"><div><h2>账号信息</h2><p>${isRootAdmin ? '管理员账号属于个人空间，同时拥有管理后台权限' : '如需修改用户名或邮箱请联系管理员'}</p></div></div>
         <div class="card-body">
           <dl class="kv">
             <dt>用户名</dt><dd>${e(user.username || '—')}</dd>
             <dt>邮箱</dt><dd>${e(user.email || '未设置')}</dd>
             <dt>角色</dt><dd>${user.role === 'admin' ? '管理员' : '普通用户'}</dd>
-            <dt>有效期</dt><dd>${e(expiryLabel(user.expire_at))}</dd>
+            <dt>工作区</dt><dd>${isRootAdmin ? '个人空间 / 管理后台' : '个人空间'}</dd>
+            <dt>有效期</dt><dd>${isRootAdmin ? '管理员账号（不适用）' : e(expiryLabel(user.expire_at))}</dd>
             <dt>注册时间</dt><dd>${fmtDateTime(user.created_at)}</dd>
             <dt>最近登录</dt><dd>${user.last_login_at ? `${fmtDateTime(user.last_login_at)} · ${e(user.last_login_ip || '')}` : '—'}</dd>
           </dl>
@@ -2119,10 +2205,10 @@ function adminFilesHtml(data) {
   const list = listState('admin/files', {});
   return `
     <div class="card">
-      <div class="card-head"><div><h2>全站文件</h2><p>共 ${data.total || 0} 条分享</p></div><button class="btn btn-sm" type="button" data-action="reload">${icon('refresh')}刷新</button></div>
+      <div class="card-head"><div><h2>全站文件</h2><p>共 ${data.total || 0} 条分享 · 每条文件都标明责任人（管理员 / 游客 / 对应用户）</p></div><button class="btn btn-sm" type="button" data-action="reload">${icon('refresh')}刷新</button></div>
       <div class="card-body" style="padding-bottom:0">
         <form class="toolbar" data-filter="admin/files">
-          <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="文件名 / 口令 / 用户" aria-label="搜索文件名、口令或用户">
+          <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="文件名 / 口令 / 责任人" aria-label="搜索文件名、口令或责任人">
           <select class="select" name="status" aria-label="按分享状态筛选">
             <option value="" ${!list.status ? 'selected' : ''}>全部状态</option>
             <option value="active" ${list.status === 'active' ? 'selected' : ''}>有效</option>
@@ -2132,14 +2218,14 @@ function adminFilesHtml(data) {
         </form>
       </div>
       <div class="table-wrap"><table>
-        <thead><tr><th>文件</th><th>口令</th><th>所有者</th><th>大小</th><th>状态</th><th>到期</th><th>取件</th><th>创建时间</th><th></th></tr></thead>
+        <thead><tr><th>文件</th><th>口令</th><th>责任人</th><th>大小</th><th>状态</th><th>到期</th><th>取件</th><th>创建时间</th><th></th></tr></thead>
         <tbody>${(data.data || []).map((row) => `<tr>
           <td><div class="cell-main">${e(row.name || row.prefix + row.suffix)}</div><div class="cell-sub">${row.is_text ? '文本' : '文件'}${row.is_chunked ? ' · 分片' : ''}</div></td>
           <td><span class="badge mono">${e(row.code)}</span></td>
-          <td>${e(row.owner_name || '游客')}</td>
+          <td>${row.owner_id === 0 ? badge(row.owner_name || '管理员', 'accent') : (row.owner_id === null || row.owner_id === undefined ? badge('游客', '') : badge(row.owner_name || '用户', 'success'))}</td>
           <td>${fmtBytes(row.size)}</td>
           <td>${fileStatusBadge(row)}</td>
-          <td class="cell-sub">${row.expired_at ? fmtDate(row.expired_at) : '永久'}</td>
+          <td class="cell-sub">${row.expired_at ? fmtDateTime(row.expired_at) : '—'}</td>
           <td>${Number(row.used_count || 0)}</td>
           <td class="cell-sub">${fmtDateTime(row.created_at)}</td>
           <td><div class="actions">
@@ -2233,6 +2319,8 @@ function adminLogsHtml(data) {
             <option value="renew" ${list.kind === 'renew' ? 'selected' : ''}>续期</option>
             <option value="password_reset" ${list.kind === 'password_reset' ? 'selected' : ''}>重置密码</option>
             <option value="file_delete" ${list.kind === 'file_delete' ? 'selected' : ''}>删除文件</option>
+            <option value="file_renew" ${list.kind === 'file_renew' ? 'selected' : ''}>分享续期</option>
+            <option value="ip_blacklist" ${list.kind === 'ip_blacklist' ? 'selected' : ''}>IP 拉黑</option>
             <option value="admin" ${list.kind === 'admin' ? 'selected' : ''}>管理操作</option>
           </select>
           <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="用户 / 文件 / 口令" aria-label="搜索用户、文件或口令">
@@ -2271,10 +2359,19 @@ function listToText(value) {
 
 function expireStyleChecks(styles) {
   const selected = new Set(Array.isArray(styles) ? styles : []);
-  const labels = { day: '天', hour: '小时', minute: '分钟', forever: '永久', count: '取件次数' };
+  const labels = { day: '天', hour: '小时', minute: '分钟', count: '取件次数' };
   return Object.entries(labels).map(([key, label]) =>
     `<label class="check"><input type="checkbox" name="expire_style" value="${key}" ${selected.has(key) ? 'checked' : ''}> ${label}</label>`
   ).join('');
+}
+
+function expireStyleSelect(styles, selected) {
+  const available = Array.isArray(styles) && styles.length
+    ? styles.filter((style) => style !== 'forever')
+    : ['day', 'hour', 'minute', 'count'];
+  const labels = { day: '天', hour: '小时', minute: '分钟', count: '取件次数' };
+  const active = available.includes(selected) ? selected : available[0];
+  return available.map((style) => `<option value="${e(style)}" ${style === active ? 'selected' : ''}>${e(labels[style] || style)}</option>`).join('');
 }
 
 function adminSettingsHtml(data) {
@@ -2291,6 +2388,7 @@ function adminSettingsHtml(data) {
       <button type="button" data-action="scroll-to" data-target="settings-quota">用户与配额</button>
       <button type="button" data-action="scroll-to" data-target="settings-smtp">SMTP 邮件</button>
       <button type="button" data-action="scroll-to" data-target="settings-ip">ip2region</button>
+      <button type="button" data-action="scroll-to" data-target="settings-security">安全与防护</button>
     </nav>
     <form data-form="auth-settings" class="stack settings-form">
       <div class="card settings-section" id="settings-site">
@@ -2337,8 +2435,18 @@ function adminSettingsHtml(data) {
           </div>
           <label class="field-label">允许的过期方式</label>
           <div class="checks">${expireStyleChecks(values.expire_style)}</div>
-          <div style="max-width:340px">
-            ${numberField('次数式分享的取件上限', 'max_expire_count', values.max_expire_count ?? 1000, '选择「取件次数」时单次最多允许的次数，防止填超大值变相永久保存', 'min="1" max="100000"')}
+          <div class="form-grid">
+            <div class="field">
+              <label for="setting-default_expire_style">默认过期方式</label>
+              <select class="select" id="setting-default_expire_style" name="default_expire_style">${expireStyleSelect(values.expire_style, values.default_expire_style)}</select>
+              <p class="field-hint">创建分享时默认选中，必须属于已启用方式；若保存时取消当前默认方式会自动切换为第一个启用项</p>
+            </div>
+            ${numberField('默认有效期数值', 'default_expire_value', values.default_expire_value ?? 1, '创建分享时默认填入的数值；仍受最长保存时间与次数上限约束，范围 1-100', 'min="1" max="100"')}
+            ${numberField('分享最长保存时间（天）', 'max_save_seconds', Math.round(Number(values.max_save_seconds || 604800) / 86400), '到期后自动清理，最长 30 天，不允许永久', 'min="1" max="30" step="1" data-unit="days"')}
+            ${numberField('次数式分享取件上限（次）', 'max_expire_count', values.max_expire_count ?? 100, '硬上限 100 次，禁止超大次数变相无限下载', 'min="1" max="100"')}
+            ${numberField('限时分享默认下载次数（次）', 'default_download_limit', values.default_download_limit ?? 20, '按天/小时/分钟分享时默认允许的最大取件次数，范围 1-100', 'min="1" max="100"')}
+            ${numberField('文件续期默认天数', 'file_renew_days', values.file_renew_days ?? 7, '用户续期自己名下的分享时默认填入的天数，仍受最大持有期限限制', 'min="1" max="365"')}
+            ${numberField('未完成上传保留（小时）', 'chunk_expire_hours', values.chunk_expire_hours ?? 24, '预签名上传与未完成分片上传会话的清理时间，范围 1-168 小时', 'min="1" max="168"')}
           </div>
           ${switchRow('enable_chunk', '启用切片上传', '大文件分片上传；需要存储后端支持', Number(values.enable_chunk) === 1)}
         </div>
@@ -2348,10 +2456,13 @@ function adminSettingsHtml(data) {
         <div class="card-head"><div><h2>用户与配额默认值</h2><p>这里是全局默认值，单个用户可在「用户管理 → 编辑」中覆盖；0 表示不限制</p></div></div>
         <div class="card-body">
           <div class="form-grid">
-            ${numberField('新用户默认有效期（天）', 'default_user_valid_days', values.default_user_valid_days ?? 30, '0 表示永不过期', 'min="0" max="3650"')}
-            ${numberField('有效期上限（天）', 'max_user_valid_days', values.max_user_valid_days ?? 365, '续期不能突破该上限；0 表示不限', 'min="0" max="3650"')}
-            ${numberField('每次续期天数', 'renew_days', values.renew_days ?? 30, '', 'min="1" max="3650"')}
-            ${numberField('登录有效期（天）', 'user_session_expire_days', values.user_session_expire_days ?? 7, '', 'min="1" max="365"')}
+            ${numberField('新用户默认有效期（天）', 'default_user_valid_days', values.default_user_valid_days ?? 30, '必须为 1-365 天，不再允许永久账号', 'min="1" max="365"')}
+            ${numberField('用户最大有效期（天）', 'max_user_valid_days', values.max_user_valid_days ?? 365, '按账号创建时间计算绝对上限，续期与管理员编辑都不能突破', 'min="1" max="365"')}
+            ${numberField('每次续期天数', 'renew_days', values.renew_days ?? 30, '', 'min="1" max="365"')}
+            ${numberField('续期窗口（天）', 'renew_window_days', values.renew_window_days ?? 7, '仅允许在到期前指定天数内自助续期', 'min="1" max="60"')}
+            ${numberField('续期冷却（小时）', 'renew_cooldown_hours', values.renew_cooldown_hours ?? 24, '两次自助续期至少间隔；0 表示不限制', 'min="0" max="720"')}
+            ${numberField('用户登录有效期（天）', 'user_session_expire_days', values.user_session_expire_days ?? 3, 'Cookie 绝对过期，不随访问自动续期；1-30 天', 'min="1" max="30"')}
+            ${numberField('管理员登录有效期（天）', 'admin_session_expire', Math.round(Number(values.admin_session_expire || 86400) / 86400), '1-7 天，绝对过期不自动续期', 'min="1" max="7" step="1" data-unit="days"')}
             ${numberField('密码最小长度', 'password_min_length', values.password_min_length ?? 8, '', 'min="6" max="64"')}
             ${numberField('日志保留天数', 'log_retention_days', values.log_retention_days ?? 30, '上传/下载/登录记录保留时间', 'min="1" max="365"')}
             ${numberField('默认每日上传流量（MB）', 'default_daily_upload_bytes', bytesToMb(values.default_daily_upload_bytes), '0 表示不限', 'min="0" step="0.1" data-unit="mb"')}
@@ -2385,6 +2496,28 @@ function adminSettingsHtml(data) {
           <div class="toolbar" style="margin-top:14px">
             <input class="input" id="smtp-test-email" type="email" placeholder="测试收件邮箱" aria-label="测试收件邮箱">
             <button class="btn" type="button" data-action="smtp-test">发送测试邮件</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card settings-section" id="settings-security">
+        <div class="card-head"><div><h2>频率限制与 IP 防护</h2><p>先限流，重复失败达到阈值后再自动临时拉黑对应 IP；可在「IP 黑名单」中查看与维护</p></div></div>
+        <div class="card-body">
+          <label class="field-label" style="margin-top:0">请求频率限制</label>
+          <div class="form-grid" style="margin-top:8px">
+            ${numberField('取件 / 元数据最多次数', 'error_count', values.error_count ?? 10, '窗口内单个 IP 允许的取件与元数据请求次数，1-1000', 'min="1" max="1000"')}
+            ${numberField('取件 / 元数据窗口（分钟）', 'error_minute', values.error_minute ?? 1, '超过窗口后计数重新开始，1-1440 分钟', 'min="1" max="1440"')}
+            ${numberField('登录最多次数', 'login_count', values.login_count ?? 5, '窗口内单个 IP 允许的登录尝试次数，1-1000', 'min="1" max="1000"')}
+            ${numberField('登录窗口（分钟）', 'login_minute', values.login_minute ?? 15, '超过窗口后登录失败计数重新开始，1-1440 分钟', 'min="1" max="1440"')}
+            ${numberField('上传最多次数', 'upload_count', values.upload_count ?? 10, '窗口内单个 IP 允许的上传次数，1-1000', 'min="1" max="1000"')}
+            ${numberField('上传窗口（分钟）', 'upload_minute', values.upload_minute ?? 1, '超过窗口后上传计数重新开始，1-1440 分钟', 'min="1" max="1440"')}
+          </div>
+          <label class="field-label" style="margin-top:8px">自动 IP 黑名单</label>
+          ${switchRow('ip_blacklist_enabled', '启用自动拉黑', '关闭后只保留管理员手动维护的黑名单', Number(values.ip_blacklist_enabled) === 1)}
+          <div class="form-grid" style="margin-top:14px">
+            ${numberField('失败次数阈值（次）', 'ip_blacklist_threshold', values.ip_blacklist_threshold ?? 10, '窗口内累计失败达到该次数即自动拉黑，3-100 次', 'min="3" max="100"')}
+            ${numberField('统计窗口（分钟）', 'ip_blacklist_window_minutes', values.ip_blacklist_window_minutes ?? 10, '超过窗口后失败计数重新开始，1-1440 分钟', 'min="1" max="1440"')}
+            ${numberField('自动封禁时长（分钟）', 'ip_blacklist_duration_minutes', values.ip_blacklist_duration_minutes ?? 60, '自动拉黑到期后自动放行，1-10080 分钟', 'min="1" max="10080"')}
           </div>
         </div>
       </div>
@@ -2567,7 +2700,9 @@ async function onClick(event) {
   }
   const modeButton = event.target.closest('[data-mode]');
   if (modeButton) {
-    navigate(`${modeButton.dataset.mode}/overview`);
+    closeSidebar();
+    const targetMode = modeButton.dataset.mode;
+    navigate((state.modeRoutes && state.modeRoutes[targetMode]) || `${targetMode}/overview`);
     return;
   }
   const closeButton = event.target.closest('[data-close-modal]');
@@ -2668,9 +2803,11 @@ async function runAction(action, el) {
     return;
   }
   if (action === 'renew') {
-    const result = await api('/user/renew', { method: 'POST' });
-    toast(`续期成功，有效期至 ${fmtDate(result.expire_at)}`, 'success');
-    renderRoute();
+    openAccountRenewModal();
+    return;
+  }
+  if (action === 'renew-my-file') {
+    openFileRenewModal(el.dataset.id, el.dataset.name || '', el.dataset.defaultDays || 7, el.dataset.max || '');
     return;
   }
   if (action === 'unbind-oauth') {
@@ -2684,6 +2821,17 @@ async function runAction(action, el) {
     if (!window.confirm(`确定删除「${el.dataset.name || '该文件'}」？删除后口令立即失效。`)) return;
     await api(`/user/files/${el.dataset.id}`, { method: 'DELETE' });
     toast('已删除', 'success');
+    renderRoute();
+    return;
+  }
+  if (action === 'blacklist-add') {
+    openBlacklistModal();
+    return;
+  }
+  if (action === 'blacklist-delete') {
+    if (!window.confirm(`确定移除黑名单「${el.dataset.ip || '该规则'}」？`)) return;
+    await api(`/admin/ip-blacklist/${el.dataset.id}`, { method: 'DELETE' });
+    toast('已移除黑名单', 'success');
     renderRoute();
     return;
   }
@@ -2944,9 +3092,6 @@ async function handleForm(kind, form) {
       return;
     }
     const payload = new FormData(form);
-    if (payload.get('expire_style') === 'forever') {
-      payload.set('expire_value', '1');
-    }
     const endpoint = kind === 'upload-file' ? '/share/file/' : '/share/text/';
     const result = await api(endpoint, { method: 'POST', body: payload });
     showShareResult(result.code, kind === 'upload-file' ? result.name : 'Text');
@@ -3031,10 +3176,47 @@ async function handleForm(kind, form) {
     await saveAuthSettings(form);
     return;
   }
+  if (kind === 'renew-account') {
+    const result = await api('/user/renew', {
+      method: 'POST',
+      body: { password: data.password },
+    });
+    closeModal();
+    toast(`续期成功，有效期至 ${fmtDate(result.expire_at)}`, 'success');
+    renderRoute();
+    return;
+  }
+  if (kind === 'file-renew') {
+    const id = form.dataset.id;
+    const days = Number(data.days || 7);
+    if (!Number.isFinite(days) || days < 1) throw new Error('续期天数必须大于 0');
+    const result = await api(`/user/files/${id}/renew`, {
+      method: 'POST',
+      body: { days: Math.floor(days), current_password: data.current_password || '' },
+    });
+    closeModal();
+    toast(`续期成功，到期时间 ${fmtDateTime(result.expire_at)}`, 'success');
+    renderRoute();
+    return;
+  }
+  if (kind === 'blacklist-add') {
+    const duration = String(data.duration_minutes || '').trim();
+    const body = { ip: String(data.ip || '').trim(), reason: String(data.reason || '').trim() };
+    if (duration) {
+      const n = Number(duration);
+      if (!Number.isFinite(n) || n < 1) throw new Error('封禁时长必须为正整数分钟');
+      body.duration_minutes = Math.floor(n);
+    }
+    await api('/admin/ip-blacklist', { method: 'POST', body });
+    closeModal();
+    toast('已添加到黑名单', 'success');
+    renderRoute();
+    return;
+  }
   if (kind === 'local-share-form') {
     let expireStyle = String(data.expire_style || 'day');
     let expireValue = Number(data.expire_value || 1);
-    if (expireStyle === 'forever' || !Number.isFinite(expireValue) || expireValue < 1) expireValue = 1;
+    if (!Number.isFinite(expireValue) || expireValue < 1) expireValue = 1;
     const result = await api('/admin/local/share', {
       method: 'POST',
       body: {
@@ -3102,6 +3284,10 @@ function closeModal() {
 function openUserModal(user) {
   const isEdit = !!user;
   const quota = user ? (user.quota_overrides || {}) : {};
+  const authConfig = (state.config && state.config.auth) || {};
+  const defaultValidDays = Math.max(1, Number(authConfig.default_user_valid_days) || 30);
+  const maxValidDays = Math.max(1, Number(authConfig.max_user_valid_days) || 365);
+  const initialValidDays = Math.min(defaultValidDays, maxValidDays);
   const bytesToMb = (value) => Number(value || 0) > 0 ? Math.round((Number(value) / 1048576) * 10) / 10 : 0;
   openModal({
     title: isEdit ? `编辑用户 · ${user.username}` : '新建用户',
@@ -3121,8 +3307,8 @@ function openUserModal(user) {
             <option value="user" ${user.role === 'user' ? 'selected' : ''}>普通用户</option>
             <option value="admin" ${user.role === 'admin' ? 'selected' : ''}>管理员</option>
           </select></div>
-          <div class="field"><label for="user-expire-at">到期时间</label><input class="input" id="user-expire-at" name="expire_at" type="datetime-local" value="${fmtInputDateTime(user.expire_at)}"><p class="field-hint">留空表示永不过期</p></div>
-        ` : `<div class="field"><label for="user-expire-days">有效期（天）</label><input class="input" id="user-expire-days" name="expire_days" type="number" min="0" value="30"><p class="field-hint">0 表示永不过期</p></div>`}
+          <div class="field"><label for="user-expire-at">到期时间</label><input class="input" id="user-expire-at" name="expire_at" type="datetime-local" value="${fmtInputDateTime(user.expire_at)}" required><p class="field-hint">必须有到期时间，且不能超过最大有效期上限${user.max_expire_at ? `（${e(fmtDate(user.max_expire_at))}）` : ''}</p></div>
+        ` : `<div class="field"><label for="user-expire-days">有效期（天）</label><input class="input" id="user-expire-days" name="expire_days" type="number" min="1" max="${maxValidDays}" value="${initialValidDays}" required><p class="field-hint">默认 ${initialValidDays} 天，最多 ${maxValidDays} 天，不允许永久账号</p></div>`}
         <div class="field"><label for="user-daily-upload-bytes">每日上传流量（MB）</label><input class="input" id="user-daily-upload-bytes" name="daily_upload_bytes" type="number" min="0" step="0.1" value="${quota.daily_upload_bytes == null ? '' : bytesToMb(quota.daily_upload_bytes)}" placeholder="跟随全局"><p class="field-hint">留空跟随全局；0 表示不限制</p></div>
         <div class="field"><label for="user-daily-download-bytes">每日下载流量（MB）</label><input class="input" id="user-daily-download-bytes" name="daily_download_bytes" type="number" min="0" step="0.1" value="${quota.daily_download_bytes == null ? '' : bytesToMb(quota.daily_download_bytes)}" placeholder="跟随全局"><p class="field-hint">留空跟随全局；0 表示不限制</p></div>
         <div class="field"><label for="user-daily-upload-count">每日上传次数</label><input class="input" id="user-daily-upload-count" name="daily_upload_count" type="number" min="0" value="${quota.daily_upload_count ?? ''}" placeholder="跟随全局"><p class="field-hint">留空跟随全局；0 表示不限制</p></div>
@@ -3170,14 +3356,21 @@ async function saveUserModal(form) {
     download_bytes_limit: toBytes(raw.download_bytes_limit),
     storage_bytes_limit: toBytes(raw.storage_bytes_limit),
   };
-  if (raw.expire_at !== undefined) body.expire_at = raw.expire_at || null;
   if (id) {
+    if (!raw.expire_at) throw new Error('到期时间不能为空');
+    body.expire_at = raw.expire_at;
     await api(`/admin/users/${id}`, { method: 'PATCH', body });
   } else {
+    const authConfig = (state.config && state.config.auth) || {};
+    const defaultValidDays = Math.max(1, Number(authConfig.default_user_valid_days) || 30);
+    const maxValidDays = Math.max(1, Number(authConfig.max_user_valid_days) || 365);
+    const days = Number(raw.expire_days || defaultValidDays);
+    if (!Number.isFinite(days) || days < 1) throw new Error('有效期必须大于 0 天');
+    if (days > maxValidDays) throw new Error(`有效期不能超过 ${maxValidDays} 天`);
     body.username = raw.username;
     body.password = raw.password;
     body.role = raw.role || 'user';
-    body.expire_days = Number(raw.expire_days || 0);
+    body.expire_days = Math.floor(days);
     await api('/admin/users', { method: 'POST', body });
   }
   closeModal();
@@ -3190,11 +3383,89 @@ function openRenewModal(id, name) {
     title: `续期 · ${name}`,
     body: `<form data-form="user-renew-form" data-id="${id}">
       <div class="field"><label for="renew-days">续期天数</label><input class="input" id="renew-days" name="days" type="number" min="1" value="30" required></div>
-      <div class="inline-note">从当前到期时间（已过期则从今天）起顺延。</div>
+      <div class="inline-note">从当前到期时间（已过期则从今天）起顺延，但不能超过该账号的最大有效期上限。</div>
     </form>`,
     footer: `<button class="btn" type="button" data-close-modal>取消</button><button class="btn btn-primary" type="submit" data-action="submit-renew">确认续期</button>`,
   });
   bindFooterSubmit('submit-renew');
+}
+
+function openAccountRenewModal() {
+  openModal({
+    title: '账号续期验证',
+    body: `<form data-form="renew-account">
+      <div class="inline-note" style="margin-bottom:14px">续期会受续期窗口、冷却时间及账号绝对最大有效期限制，续期不会延长当前登录 Cookie。</div>
+      <div class="field"><label for="renew-account-pw">当前登录密码</label><input class="input" id="renew-account-pw" name="password" type="password" autocomplete="current-password" required><p class="field-hint">需要重新验证密码，防止脚本仅凭 Cookie 自动续期</p></div>
+    </form>`,
+    footer: `<button class="btn" type="button" data-close-modal>取消</button><button class="btn btn-primary" type="submit" data-action="submit-account-renew">确认续期</button>`,
+  });
+  bindFooterSubmit('submit-account-renew');
+}
+
+function openFileRenewModal(id, name, defaultDays, maxExpireAt) {
+  openModal({
+    title: `分享续期 · ${name}`,
+    body: `<form data-form="file-renew" data-id="${e(id)}">
+      <div class="field"><label for="file-renew-days">续期天数</label><input class="input" id="file-renew-days" name="days" type="number" min="1" max="365" value="${Number(defaultDays) || 7}" required></div>
+      <div class="field"><label for="file-renew-pw">当前登录密码</label><input class="input" id="file-renew-pw" name="current_password" type="password" autocomplete="current-password" required><p class="field-hint">需要重新验证密码，防止脚本仅凭 Cookie 自动续期；每个分享受续期窗口与冷却限制</p></div>
+      <div class="inline-note">续期只会延长到期时间，不会重置已用取件次数；最多可持有至 ${maxExpireAt ? e(fmtDateTime(maxExpireAt)) : '最大持有期限'}。</div>
+    </form>`,
+    footer: `<button class="btn" type="button" data-close-modal>取消</button><button class="btn btn-primary" type="submit" data-action="submit-file-renew">确认续期</button>`,
+  });
+  bindFooterSubmit('submit-file-renew');
+}
+
+function adminBlacklistHtml(data) {
+  const list = listState('admin/blacklist', {});
+  return `
+    <div class="card">
+      <div class="card-head"><div><h2>IP 黑名单</h2><p>共 ${data.total || 0} 条规则；自动拉黑到期后会失效，手动规则可永久或限时</p></div>
+        <div class="card-head-actions">
+          <button class="btn btn-sm" type="button" data-action="reload">${icon('refresh')}刷新</button>
+          <button class="btn btn-primary btn-sm" type="button" data-action="blacklist-add">${icon('plus')}添加黑名单</button>
+        </div>
+      </div>
+      <div class="card-body" style="padding-bottom:0">
+        <form class="toolbar" data-filter="admin/blacklist">
+          <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="搜索 IP / 原因 / 操作人" aria-label="搜索黑名单">
+          <select class="select" name="source" aria-label="按来源筛选">
+            <option value="" ${!list.source ? 'selected' : ''}>全部来源</option>
+            <option value="auto" ${list.source === 'auto' ? 'selected' : ''}>自动拉黑</option>
+            <option value="manual" ${list.source === 'manual' ? 'selected' : ''}>手动添加</option>
+          </select>
+          <button class="btn" type="submit">${icon('search')}筛选</button>
+        </form>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>IP / CIDR</th><th>状态</th><th>来源</th><th>失败次数</th><th>到期时间</th><th>原因</th><th>操作人</th><th>更新时间</th><th></th></tr></thead>
+        <tbody>${(data.data || []).map((row) => `<tr>
+          <td><span class="badge mono">${e(row.ip)}</span></td>
+          <td>${row.is_expired ? badge('已过期', 'warning') : badge('生效中', 'danger')}</td>
+          <td>${row.source === 'manual' ? badge('手动', 'accent') : badge('自动', 'warning')}</td>
+          <td>${Number(row.failure_count || 0)}</td>
+          <td class="cell-sub">${row.expires_at ? fmtDateTime(row.expires_at) : '永久（手动）'}</td>
+          <td class="cell-sub">${e(row.reason || '—')}</td>
+          <td class="cell-sub">${e(row.created_by || '系统')}</td>
+          <td class="cell-sub">${fmtDateTime(row.updated_at)}</td>
+          <td><button class="btn btn-sm btn-danger" type="button" data-action="blacklist-delete" data-id="${row.id}" data-ip="${e(row.ip)}" aria-label="移除 ${e(row.ip)}">${icon('trash')}移除</button></td>
+        </tr>`).join('') || `<tr><td colspan="9">${emptyBlock('黑名单为空', '连续失败达到阈值后会自动出现在这里', 'shield')}</td></tr>`}</tbody>
+      </table></div>
+      ${pager(data, 'admin/blacklist')}
+    </div>`;
+}
+
+function openBlacklistModal() {
+  openModal({
+    title: '添加到 IP 黑名单',
+    body: `<form data-form="blacklist-add">
+      <div class="field"><label for="blacklist-ip">IP 或 CIDR</label><input class="input" id="blacklist-ip" name="ip" placeholder="例如 203.0.113.5 或 2001:db8::/64" required></div>
+      <div class="field"><label for="blacklist-reason">拉黑原因</label><input class="input" id="blacklist-reason" name="reason" placeholder="例如：恶意爆破取件码"></div>
+      <div class="field"><label for="blacklist-duration">封禁时长（分钟，留空表示永久）</label><input class="input" id="blacklist-duration" name="duration_minutes" type="number" min="1" max="525600" placeholder="留空 = 永久有效"></div>
+      <div class="inline-note">不能拉黑当前操作 IP 或本机回环地址；自动拉黑规则到期后自动失效。</div>
+    </form>`,
+    footer: `<button class="btn" type="button" data-close-modal>取消</button><button class="btn btn-primary" type="submit" data-action="submit-blacklist-add">确认添加</button>`,
+  });
+  bindFooterSubmit('submit-blacklist-add');
 }
 
 function openResetModal(id, name) {
@@ -3288,6 +3559,8 @@ async function saveAuthSettings(form) {
     let value = raw;
     if (input && input.dataset && input.dataset.unit === 'mb') {
       value = Math.round(Number(raw || 0) * 1048576);
+    } else if (input && input.dataset && input.dataset.unit === 'days') {
+      value = Math.round(Number(raw || 0) * 86400);
     } else if (input && input.type === 'number') {
       value = Number(raw || 0);
     }
@@ -3303,6 +3576,7 @@ async function saveAuthSettings(form) {
   if (!values.expire_style) values.expire_style = [];
   if (!values.smtp_password) delete values.smtp_password;
   await api('/admin/auth-settings', { method: 'PATCH', body: { values } });
+  state.shareConfig = null;
   try {
     state.config = await api('/auth/config', { auth: false });
     applySiteBranding();

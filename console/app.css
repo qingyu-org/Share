@@ -252,11 +252,19 @@ a:focus-visible, .btn:focus-visible, .icon-btn:focus-visible, .nav button:focus-
 .sidebar-brand .brand-mark { width: 36px; height: 36px; border-radius: 11px; }
 .sidebar-brand .brand-copy strong { font-size: 14.5px; }
 .sidebar-brand .brand-copy span { font-size: 11.5px; }
+.workspace-switch { margin: 0 2px 16px; }
+.workspace-switch-label {
+  margin: 0 4px 6px;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .08em;
+}
 .mode-switch {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 4px;
-  margin: 0 2px 16px;
+  margin: 0;
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -281,6 +289,32 @@ a:focus-visible, .btn:focus-visible, .icon-btn:focus-visible, .nav button:focus-
   color: var(--text);
   box-shadow: 0 2px 8px rgba(24, 24, 27, .08);
 }
+.mode-switch button span { white-space: nowrap; }
+
+.workspace-banner {
+  border-color: rgba(37, 99, 235, .22);
+  background: linear-gradient(135deg, var(--accent-soft), var(--panel-solid) 72%);
+}
+.workspace-banner .card-body {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.workspace-banner-icon {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border-radius: 12px;
+  background: var(--accent);
+  color: #fff;
+}
+.workspace-banner-copy { flex: 1; min-width: 220px; }
+.workspace-banner-copy h2 { margin: 0; font-size: 15px; letter-spacing: -0.01em; }
+.workspace-banner-copy p { margin: 3px 0 0; color: var(--muted); font-size: 12.5px; }
+.workspace-banner-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .nav-label {
   margin: 8px 8px 7px;
   color: var(--faint);

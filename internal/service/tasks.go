@@ -128,10 +128,7 @@ func (a *App) taskCleanIncompleteUploads(ctx context.Context) {
 		logger.Errorf("清理未完成上传：初始化存储失败: %v", err)
 		return
 	}
-	hours := a.Cfg.Int64("chunk_expire_hours")
-	if hours < 1 {
-		hours = 24
-	}
+	hours := a.Cfg.ChunkExpireHours()
 	cutoff := repo.Now().Add(-time.Duration(hours) * time.Hour)
 	sessions, err := a.Store.ListExpiredUploadSessions(cutoff)
 	if err != nil {
@@ -224,4 +221,5 @@ func (a *App) taskCleanAccountData(ctx context.Context) {
 	_ = a.Store.DeleteExpiredOAuthStates(now)
 	_ = a.Store.DeleteExpiredAuthTickets(now)
 	_ = a.Store.DeleteDailyUsageBefore(now.AddDate(0, 0, -400))
+	_ = a.Store.CleanupIPGuard(now, now.Add(-24*time.Hour))
 }

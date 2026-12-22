@@ -34,6 +34,7 @@ func (s *Server) registerUser(r chi.Router) {
 	r.Get("/user/overview", s.wrap(s.handleUserOverview))
 	r.Get("/user/files", s.wrap(s.handleUserFiles))
 	r.Delete("/user/files/{file_id}", s.wrap(s.handleUserDeleteFile))
+	r.Post("/user/files/{file_id}/renew", s.wrap(s.handleUserFileRenew))
 	r.Get("/user/records", s.wrap(s.handleUserRecords))
 	r.Post("/user/renew", s.wrap(s.handleUserRenew))
 	r.Get("/user/oauth-accounts", s.wrap(s.handleUserOAuthAccounts))
@@ -76,6 +77,7 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) error {
 		var ae *apperr.Error
 		if asAppErr(err, &ae) && (ae.Status == 400 || ae.Status == 401 || ae.Status == 403) {
 			s.App.Limiter("login").Add(ip)
+			s.recordIPFailure(r, "登录失败", "账号或密码错误")
 		}
 		return err
 	}
@@ -177,6 +179,7 @@ func (s *Server) handleAuthEmailLogin(w http.ResponseWriter, r *http.Request) er
 		var ae *apperr.Error
 		if asAppErr(err, &ae) && (ae.Status == 400 || ae.Status == 401 || ae.Status == 403 || ae.Status == 404) {
 			s.App.Limiter("login").Add(ip)
+			s.recordIPFailure(r, "登录失败", "邮箱验证码登录失败")
 		}
 		return err
 	}
@@ -274,6 +277,7 @@ func (s *Server) handleAuthChangePassword(w http.ResponseWriter, r *http.Request
 		if asAppErr(err, &ae) && ae.Status == 400 {
 			if msg, ok := ae.Detail.(string); ok && msg == "当前密码不正确" {
 				s.App.Limiter("login").Add(ip)
+				s.recordIPFailure(r, "安全验证失败", "修改密码时当前密码错误")
 			}
 		}
 		return err
@@ -690,6 +694,10 @@ func (s *Server) handleUserRecords(w http.ResponseWriter, r *http.Request) error
 }
 
 func (s *Server) handleUserRenew(w http.ResponseWriter, r *http.Request) error {
+	ip, err := s.checkLimit(r, "login")
+	if err != nil {
+		return err
+	}
 	actor, err := s.requiredActor(r)
 	if err != nil {
 		return err
@@ -697,8 +705,74 @@ func (s *Server) handleUserRenew(w http.ResponseWriter, r *http.Request) error {
 	if actor.User == nil {
 		return apperr.BadRequest("管理员账号无需续期")
 	}
-	result, err := s.App.RenewUser(actor.User, nil)
+	data := map[string]any{}
+	if r.Body != nil && r.ContentLength != 0 {
+		parsed, perr := parseBodyModel(r)
+		if perr != nil {
+			return perr
+		}
+		data = parsed
+	}
+	currentPassword := stringField(data, "password", "")
+	if currentPassword == "" {
+		currentPassword = stringField(data, "current_password", "")
+	}
+	_, region, ua := s.requestMeta(r)
+	result, err := s.App.RenewUser(actor.User, nil, currentPassword, ip, region, ua)
 	if err != nil {
+		var ae *apperr.Error
+		if asAppErr(err, &ae) && ae.Status == 400 {
+			if strings.Contains(fmt.Sprint(ae.Detail), "当前密码不正确") {
+				s.App.Limiter("login").Add(ip)
+				s.recordIPFailure(r, "续期验证失败", "续期密码错误")
+			}
+		}
+		return err
+	}
+	return ok(w, result)
+}
+
+func (s *Server) handleUserFileRenew(w http.ResponseWriter, r *http.Request) error {
+	ip, err := s.checkLimit(r, "login")
+	if err != nil {
+		return err
+	}
+	actor, err := s.requiredActor(r)
+	if err != nil {
+		return err
+	}
+	id, err := pathInt(r, "file_id")
+	if err != nil {
+		return err
+	}
+	var days *int
+	currentPassword := ""
+	if r.Body != nil && r.ContentLength != 0 {
+		body, berr := parseBodyModel(r)
+		if berr != nil {
+			return berr
+		}
+		currentPassword = stringField(body, "password", "")
+		if currentPassword == "" {
+			currentPassword = stringField(body, "current_password", "")
+		}
+		if raw, ok := body["days"]; ok && raw != nil {
+			n, nerr := requireInt64(map[string]any{"days": raw}, "days")
+			if nerr != nil {
+				return nerr
+			}
+			v := int(n)
+			days = &v
+		}
+	}
+	_, region, ua := s.requestMeta(r)
+	result, err := s.App.RenewUserFile(actor, id, days, currentPassword, ip, region, ua)
+	if err != nil {
+		var ae *apperr.Error
+		if asAppErr(err, &ae) && ae.Status == 400 && strings.Contains(fmt.Sprint(ae.Detail), "当前password不正确") {
+			s.App.Limiter("login").Add(ip)
+			s.recordIPFailure(r, "分享续期验证失败", "续期password错误")
+		}
 		return err
 	}
 	return ok(w, result)

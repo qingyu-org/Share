@@ -31,6 +31,7 @@ type User struct {
 	TokenVersion       int64
 	FailedLoginCount   int64
 	LockedUntil        *time.Time
+	LastRenewAt        *time.Time
 	Remark             *string
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
@@ -45,19 +46,19 @@ const userColumns = `id, username, email, password_hash, role, status, must_chan
 	daily_upload_bytes, daily_download_bytes, daily_upload_count, daily_download_count,
 	download_bytes_limit, storage_bytes_limit,
 	upload_bytes_total, download_bytes_total, upload_count_total, download_count_total,
-	token_version, failed_login_count, locked_until, remark, created_at, updated_at,
+	token_version, failed_login_count, locked_until, last_renew_at, remark, created_at, updated_at,
 	last_login_at, last_login_ip, last_login_region, register_ip, register_region`
 
 func scanUser(sc interface{ Scan(...any) error }) (*User, error) {
 	var u User
 	var email, hash, remark, lastIP, lastRegion, regIP, regRegion sql.NullString
-	var expire, locked, lastAt, created, updated sql.NullString
+	var expire, locked, lastRenew, lastAt, created, updated sql.NullString
 	var dub, ddb, duc, ddc, dbl, sbl sql.NullInt64
 	var mustChange int
 	err := sc.Scan(&u.ID, &u.Username, &email, &hash, &u.Role, &u.Status, &mustChange, &expire,
 		&dub, &ddb, &duc, &ddc, &dbl, &sbl,
 		&u.UploadBytesTotal, &u.DownloadBytesTotal, &u.UploadCountTotal, &u.DownloadCountTotal,
-		&u.TokenVersion, &u.FailedLoginCount, &locked, &remark, &created, &updated,
+		&u.TokenVersion, &u.FailedLoginCount, &locked, &lastRenew, &remark, &created, &updated,
 		&lastAt, &lastIP, &lastRegion, &regIP, &regRegion)
 	if err != nil {
 		return nil, err
@@ -73,6 +74,7 @@ func scanUser(sc interface{ Scan(...any) error }) (*User, error) {
 	u.DownloadBytesLimit = NullIntPtr(dbl)
 	u.StorageBytesLimit = NullIntPtr(sbl)
 	u.LockedUntil = NullTimePtr(locked)
+	u.LastRenewAt = NullTimePtr(lastRenew)
 	u.Remark = NullStringPtr(remark)
 	if t := NullTimePtr(created); t != nil {
 		u.CreatedAt = *t
@@ -175,7 +177,7 @@ var userUpdatableColumns = map[string]bool{
 	"username": true, "email": true, "password_hash": true, "role": true, "status": true, "must_change_password": true,
 	"expire_at": true, "daily_upload_bytes": true, "daily_download_bytes": true,
 	"daily_upload_count": true, "daily_download_count": true, "download_bytes_limit": true, "storage_bytes_limit": true,
-	"token_version": true, "failed_login_count": true, "locked_until": true, "remark": true,
+	"token_version": true, "failed_login_count": true, "locked_until": true, "last_renew_at": true, "remark": true,
 	"updated_at": true, "last_login_at": true, "last_login_ip": true, "last_login_region": true,
 	"register_ip": true, "register_region": true,
 }
@@ -207,6 +209,25 @@ func (s *Store) UpdateUserFields(id int64, fields map[string]any) (int64, error)
 		return 0, err
 	}
 	return res.RowsAffected()
+}
+
+// UpdateUserRenewal atomically updates account expiry and records renewal time.
+// When enforceCooldown is true, the update is skipped if another renewal
+// already happened within the same transaction window.
+func (s *Store) UpdateUserRenewal(id int64, expireAt, renewedAt time.Time, cooldownCutoff *time.Time) (bool, error) {
+	now := Now()
+	q := `UPDATE app_users SET expire_at = ?, last_renew_at = ?, updated_at = ? WHERE id = ?`
+	args := []any{FormatDB(expireAt), FormatDB(renewedAt), FormatDB(now), id}
+	if cooldownCutoff != nil {
+		q += ` AND (last_renew_at IS NULL OR last_renew_at <= ?)`
+		args = append(args, FormatDB(*cooldownCutoff))
+	}
+	res, err := s.DB.Exec(q, args...)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 func (s *Store) DeleteUser(id int64) error {
@@ -430,6 +451,11 @@ func (s *Store) ReserveDownloadQuota(userID int64, size, byteLimit, countLimit, 
 			_, _ = s.DB.Exec(`UPDATE daily_usage SET download_bytes = CASE WHEN download_bytes >= ? THEN download_bytes - ? ELSE 0 END, download_count = CASE WHEN download_count >= 1 THEN download_count - 1 ELSE 0 END WHERE id = ?`, size, size, usage.ID)
 			return nil, totalQuotaError(lifetimeLimit)
 		}
+	} else if userID == 0 {
+		if err := s.BumpUsageTotals(userID, 0, size, 0, 1); err != nil {
+			_, _ = s.DB.Exec(`UPDATE daily_usage SET download_bytes = CASE WHEN download_bytes >= ? THEN download_bytes - ? ELSE 0 END, download_count = CASE WHEN download_count >= 1 THEN download_count - 1 ELSE 0 END WHERE id = ?`, size, size, usage.ID)
+			return nil, err
+		}
 	}
 	usage.DownloadBytes += size
 	usage.DownloadCount++
@@ -452,6 +478,13 @@ func (s *Store) ReleaseQuota(usageID, userID int64, kind string, bytes, count, l
 		return err
 	}
 	if lifetimeCount > 0 {
+		if userID == 0 {
+			_, err := s.DB.Exec(`UPDATE usage_totals SET
+				download_bytes = CASE WHEN download_bytes >= ? THEN download_bytes - ? ELSE 0 END,
+				download_count = CASE WHEN download_count >= ? THEN download_count - ? ELSE 0 END
+				WHERE user_id = ?`, lifetimeBytes, lifetimeBytes, lifetimeCount, lifetimeCount, userID)
+			return err
+		}
 		_, err := s.DB.Exec(`UPDATE app_users SET
 			download_bytes_total = CASE WHEN download_bytes_total >= ? THEN download_bytes_total - ? ELSE 0 END,
 			download_count_total = CASE WHEN download_count_total >= ? THEN download_count_total - ? ELSE 0 END
@@ -475,6 +508,34 @@ func (s *Store) BumpUserTotals(userID, uploadBytes, downloadBytes, uploadCount, 
 	_, err := s.DB.Exec(`UPDATE app_users SET upload_bytes_total = upload_bytes_total + ?, download_bytes_total = download_bytes_total + ?, upload_count_total = upload_count_total + ?, download_count_total = download_count_total + ? WHERE id = ?`,
 		uploadBytes, downloadBytes, uploadCount, downloadCount, userID)
 	return err
+}
+
+// BumpUsageTotals keeps lifetime counters for accounts without an app_users
+// row (the built-in administrator, user_id=0).
+func (s *Store) BumpUsageTotals(userID, uploadBytes, downloadBytes, uploadCount, downloadCount int64) error {
+	_, err := s.DB.Exec(`INSERT INTO usage_totals (user_id, upload_bytes, download_bytes, upload_count, download_count)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(user_id) DO UPDATE SET
+			upload_bytes = upload_bytes + excluded.upload_bytes,
+			download_bytes = download_bytes + excluded.download_bytes,
+			upload_count = upload_count + excluded.upload_count,
+			download_count = download_count + excluded.download_count`,
+		userID, uploadBytes, downloadBytes, uploadCount, downloadCount)
+	return err
+}
+
+func (s *Store) GetUsageTotals(userID int64) (*DailyUsage, error) {
+	var u DailyUsage
+	err := s.DB.QueryRow(`SELECT upload_bytes, download_bytes, upload_count, download_count FROM usage_totals WHERE user_id = ?`, userID).
+		Scan(&u.UploadBytes, &u.DownloadBytes, &u.UploadCount, &u.DownloadCount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	u.UserID = userID
+	return &u, nil
 }
 
 func (s *Store) UsageSnapshot(userID int64) (*DailyUsage, error) {

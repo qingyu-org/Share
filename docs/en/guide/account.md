@@ -1,6 +1,6 @@
 # Accounts and permissions
 
-The unified console is available at `/console/`. Admins and regular users share one interface; admins can switch between **Admin** and **User** from the top-left corner.
+The unified console is available at `/console/`. Admins and regular users share one interface; admins can move between **Personal Space** and **Admin Console** from the top-left workspace switch, with each side remembering its last page.
 
 First-run setup only asks for the admin account name, password and site name; upload and retrieval policies start with safe defaults and can be changed later in the console.
 
@@ -23,7 +23,7 @@ Both switches live under **Admin → Auth & Site → Access**.
 
 ## User center
 
-Users can view daily and lifetime upload/download traffic and counts, held files, expiry and one-click renewal, recent records, and manage their own shares. Renewal is capped by `max_user_valid_days`; once the cap is reached the API returns 409.
+Users can view daily and lifetime upload/download traffic and counts, held files, expiry and one-click renewal, recent records, and manage their own shares (copy code/link, renew within the holding ceiling, delete). File renewal requires current-password verification and observes the renewal window, per-share cooldown, and holding ceiling. Account renewal requires password re-verification, respects the renewal window and cooldown, and is capped by `max_user_valid_days`; once the cap is reached the API returns 409. Files are visible only to their owner and the admin; admins also get a personal space under uid 0.
 
 ## Admin console
 
@@ -31,8 +31,8 @@ The admin console includes:
 
 - Overview: users, files, today's uploads/downloads, guest traffic, top regions, recent activity.
 - User management: create, edit, disable, renew, reset password, force logout, unlock, delete, per-user daily/lifetime/storage quota overrides.
-- Files and audit logs with IP/region filtering.
-- Auth & site settings: branding, public site URL, login methods, SMTP, file size and site storage caps, allowed file types and expiry modes, global quota defaults, max retrieval count per share, renewal policy, log retention, ip2region.
+- Files with responsibility labels and owner search, plus audit logs with IP/region filtering.
+- Auth & site settings: branding, public site URL, login methods, SMTP, file size and site storage caps, allowed file types and expiry modes, default expiry mode/value, share retention cap, file-renewal default days, unfinished upload retention, global quota defaults, max retrieval count per share, renewal policy, cookie lifetimes, rate limits, automatic IP-ban policy, log retention, ip2region, and the IP blacklist.
 - OAuth2 providers (authorization code flow) for your own SSO.
 - System page: storage, ip2region status/update, admin password and account name.
 

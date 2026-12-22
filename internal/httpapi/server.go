@@ -86,6 +86,7 @@ func (s *Server) buildRouter() chi.Router {
 	r.Use(s.recoverMiddleware)
 	r.Use(s.commonMiddleware)
 	r.Use(s.setupGateMiddleware)
+	r.Use(s.ipBlacklistMiddleware)
 	r.Use(s.csrfMiddleware)
 
 	r.NotFound(s.notFound)
@@ -253,6 +254,33 @@ func (s *Server) setupGateMiddleware(next http.Handler) http.Handler {
 
 var unsafeMethods = map[string]bool{http.MethodPost: true, http.MethodPut: true, http.MethodPatch: true, http.MethodDelete: true}
 
+func (s *Server) ipBlacklistMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		ip := s.clientIP(r)
+		entry, err := s.App.CheckIPBlacklisted(ip)
+		if err != nil || entry == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		detail := "您的 IP 已被限制访问"
+		if entry.ExpiresAt != nil {
+			remaining := int64(time.Until(*entry.ExpiresAt).Seconds())
+			if remaining < 0 {
+				remaining = 0
+			}
+			w.Header().Set("Retry-After", strconv.FormatInt(remaining, 10))
+			detail = "您的 IP 已被暂时限制访问，请稍后再试"
+		}
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"code": 403, "message": "IP 已被限制访问", "detail": detail,
+		})
+	})
+}
+
 func (s *Server) csrfMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if unsafeMethods[r.Method] && r.Header.Get("Authorization") == "" {
@@ -365,6 +393,10 @@ func (s *Server) requestMeta(r *http.Request) (ip, region, ua string) {
 	region = s.App.LookupRegion(ip)
 	ua = r.Header.Get("User-Agent")
 	return
+}
+
+func (s *Server) recordIPFailure(r *http.Request, kind, detail string) {
+	s.App.RecordIPFailure(s.clientIP(r), kind, detail)
 }
 
 func (s *Server) checkLimit(r *http.Request, name string) (string, error) {

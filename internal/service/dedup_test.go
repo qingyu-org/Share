@@ -156,7 +156,7 @@ func TestExpiredDuplicateKeepsLiveReference(t *testing.T) {
 	secondCode := uploadDuplicate(t, app, "b.txt", data, nil)
 	first := fileCodeByCode(t, app, firstCode)
 	now := repo.Now()
-	if _, err := app.Store.DB.Exec(`UPDATE filecodes SET expired_at = ?, expired_count = -1 WHERE id = ?`, repo.FormatDB(now.Add(-time.Hour)), first.ID); err != nil {
+	if _, err := app.Store.DB.Exec(`UPDATE filecodes SET expired_at = ?, expired_count = 1 WHERE id = ?`, repo.FormatDB(now.Add(-time.Hour)), first.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -173,7 +173,7 @@ func TestExpiredDuplicateKeepsLiveReference(t *testing.T) {
 		t.Fatalf("stored files after expiring one reference = %v, want 1", got)
 	}
 
-	if _, err := app.Store.DB.Exec(`UPDATE filecodes SET expired_at = ?, expired_count = -1 WHERE id = ?`, repo.FormatDB(now.Add(-time.Hour)), live.ID); err != nil {
+	if _, err := app.Store.DB.Exec(`UPDATE filecodes SET expired_at = ?, expired_count = 1 WHERE id = ?`, repo.FormatDB(now.Add(-time.Hour)), live.ID); err != nil {
 		t.Fatal(err)
 	}
 	app.taskExpireFiles(context.Background())

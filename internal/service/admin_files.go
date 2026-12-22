@@ -34,17 +34,11 @@ const (
 )
 
 var policyActions = map[string]bool{
-	"extend_24h": true, "extend_7d": true, "make_permanent": true, "reset_download_limit": true,
+	"extend_24h": true, "extend_7d": true, "reset_download_limit": true,
 }
 
 func (a *App) fileIsExpired(fc *repo.FileCode, now time.Time) bool {
-	if fc.ExpiredAt == nil {
-		return false
-	}
-	if fc.ExpiredCount < 0 {
-		return fc.ExpiredAt.Before(now)
-	}
-	return fc.ExpiredCount <= 0
+	return shareExpired(fc, now)
 }
 
 func nullableFileStrings(fc *repo.FileCode) map[string]any {
@@ -179,14 +173,14 @@ func (a *App) BuildAdminFileItem(fc *repo.FileCode, now time.Time) map[string]an
 	isText := fc.Text != nil
 	isExpired := a.fileIsExpired(fc, now)
 	name := fc.Prefix + fc.Suffix
-	hasDownloadLimit := fc.ExpiredCount >= 0
-	isPermanent := fc.ExpiredAt == nil && fc.ExpiredCount < 0
+	hasDownloadLimit := true
+	isPermanent := false
 	canDownload := isText || (fc.FilePath != nil && *fc.FilePath != "") || (fc.UUIDFileName != nil && *fc.UUIDFileName != "")
-	var remaining *int64
-	if fc.ExpiredCount >= 0 {
-		v := int64(fc.ExpiredCount)
-		remaining = &v
+	remainingVal := int64(fc.ExpiredCount)
+	if remainingVal < 0 {
+		remainingVal = 0
 	}
+	remaining := &remainingVal
 	status := "active"
 	if isExpired {
 		status = "expired"
@@ -232,8 +226,8 @@ func (a *App) GetFileDetail(id int64) (map[string]any, error) {
 	now := repo.Now()
 	detail := a.BuildAdminFileItem(fc, now)
 	isText := fc.Text != nil
-	hasDownloadLimit := fc.ExpiredCount >= 0
-	isPermanent := fc.ExpiredAt == nil && fc.ExpiredCount < 0
+	hasDownloadLimit := true
+	isPermanent := false
 	textLength := 0
 	if fc.Text != nil {
 		textLength = len([]rune(*fc.Text))
@@ -479,7 +473,7 @@ func (a *App) ListAdminFiles(page, size int, keyword, status, fileType, health, 
 	summary["chunked_count"] = 0
 	var storageUsed int64
 	var usedCount int64
-	enriched := make([]map[string]any, 0, len(all))
+	items := make([]map[string]any, 0, len(all))
 	for _, fc := range all {
 		item := a.BuildAdminFileItem(fc, now)
 		if item["is_expired"].(bool) {
@@ -500,6 +494,14 @@ func (a *App) ListAdminFiles(page, size int, keyword, status, fileType, health, 
 			storageUsed += fc.Size
 		}
 		usedCount += int64(fc.UsedCount)
+		items = append(items, item)
+	}
+	// Attach responsibility labels before filtering so admins can search by
+	// responsible user (管理员 / 游客 / username).
+	a.attachOwnerNames(items)
+	enriched := make([]map[string]any, 0, len(items))
+	for idx, fc := range all {
+		item := items[idx]
 		if status == "active" && item["is_expired"].(bool) {
 			continue
 		}
@@ -520,7 +522,7 @@ func (a *App) ListAdminFiles(page, size int, keyword, status, fileType, health, 
 		}
 		if keyword != "" {
 			matched := false
-			for _, v := range []any{item["code"], item["name"], item["prefix"], item["suffix"], item["file_hash"], item["text"]} {
+			for _, v := range []any{item["code"], item["name"], item["prefix"], item["suffix"], item["file_hash"], item["text"], item["owner_name"]} {
 				if v != nil && strings.Contains(strings.ToLower(fmt.Sprint(v)), keyword) {
 					matched = true
 					break
@@ -541,7 +543,6 @@ func (a *App) ListAdminFiles(page, size int, keyword, status, fileType, health, 
 		}
 		return cmp < 0
 	})
-	a.attachOwnerNames(enriched)
 	total := len(enriched)
 	start := (page - 1) * size
 	if start > total {
@@ -632,7 +633,39 @@ func uniqueInt64s(ids []int64) []int64 {
 	return out
 }
 
-func (a *App) UpdateAdminFiles(ids []int64, fields map[string]any) map[string]any {
+func (a *App) validateAdminFilePolicyFields(fields map[string]any, fc *repo.FileCode, now time.Time) error {
+	if v, ok := fields["expired_at"]; ok {
+		t, ok := v.(time.Time)
+		if !ok {
+			return apperr.BadRequest("分享必须有明确的到期时间，不允许永久分享")
+		}
+		if _, err := a.validateShareExpiry(&t, now); err != nil {
+			return err
+		}
+		if fc != nil {
+			capTime := a.shareMaxExpireFromCreation(fc, now)
+			if t.After(capTime) {
+				return apperr.BadRequest("到期时间不能超过该分享创建后的最长持有期限")
+			}
+		}
+	}
+	if v, ok := fields["expired_count"]; ok {
+		n, ok := v.(int)
+		if !ok {
+			return apperr.BadRequest("取件次数必须是整数")
+		}
+		if err := a.validateShareRemaining(n); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *App) UpdateAdminFiles(ids []int64, fields map[string]any) (map[string]any, error) {
+	now := repo.Now()
+	if err := a.validateAdminFilePolicyFields(fields, nil, now); err != nil {
+		return nil, err
+	}
 	unique := uniqueInt64s(ids)
 	updated := []int64{}
 	missing := []int64{}
@@ -642,6 +675,9 @@ func (a *App) UpdateAdminFiles(ids []int64, fields map[string]any) map[string]an
 		if err != nil || fc == nil {
 			missing = append(missing, id)
 			continue
+		}
+		if err := a.validateAdminFilePolicyFields(fields, fc, now); err != nil {
+			return nil, err
 		}
 		if _, err := a.Store.UpdateFileFields(id, fields); err != nil {
 			failed = append(failed, map[string]any{"id": id, "reason": err.Error()})
@@ -664,7 +700,7 @@ func (a *App) UpdateAdminFiles(ids []int64, fields map[string]any) map[string]an
 		"requested_count": len(ids), "unique_count": len(unique), "updated_count": len(updated),
 		"missing_count": len(missing), "failed_count": len(failed),
 		"updated": updated, "missing": missing, "failed": failed,
-	}
+	}, nil
 }
 
 func (a *App) UpdateAdminFile(id int64, code, prefix, suffix *string, expiredAt any, expiredCount *int) (map[string]any, error) {
@@ -702,6 +738,9 @@ func (a *App) UpdateAdminFile(id int64, code, prefix, suffix *string, expiredAt 
 	names := []string{}
 	if len(fields) > 0 {
 		targetName := a.fileActivityName(fc)
+		if err := a.validateAdminFilePolicyFields(fields, fc, repo.Now()); err != nil {
+			return nil, err
+		}
 		if _, err := a.Store.UpdateFileFields(id, fields); err != nil {
 			return nil, err
 		}
@@ -716,29 +755,53 @@ func (a *App) UpdateAdminFile(id int64, code, prefix, suffix *string, expiredAt 
 
 func (a *App) buildPolicyUpdate(fc *repo.FileCode, action string, now time.Time, downloadLimit *int) (map[string]any, error) {
 	action = strings.ToLower(strings.TrimSpace(action))
-	extend := func(d time.Duration) map[string]any {
+	extend := func(d time.Duration) (map[string]any, error) {
 		start := now
 		if fc.ExpiredAt != nil && fc.ExpiredAt.After(now) {
 			start = *fc.ExpiredAt
 		}
-		return map[string]any{"expired_at": start.Add(d)}
+		target := start.Add(d)
+		capTime := a.shareMaxExpireFromCreation(fc, now)
+		if target.After(capTime) {
+			target = capTime
+		}
+		if !target.After(now) {
+			return nil, apperr.Conflict("已达到最长保存时间上限")
+		}
+		return map[string]any{"expired_at": target}, nil
 	}
 	switch action {
 	case "extend_24h":
-		return extend(24 * time.Hour), nil
+		return extend(24 * time.Hour)
 	case "extend_7d":
-		return extend(7 * 24 * time.Hour), nil
+		return extend(7 * 24 * time.Hour)
 	case "make_permanent":
-		return map[string]any{"expired_at": nil, "expired_count": -1}, nil
+		return nil, apperr.BadRequest("已禁用永久分享，请使用有限时间续期")
 	case "reset_download_limit":
 		next := 5
 		if downloadLimit != nil {
 			next = *downloadLimit
 		}
-		if next < 1 {
-			return nil, apperr.BadRequest("取件次数必须大于 0")
+		if err := a.validateShareRemaining(next); err != nil {
+			return nil, err
 		}
-		return map[string]any{"expired_count": next}, nil
+		update := map[string]any{"expired_count": next}
+		if shareExpired(fc, now) {
+			capTime := a.shareMaxExpireFromCreation(fc, now)
+			if !capTime.After(now) {
+				return nil, apperr.Conflict("该分享已超过最长持有期限，无法重置取件次数")
+			}
+			ttl := 24 * time.Hour
+			if max := time.Duration(a.Cfg.MaxSaveSeconds()) * time.Second; ttl > max {
+				ttl = max
+			}
+			target := now.Add(ttl)
+			if target.After(capTime) {
+				target = capTime
+			}
+			update["expired_at"] = target
+		}
+		return update, nil
 	}
 	return nil, apperr.BadRequest("不支持的策略动作")
 }
@@ -774,8 +837,8 @@ func (a *App) ApplyFilesPolicyAction(ids []int64, action string, downloadLimit *
 		if downloadLimit != nil {
 			next = *downloadLimit
 		}
-		if next < 1 {
-			return nil, apperr.BadRequest("取件次数必须大于 0")
+		if err := a.validateShareRemaining(next); err != nil {
+			return nil, err
 		}
 	}
 	now := repo.Now()
@@ -1509,6 +1572,10 @@ func (a *App) DeleteLocalFile(filename string) (string, error) {
 }
 
 func (a *App) ShareLocalFile(filename string, expireValue int64, expireStyle string) (map[string]any, error) {
+	return a.ShareLocalFileOwned(filename, expireValue, expireStyle, nil)
+}
+
+func (a *App) ShareLocalFileOwned(filename string, expireValue int64, expireStyle string, ownerID *int64) (map[string]any, error) {
 	rel, err := normalizeLocalRelpath(filename, false)
 	if err != nil {
 		return nil, err
@@ -1529,6 +1596,7 @@ func (a *App) ShareLocalFile(filename string, expireValue int64, expireStyle str
 	record := &repo.FileCode{
 		Code: code, Prefix: prefix, Suffix: suffix, UUIDFileName: &relPtr, FilePath: &marker,
 		Size: st.Size(), ExpiredAt: expiredAt, ExpiredCount: expiredCount, UsedCount: usedCount,
+		OwnerID: ownerID,
 	}
 	if err := a.Store.CreateFileCode(record); err != nil {
 		return nil, err

@@ -15,9 +15,27 @@ import (
 )
 
 const (
-	AdminSessionExpireDefault = 30 * 24 * 60 * 60
+	AdminSessionExpireDefault = 24 * 60 * 60
 	AdminSessionExpireMin     = 24 * 60 * 60
-	AdminSessionExpireMax     = 365 * 24 * 60 * 60
+	AdminSessionExpireMax     = 7 * 24 * 60 * 60
+	UserSessionExpireDefault  = 3
+	UserSessionExpireMaxDays  = 30
+	MaxShareDownloads         = 100
+	DefaultShareDownloads     = 20
+	MaxSaveSecondsHard        = 30 * 24 * 60 * 60
+	DefaultMaxSaveSeconds     = 7 * 24 * 60 * 60
+	MaxUserValidDaysHard      = 365
+	DefaultMaxUserValidDays   = 365
+	DefaultUserValidDays      = 30
+	RenewWindowDaysMax        = 60
+	RenewCooldownHoursMax     = 720
+	DefaultExpireValueMax     = 100
+	FileRenewDaysDefault      = 7
+	FileRenewDaysMax          = 365
+	ChunkExpireHoursDefault   = 24
+	ChunkExpireHoursMax       = 168
+	RateLimitCountMax         = 1000
+	RateLimitWindowMax        = 1440
 	AuthPolicySavedKey        = "auth_policy_saved"
 	LegacyDefaultAdminToken   = "FileCodeBox" + "2023"
 )
@@ -46,7 +64,7 @@ var DefaultConfig = map[string]any{
 	"s3_hostname":          "",
 	"s3_addressing_style":  "auto",
 	"s3_proxy":             0,
-	"max_save_seconds":     0,
+	"max_save_seconds":     DefaultMaxSaveSeconds,
 	"aws_session_token":    "",
 
 	"onedrive_domain":    "",
@@ -75,7 +93,7 @@ var DefaultConfig = map[string]any{
 	"max_chunk_size":               16 * 1024 * 1024,
 	"max_concurrent_chunk_uploads": 4,
 	"allowed_file_types":           []any{"*"},
-	"expire_style":                 []any{"day", "hour", "minute", "forever", "count"},
+	"expire_style":                 []any{"day", "hour", "minute", "count"},
 	"code_generate_type":           "secret",
 	"upload_minute":                1,
 	"upload_count":                 10,
@@ -109,19 +127,25 @@ var DefaultConfig = map[string]any{
 	"oauth_login_enabled":          0,
 	"oauth_register_enabled":       0,
 	"oauth_auto_link_email":        1,
-	"user_session_expire_days":     7,
+	"user_session_expire_days":     UserSessionExpireDefault,
 	"password_min_length":          8,
-	"default_user_valid_days":      30,
+	"default_user_valid_days":      DefaultUserValidDays,
 	"self_renew_enabled":           1,
 	"renew_days":                   30,
-	"max_user_valid_days":          365,
+	"max_user_valid_days":          DefaultMaxUserValidDays,
+	"renew_window_days":            7,
+	"renew_cooldown_hours":         24,
 	"default_daily_upload_bytes":   0,
 	"default_daily_download_bytes": 0,
 	"default_daily_upload_count":   0,
 	"default_daily_download_count": 0,
 	"default_download_bytes_limit": 0,
 	"default_storage_bytes_limit":  0,
-	"max_expire_count":             1000,
+	"max_expire_count":             MaxShareDownloads,
+	"default_download_limit":       DefaultShareDownloads,
+	"default_expire_style":         "day",
+	"default_expire_value":         1,
+	"file_renew_days":              FileRenewDaysDefault,
 	"log_retention_days":           30,
 
 	"smtp_enabled":                0,
@@ -141,6 +165,11 @@ var DefaultConfig = map[string]any{
 	"ip2region_auto_download": 1,
 	"ip2region_xdb_path":      "",
 	"ip2region_download_url":  "https://cdn.jsdelivr.net/gh/lionsoul2014/ip2region@master/data/ip2region_v4.xdb",
+
+	"ip_blacklist_enabled":          1,
+	"ip_blacklist_threshold":        10,
+	"ip_blacklist_window_minutes":   10,
+	"ip_blacklist_duration_minutes": 60,
 }
 
 // InternalConfigKeys are never exposed through the generic config API.
@@ -353,12 +382,227 @@ func (s *Settings) AdminSessionExpireSeconds() int {
 func (s *Settings) UserSessionExpireSeconds() int {
 	days := s.Int("user_session_expire_days")
 	if days < 1 {
-		days = 1
+		days = UserSessionExpireDefault
 	}
-	if days > 365 {
-		days = 365
+	if days > UserSessionExpireMaxDays {
+		days = UserSessionExpireMaxDays
 	}
 	return days * 24 * 60 * 60
+}
+
+func clampInt(v, min, max, def int) int {
+	if v < min || v > max {
+		return def
+	}
+	return v
+}
+
+// MaxSaveSeconds returns the bounded maximum lifetime allowed for a share.
+func (s *Settings) MaxSaveSeconds() int64 {
+	v := s.Int64("max_save_seconds")
+	if v <= 0 {
+		return DefaultMaxSaveSeconds
+	}
+	if v > MaxSaveSecondsHard {
+		return MaxSaveSecondsHard
+	}
+	return v
+}
+
+// MaxExpireCount returns the hard-bounded maximum number of downloads.
+func (s *Settings) MaxExpireCount() int64 {
+	v := s.Int64("max_expire_count")
+	if v < 1 || v > MaxShareDownloads {
+		if v > MaxShareDownloads {
+			return MaxShareDownloads
+		}
+		return MaxShareDownloads
+	}
+	return v
+}
+
+func (s *Settings) DefaultDownloadLimit() int {
+	v := s.Int("default_download_limit")
+	if v < 1 || v > MaxShareDownloads {
+		return DefaultShareDownloads
+	}
+	return v
+}
+
+func (s *Settings) EffectiveExpireStyles() []string {
+	allowed := map[string]bool{"day": true, "hour": true, "minute": true, "count": true}
+	out := []string{}
+	seen := map[string]bool{}
+	for _, style := range s.Strings("expire_style") {
+		if allowed[style] && !seen[style] {
+			out = append(out, style)
+			seen[style] = true
+		}
+	}
+	if len(out) == 0 {
+		return []string{"day", "hour", "minute", "count"}
+	}
+	return out
+}
+
+// ExpireUnitSeconds maps a time-based expiry style to its unit length.
+func ExpireUnitSeconds(style string) int64 {
+	switch style {
+	case "day":
+		return 86400
+	case "hour":
+		return 3600
+	case "minute":
+		return 60
+	}
+	return 0
+}
+
+// NormalizeDefaultExpire picks an enabled default expiry mode that can
+// actually produce a valid share under the configured holding cap, and clamps
+// the default value to that mode's maximum. ok is false when no enabled mode
+// can ever produce a valid share.
+func NormalizeDefaultExpire(allowed []string, maxSave, maxCount int64, requestedStyle string, requestedValue int64) (string, int64, bool) {
+	if maxSave <= 0 {
+		maxSave = DefaultMaxSaveSeconds
+	}
+	if maxSave > MaxSaveSecondsHard {
+		maxSave = MaxSaveSecondsHard
+	}
+	if maxCount < 1 || maxCount > MaxShareDownloads {
+		maxCount = MaxShareDownloads
+	}
+	if requestedValue < 1 {
+		requestedValue = 1
+	}
+	if requestedValue > DefaultExpireValueMax {
+		requestedValue = DefaultExpireValueMax
+	}
+	valid := map[string]bool{"day": true, "hour": true, "minute": true, "count": true}
+	seen := map[string]bool{}
+	styles := make([]string, 0, len(allowed))
+	for _, style := range allowed {
+		if valid[style] && !seen[style] {
+			styles = append(styles, style)
+			seen[style] = true
+		}
+	}
+	if len(styles) == 0 {
+		styles = []string{"day", "hour", "minute", "count"}
+	}
+	viable := func(style string) bool {
+		if style == "count" {
+			return maxCount >= 1
+		}
+		unit := ExpireUnitSeconds(style)
+		return unit > 0 && maxSave >= unit
+	}
+	selected := ""
+	if seen[requestedStyle] && viable(requestedStyle) {
+		selected = requestedStyle
+	} else {
+		for _, style := range styles {
+			if viable(style) {
+				selected = style
+				break
+			}
+		}
+	}
+	if selected == "" {
+		return "", 0, false
+	}
+	var maxValue int64
+	if selected == "count" {
+		maxValue = maxCount
+	} else {
+		maxValue = maxSave / ExpireUnitSeconds(selected)
+	}
+	if maxValue < 1 {
+		return "", 0, false
+	}
+	if requestedValue > maxValue {
+		requestedValue = maxValue
+	}
+	return selected, requestedValue, true
+}
+
+// DefaultExpireStyle returns the admin-selected default expiry mode, falling
+// back to the first enabled mode that fits within the holding cap.
+func (s *Settings) DefaultExpireStyle() string {
+	style, _, ok := NormalizeDefaultExpire(s.EffectiveExpireStyles(), s.MaxSaveSeconds(), s.MaxExpireCount(), strings.TrimSpace(s.String("default_expire_style")), s.Int64("default_expire_value"))
+	if !ok {
+		styles := s.EffectiveExpireStyles()
+		return styles[0]
+	}
+	return style
+}
+
+// DefaultExpireValue returns the admin-selected default expiry value, clamped
+// to the configured maximum holding period and download-count bounds.
+func (s *Settings) DefaultExpireValue() int64 {
+	_, value, ok := NormalizeDefaultExpire(s.EffectiveExpireStyles(), s.MaxSaveSeconds(), s.MaxExpireCount(), strings.TrimSpace(s.String("default_expire_style")), s.Int64("default_expire_value"))
+	if !ok {
+		return 1
+	}
+	return value
+}
+
+// FileRenewDays returns the default number of days filled in when a user
+// renews their own share; it never exceeds the maximum holding period.
+func (s *Settings) FileRenewDays() int {
+	v := s.Int("file_renew_days")
+	if v < 1 || v > FileRenewDaysMax {
+		v = FileRenewDaysDefault
+	}
+	maxDays := int((s.MaxSaveSeconds() + 86399) / 86400)
+	if maxDays < 1 {
+		maxDays = 1
+	}
+	if v > maxDays {
+		v = maxDays
+	}
+	return v
+}
+
+func (s *Settings) DefaultUserValidDays() int {
+	v := clampInt(s.Int("default_user_valid_days"), 1, MaxUserValidDaysHard, DefaultUserValidDays)
+	if max := s.MaxUserValidDays(); v > max {
+		v = max
+	}
+	return v
+}
+
+// ChunkExpireHours bounds how long unfinished chunk and presign uploads stay
+// alive before cleanup.
+func (s *Settings) ChunkExpireHours() int {
+	return clampInt(s.Int("chunk_expire_hours"), 1, ChunkExpireHoursMax, ChunkExpireHoursDefault)
+}
+
+func (s *Settings) MaxUserValidDays() int {
+	return clampInt(s.Int("max_user_valid_days"), 1, MaxUserValidDaysHard, DefaultMaxUserValidDays)
+}
+
+func (s *Settings) RenewDays() int {
+	v := s.Int("renew_days")
+	if v < 1 {
+		v = 30
+	}
+	if max := s.MaxUserValidDays(); v > max {
+		v = max
+	}
+	return v
+}
+
+func (s *Settings) RenewWindowDays() int {
+	return clampInt(s.Int("renew_window_days"), 1, RenewWindowDaysMax, 7)
+}
+
+func (s *Settings) RenewCooldownHours() int {
+	v := s.Int("renew_cooldown_hours")
+	if v < 0 || v > RenewCooldownHoursMax {
+		return 24
+	}
+	return v
 }
 
 func (s *Settings) SMTPConfigured() bool {
@@ -506,7 +750,7 @@ func (s *Settings) PublicConfig() map[string]any {
 		"explain":                s.String("page_explain"),
 		"upload_size":            s.Int64("upload_size"),
 		"allowed_file_types":     s.Get("allowed_file_types"),
-		"expire_style":           s.Get("expire_style"),
+		"expire_style":           s.EffectiveExpireStyles(),
 		"enable_chunk":           s.Int("enable_chunk"),
 		"open_upload":            flag(s.Get("open_upload")),
 		"download_require_login": flag(s.Get("download_require_login")),
@@ -516,8 +760,12 @@ func (s *Settings) PublicConfig() map[string]any {
 		"notify_title":           s.String("notify_title"),
 		"notify_content":         s.String("notify_content"),
 		"show_admin_address":     flag(s.Get("show_admin_addr")),
-		"max_save_seconds":       s.Int64("max_save_seconds"),
-		"max_expire_count":       s.Int64("max_expire_count"),
+		"max_save_seconds":       s.MaxSaveSeconds(),
+		"max_expire_count":       s.MaxExpireCount(),
+		"default_download_limit": s.DefaultDownloadLimit(),
+		"default_expire_style":   s.DefaultExpireStyle(),
+		"default_expire_value":   s.DefaultExpireValue(),
+		"file_renew_days":        s.FileRenewDays(),
 		"background":             s.String("background"),
 	}
 }
@@ -536,14 +784,51 @@ func (s *Settings) PublicMeta(appVersion string) map[string]any {
 			"download_require_login": s.Bool("download_require_login"),
 			"register_enabled":       s.Bool("register_enabled"),
 			"admin_address_visible":  s.Bool("show_admin_addr"),
-			"expiration_modes":       s.Get("expire_style"),
+			"expiration_modes":       s.EffectiveExpireStyles(),
 		},
 		"limits": map[string]any{
-			"upload_size":           s.Int64("upload_size"),
-			"allowed_file_types":    s.Get("allowed_file_types"),
-			"max_save_seconds":      s.Int64("max_save_seconds"),
-			"upload_window_minutes": s.Int64("upload_minute"),
-			"upload_window_count":   s.Int64("upload_count"),
+			"upload_size":            s.Int64("upload_size"),
+			"allowed_file_types":     s.Get("allowed_file_types"),
+			"max_save_seconds":       s.MaxSaveSeconds(),
+			"max_downloads":          s.MaxExpireCount(),
+			"default_download_limit": s.DefaultDownloadLimit(),
+			"default_expire_style":   s.DefaultExpireStyle(),
+			"default_expire_value":   s.DefaultExpireValue(),
+			"file_renew_days":        s.FileRenewDays(),
+			"upload_window_minutes":  s.Int64("upload_minute"),
+			"upload_window_count":    s.Int64("upload_count"),
 		},
+	}
+}
+
+// ToStringSlice converts generic JSON values into a trimmed string slice.
+func ToStringSlice(v any) []string {
+	switch t := v.(type) {
+	case []string:
+		out := make([]string, 0, len(t))
+		for _, item := range t {
+			if s := strings.TrimSpace(item); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []any:
+		out := make([]string, 0, len(t))
+		for _, item := range t {
+			if s := strings.TrimSpace(fmt.Sprint(item)); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case string:
+		out := []string{}
+		for _, item := range strings.Split(t, ",") {
+			if s := strings.TrimSpace(item); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
 	}
 }

@@ -47,7 +47,7 @@ docker run -d --restart unless-stopped \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
   --name qingyu-share \
-  ghcr.io/qingyu-org/share:2.12.0 # x-release-please-version
+  ghcr.io/qingyu-org/share:2.13.0 # x-release-please-version
 ```
 
 Open `http://localhost:12345` to run the first-time setup. Pin a version in production; `latest` tracks the newest stable release.
@@ -66,7 +66,7 @@ Qingyu Share ships with **no default account or password**. On first start:
 2. Set the site name, admin account name (defaults to `admin`), and an admin password (at least 8 characters)
 3. After setup you are redirected to the login page and can sign in with that admin account
 
-- **Unified console**: `/console/`, shared by admins and regular users; admins switch between **Admin** and **User** in the top-left corner
+- **Unified console**: `/console/`, shared by admins and regular users; admins switch between **Personal Space** and **Admin Console** from the top-left workspace switch, with each side remembering its last page
 - **Public site login**: the login page at `/` also accepts username/email + password, so regular users can sign in for upload and other account features
 - **Regular users**: create them under **Users** in the admin console, or enable registration
 - **Forgot the admin password**: stop the service and run `./qingyu-share reset-admin-password` on a host with access to the data directory, then enter the new password interactively. The reset rotates the session secret and keeps accounts, shares, and configuration. With Docker:
@@ -123,14 +123,15 @@ go build -o qingyu-share ./cmd/qingyu-share
 
 - Files and text in one flow, with drag-and-drop, paste, batch, chunked upload, and resume
 - Always-available proxy downloads and presigned direct uploads; `HEAD` probes do not consume retrieval counts or quotas
-- Expire by time, retrieval count, or `forever`, with automatic cleanup
+- Expire by time or finite retrieval count (no `forever` or huge count), with automatic cleanup
 - Duplicate files reuse an existing stored object while each share keeps its own code, name, and expiry policy
 
 ### Accounts and administration
 
 - Username / email + password login, email verification codes, OAuth2 login and account binding
-- User center: daily / lifetime traffic and counts, per-user quotas, held files, expiry, self-renewal, and personal upload/download records
-- Admin console: users and quotas, all files, local file sharing, audit logs, auth and site settings, OAuth providers, and the ip2region database
+- Personal space (for both users and admins): uploads, downloads, held files, and activity records scoped to the signed-in account; daily / lifetime usage, per-user quotas, expiry, password-verified file renewal with window, cooldown and holding caps, and password-verified account renewal with cooldown and hard caps
+- Admin console: users and quotas, all files with responsibility labels and owner search, local file sharing, audit logs, auth and site settings, OAuth providers, the ip2region database, and the IP blacklist
+- Admin-configurable defaults: expiry mode / value, file-renewal days, unfinished upload retention, rate limits, cookie lifetimes, renewal window, and automatic IP ban thresholds
 - Admins can toggle guest uploads, login-required downloads, and registration; works smoothly from a single admin to a multi-user deployment
 - Every admin endpoint requires an admin identity, and user endpoints are isolated by the authenticated identity to prevent horizontal and vertical privilege escalation
 

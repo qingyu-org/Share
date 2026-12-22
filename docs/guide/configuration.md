@@ -6,11 +6,11 @@ FileCodeBox 提供了丰富的配置选项。请优先通过管理面板修改�
 
 FileCodeBox 支持两种配置方式：
 
-1. **控制台配置**（推荐）：访问 `/console/`，在「认证与站点」「系统与 IP 库」中修改配置
+1. **控制台配置**（推荐）：访问 `/console/`，在管理后台「认证与站点」「系统与 IP 库」中修改配置
 2. **数据库配置**：配置存储在 `data/filecodebox.db` 数据库中
 
 ::: tip 提示
-首次启动时，系统会使用 `core/settings.py` 中的默认配置。修改后的配置会保存到数据库中。
+首次启动时使用内置默认配置。修改后的配置会保存到数据库，并立即应用到新请求。
 :::
 
 ## 基础设置
@@ -67,15 +67,22 @@ FileCodeBox 支持两种配置方式：
 
 | 配置项 | 类型 | 默认值 | 说明 |
 |--------|------|--------|------|
-| `expire_style` | list | `["day","hour","minute","forever","count"]` | 可选的过期方式 |
-| `max_save_seconds` | int | `0` | 文件最大保存时间（秒），0 表示不限制 |
+| `expire_style` | list | `["day","hour","minute","count"]` | 可选的过期方式 |
+| `default_expire_style` | string | `"day"` | 创建分享时默认选中的过期方式，必须属于 `expire_style` |
+| `default_expire_value` | int | `1` | 创建分享时默认填入的有效期数值（1-100，仍受上限夹紧） |
+| `max_save_seconds` | int | `604800` | 分享最大保存时间（秒），范围 1 小时到 30 天 |
+| `max_expire_count` | int | `100` | 次数式分享的取件次数硬上限（1-100） |
+| `default_download_limit` | int | `20` | 限时分享默认允许的最大取件次数（1-100） |
+| `file_renew_days` | int | `7` | 用户续期自己分享时默认填入的天数（1-365，并受 `max_save_seconds` 限制） |
+| `chunk_expire_hours` | int | `24` | 预签名与未完成分片上传会话保留小时数（1-168） |
 
 过期方式说明：
 - `day` - 按天过期
 - `hour` - 按小时过期
 - `minute` - 按分钟过期
-- `forever` - 永不过期
-- `count` - 按下载次数过期
+- `count` - 按取件次数过期
+
+已移除 `forever`，所有新分享都有有限的到期时间与取件次数。
 
 ## 主题设置
 
@@ -117,7 +124,7 @@ FileCodeBox 支持两种配置方式：
 |--------|------|--------|------|
 | `admin_token` | string | 初始化页面设置 | 管理员登录密码（哈希存储） |
 | `show_admin_addr` | int | `0` | 是否在首页显示管理入口（1=显示，0=隐藏） |
-| `admin_session_expire` | int | `2592000` | 管理会话有效期（秒），默认 30 天 |
+| `admin_session_expire` | int | `86400` | 管理员会话有效期（秒），1-7 个整天，默认 1 天；Cookie 绝对过期且不随访问续期 |
 
 ::: danger 安全警告
 未初始化时会自动显示初始化页面。生产环境请在服务对外开放前完成初始化。
@@ -133,7 +140,7 @@ FileCodeBox 支持两种配置方式：
 | `error_count` | int | `10` | 在时间窗口内允许的最大错误次数 |
 | `trusted_proxies` | list | `[]` | 可信反向代理 IP；用于安全解析客户端地址 |
 
-此设置用于防止暴力破解提取码。
+此外还可在控制台配置 `login_count` / `login_minute`、`upload_count` / `upload_minute`，以及 IP 自动拉黑阈值 `ip_blacklist_enabled`、`ip_blacklist_threshold`、`ip_blacklist_window_minutes`、`ip_blacklist_duration_minutes`。
 
 ## 存储设置
 
@@ -166,7 +173,7 @@ FileCodeBox 支持两种配置方式：
     "upload_size": 52428800,        # 50MB
     "upload_minute": 5,             # 5分钟
     "upload_count": 20,             # 最多20次
-    "expire_style": ["day", "hour", "forever"],
+    "expire_style": ["day", "hour", "count"],
     "show_admin_addr": 1
 }
 ```
@@ -200,7 +207,7 @@ FileCodeBox 支持两种配置方式：
     "enable_chunk": 1,              # 启用分片上传
     "upload_minute": 10,            # 10分钟
     "upload_count": 100,            # 最多100次
-    "expire_style": ["day", "forever"],
+    "expire_style": ["day", "hour", "count"],
     "file_storage": "s3",          # 使用S3存储
     "show_admin_addr": 1
 }

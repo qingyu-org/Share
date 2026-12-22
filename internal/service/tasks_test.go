@@ -48,7 +48,7 @@ func insertStoredFileCode(t *testing.T, app *App, code, filePath, uuid string, e
 	t.Helper()
 	_, err := app.Store.DB.Exec(`INSERT INTO filecodes
 		(code, prefix, suffix, uuid_file_name, file_path, size, expired_at, expired_count, used_count, created_at)
-		VALUES (?, 'p', '.bin', ?, ?, ?, ?, -1, 0, ?)`,
+		VALUES (?, 'p', '.bin', ?, ?, ?, ?, 10, 0, ?)`,
 		code, uuid, filePath, int64(10), repo.FormatDB(expiredAt), repo.FormatDB(repo.Now()))
 	if err != nil {
 		t.Fatalf("insert filecode %s: %v", code, err)

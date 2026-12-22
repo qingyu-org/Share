@@ -169,6 +169,19 @@ func (s *Store) RecentUserLogs(userID int64, kind string, limit int) ([]*AccessL
 	return out, rows.Err()
 }
 
+func (s *Store) HasRecentFileRenewal(userID int64, fileCode string, since time.Time) (bool, error) {
+	var id int64
+	err := s.DB.QueryRow(`SELECT id FROM access_logs WHERE kind = 'file_renew' AND user_id = ? AND file_code = ? AND status = 'ok' AND created_at >= ? LIMIT 1`,
+		userID, fileCode, FormatDB(since)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (s *Store) RecentLogs(limit int) ([]*AccessLog, error) {
 	rows, err := s.DB.Query(`SELECT `+logColumns+` FROM access_logs ORDER BY created_at DESC LIMIT ?`, limit)
 	if err != nil {

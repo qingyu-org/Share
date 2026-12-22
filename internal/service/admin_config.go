@@ -27,10 +27,15 @@ var configIntFields = map[string]bool{
 	"max_user_valid_days": true, "default_daily_upload_bytes": true, "default_daily_download_bytes": true,
 	"default_daily_upload_count": true, "default_daily_download_count": true,
 	"default_download_bytes_limit": true, "default_storage_bytes_limit": true,
-	"max_expire_count": true, "log_retention_days": true, "smtp_enabled": true, "smtp_port": true,
+	"max_expire_count": true, "default_download_limit": true, "default_expire_value": true,
+	"file_renew_days": true, "chunk_expire_hours": true, "log_retention_days": true,
+	"smtp_enabled": true, "smtp_port": true,
 	"smtp_use_tls": true, "smtp_use_ssl": true, "email_code_ttl_seconds": true,
 	"email_code_cooldown_seconds": true, "email_code_daily_limit": true,
 	"ip2region_enabled": true, "ip2region_auto_download": true,
+	"renew_window_days": true, "renew_cooldown_hours": true,
+	"ip_blacklist_enabled": true, "ip_blacklist_threshold": true,
+	"ip_blacklist_window_minutes": true, "ip_blacklist_duration_minutes": true,
 }
 
 var configFloatFields = map[string]bool{"opacity": true}
@@ -119,9 +124,33 @@ func (a *App) UpdateAdminConfig(ctx context.Context, data map[string]any) error 
 	}
 	sessionExpire, ok := config.IntValue(next["admin_session_expire"])
 	if !ok || sessionExpire < config.AdminSessionExpireMin || sessionExpire > config.AdminSessionExpireMax || sessionExpire%config.AdminSessionExpireMin != 0 {
-		return apperr.BadRequest("admin_session_expire 必须是 1 到 365 个整天")
+		return apperr.BadRequest("admin_session_expire 必须是 1 到 7 个整天")
 	}
 	next["admin_session_expire"] = sessionExpire
+	if v, ok := next["expire_style"]; ok {
+		list := config.ToStringSlice(v)
+		allowed := map[string]bool{"day": true, "hour": true, "minute": true, "count": true}
+		if len(list) == 0 {
+			return apperr.BadRequest("至少需要保留一种过期方式")
+		}
+		for _, item := range list {
+			if item == "forever" {
+				return apperr.BadRequest("已禁用永久分享，请移除 forever")
+			}
+			if !allowed[item] {
+				return apperr.BadRequest("存在无效的过期方式")
+			}
+		}
+		next["expire_style"] = list
+	}
+	allowedDefaultStyles := config.ToStringSlice(next["expire_style"])
+	if _, explicit := updateData["default_expire_style"]; explicit {
+		style := strings.TrimSpace(fmt.Sprint(next["default_expire_style"]))
+		if !containsString(allowedDefaultStyles, style) {
+			return apperr.BadRequest("默认过期方式必须属于已启用的过期方式")
+		}
+		next["default_expire_style"] = style
+	}
 	if _, changed := updateData["public_url"]; changed {
 		normalized, err := config.NormalizePublicURL(fmt.Sprint(next["public_url"]))
 		if err != nil {
@@ -136,8 +165,62 @@ func (a *App) UpdateAdminConfig(ctx context.Context, data map[string]any) error 
 	if intAt("storage_limit") < 0 {
 		return apperr.BadRequest("storage_limit 不能小于 0")
 	}
-	if intAt("max_expire_count") < 1 {
-		return apperr.BadRequest("max_expire_count 必须大于 0")
+	if n := intAt("max_expire_count"); n < 1 || n > config.MaxShareDownloads {
+		return apperr.BadRequest(fmt.Sprintf("max_expire_count 必须在 1-%d 之间", config.MaxShareDownloads))
+	}
+	if n := intAt("default_download_limit"); n < 1 || n > config.MaxShareDownloads {
+		return apperr.BadRequest(fmt.Sprintf("default_download_limit 必须在 1-%d 之间", config.MaxShareDownloads))
+	}
+	if n := intAt("max_save_seconds"); n < 3600 || n > config.MaxSaveSecondsHard {
+		return apperr.BadRequest(fmt.Sprintf("max_save_seconds 必须在 1 小时到 %d 天之间", config.MaxSaveSecondsHard/86400))
+	}
+	if n := intAt("default_expire_value"); n < 1 || n > config.DefaultExpireValueMax {
+		return apperr.BadRequest(fmt.Sprintf("default_expire_value 必须在 1-%d 之间", config.DefaultExpireValueMax))
+	}
+	if n := intAt("file_renew_days"); n < 1 || n > config.FileRenewDaysMax {
+		return apperr.BadRequest(fmt.Sprintf("file_renew_days 必须在 1-%d 之间", config.FileRenewDaysMax))
+	}
+	if n := intAt("chunk_expire_hours"); n < 1 || n > config.ChunkExpireHoursMax {
+		return apperr.BadRequest(fmt.Sprintf("chunk_expire_hours 必须在 1-%d 之间", config.ChunkExpireHoursMax))
+	}
+	for _, key := range []string{"error_count", "error_minute", "login_count", "login_minute", "upload_count", "upload_minute"} {
+		max := int64(config.RateLimitWindowMax)
+		if strings.HasSuffix(key, "_count") {
+			max = config.RateLimitCountMax
+		}
+		if n := intAt(key); n < 1 || n > max {
+			return apperr.BadRequest(fmt.Sprintf("%s 必须在 1-%d 之间", key, max))
+		}
+	}
+	if n := intAt("max_user_valid_days"); n < 1 || n > config.MaxUserValidDaysHard {
+		return apperr.BadRequest(fmt.Sprintf("max_user_valid_days 必须在 1-%d 之间", config.MaxUserValidDaysHard))
+	}
+	if n := intAt("default_user_valid_days"); n < 1 || n > config.MaxUserValidDaysHard {
+		return apperr.BadRequest(fmt.Sprintf("default_user_valid_days 必须在 1-%d 之间", config.MaxUserValidDaysHard))
+	}
+	if intAt("default_user_valid_days") > intAt("max_user_valid_days") {
+		return apperr.BadRequest("新用户默认有效期不能超过用户最大有效期")
+	}
+	if err := normalizeDefaultExpireInConfig(next); err != nil {
+		return err
+	}
+	if n := intAt("user_session_expire_days"); n < 1 || n > config.UserSessionExpireMaxDays {
+		return apperr.BadRequest(fmt.Sprintf("user_session_expire_days 必须在 1-%d 之间", config.UserSessionExpireMaxDays))
+	}
+	if n := intAt("renew_window_days"); n < 1 || n > config.RenewWindowDaysMax {
+		return apperr.BadRequest(fmt.Sprintf("renew_window_days 必须在 1-%d 之间", config.RenewWindowDaysMax))
+	}
+	if n := intAt("renew_cooldown_hours"); n < 0 || n > config.RenewCooldownHoursMax {
+		return apperr.BadRequest(fmt.Sprintf("renew_cooldown_hours 必须在 0-%d 之间", config.RenewCooldownHoursMax))
+	}
+	if n := intAt("ip_blacklist_threshold"); n < 3 || n > 100 {
+		return apperr.BadRequest("ip_blacklist_threshold 必须在 3-100 之间")
+	}
+	if n := intAt("ip_blacklist_window_minutes"); n < 1 || n > 1440 {
+		return apperr.BadRequest("ip_blacklist_window_minutes 必须在 1-1440 之间")
+	}
+	if n := intAt("ip_blacklist_duration_minutes"); n < 1 || n > 10080 {
+		return apperr.BadRequest("ip_blacklist_duration_minutes 必须在 1-10080 之间")
 	}
 	for _, key := range []string{"max_chunk_count", "max_chunk_size", "max_concurrent_chunk_uploads", "mcp_max_body_size", "default_download_bytes_limit", "default_storage_bytes_limit"} {
 		if intAt(key) < 0 {
@@ -216,32 +299,45 @@ var authSettingKeys = []string{
 	"storage_limit", "allowed_file_types", "expire_style", "enable_chunk", "register_enabled",
 	"password_login_enabled", "email_login_enabled", "email_code_login_enabled",
 	"email_register_verify", "oauth_login_enabled", "oauth_register_enabled", "oauth_auto_link_email",
-	"download_require_login", "open_upload", "user_session_expire_days", "password_min_length",
+	"download_require_login", "open_upload", "user_session_expire_days", "admin_session_expire", "password_min_length",
 	"default_user_valid_days", "self_renew_enabled", "renew_days", "max_user_valid_days",
 	"default_daily_upload_bytes", "default_daily_download_bytes", "default_daily_upload_count",
 	"default_daily_download_count", "default_download_bytes_limit", "default_storage_bytes_limit",
-	"max_expire_count", "log_retention_days", "smtp_enabled", "smtp_host", "smtp_port",
+	"max_expire_count", "default_download_limit", "default_expire_style", "default_expire_value",
+	"file_renew_days", "max_save_seconds", "chunk_expire_hours", "log_retention_days",
+	"error_count", "error_minute", "login_count", "login_minute", "upload_count", "upload_minute",
+	"smtp_enabled", "smtp_host", "smtp_port",
 	"smtp_username", "smtp_password", "smtp_from", "smtp_from_name", "smtp_use_tls",
 	"smtp_use_ssl", "email_code_ttl_seconds", "email_code_cooldown_seconds",
 	"email_code_daily_limit", "ip2region_enabled", "ip2region_auto_download",
 	"ip2region_xdb_path", "ip2region_download_url",
+	"renew_window_days", "renew_cooldown_hours",
+	"ip_blacklist_enabled", "ip_blacklist_threshold",
+	"ip_blacklist_window_minutes", "ip_blacklist_duration_minutes",
 }
 
 var authIntKeys = map[string]bool{
 	"register_enabled": true, "password_login_enabled": true, "email_login_enabled": true,
 	"email_code_login_enabled": true, "email_register_verify": true, "oauth_login_enabled": true,
 	"oauth_register_enabled": true, "oauth_auto_link_email": true, "download_require_login": true,
-	"open_upload": true, "user_session_expire_days": true, "password_min_length": true,
+	"open_upload": true, "user_session_expire_days": true, "admin_session_expire": true, "password_min_length": true,
 	"default_user_valid_days": true, "self_renew_enabled": true, "renew_days": true,
 	"max_user_valid_days": true, "default_daily_upload_bytes": true, "default_daily_download_bytes": true,
 	"default_daily_upload_count": true, "default_daily_download_count": true,
 	"default_download_bytes_limit": true, "default_storage_bytes_limit": true,
-	"max_expire_count": true, "upload_size": true, "max_chunk_count": true, "max_chunk_size": true,
+	"max_expire_count": true, "default_download_limit": true, "default_expire_value": true,
+	"file_renew_days": true, "max_save_seconds": true, "chunk_expire_hours": true,
+	"error_count": true, "error_minute": true, "login_count": true, "login_minute": true,
+	"upload_count": true, "upload_minute": true,
+	"upload_size": true, "max_chunk_count": true, "max_chunk_size": true,
 	"max_concurrent_chunk_uploads": true, "mcp_max_body_size": true, "storage_limit": true,
 	"enable_chunk": true, "log_retention_days": true, "smtp_enabled": true, "smtp_port": true,
 	"smtp_use_tls": true, "smtp_use_ssl": true, "email_code_ttl_seconds": true,
 	"email_code_cooldown_seconds": true, "email_code_daily_limit": true,
 	"ip2region_enabled": true, "ip2region_auto_download": true,
+	"renew_window_days": true, "renew_cooldown_hours": true,
+	"ip_blacklist_enabled": true, "ip_blacklist_threshold": true,
+	"ip_blacklist_window_minutes": true, "ip_blacklist_duration_minutes": true,
 }
 
 var authSettingKeySet = func() map[string]bool {
@@ -267,6 +363,21 @@ func (a *App) GetAuthSettings() map[string]any {
 		"oauth_ready":        oauthReady,
 		"oauth_callback_url": "/auth/oauth/callback",
 	}
+}
+
+func normalizeDefaultExpireInConfig(values map[string]any) error {
+	allowed := config.ToStringSlice(values["expire_style"])
+	maxSave, _ := config.IntValue(values["max_save_seconds"])
+	maxCount, _ := config.IntValue(values["max_expire_count"])
+	requestedValue, _ := config.IntValue(values["default_expire_value"])
+	requestedStyle := strings.TrimSpace(fmt.Sprint(values["default_expire_style"]))
+	style, value, ok := config.NormalizeDefaultExpire(allowed, maxSave, maxCount, requestedStyle, requestedValue)
+	if !ok {
+		return apperr.BadRequest("至少保留一种与最长保存时间匹配的过期方式")
+	}
+	values["default_expire_style"] = style
+	values["default_expire_value"] = value
+	return nil
 }
 
 func coerceAuthSettings(values map[string]any) (map[string]any, error) {
@@ -332,12 +443,23 @@ func coerceAuthSettings(values map[string]any) (map[string]any, error) {
 		if len(items) == 0 {
 			return nil, apperr.BadRequest("至少需要保留一种过期方式")
 		}
-		valid := map[string]bool{"day": true, "hour": true, "minute": true, "forever": true, "count": true}
+		valid := map[string]bool{"day": true, "hour": true, "minute": true, "count": true}
 		for _, item := range items {
+			if item == "forever" {
+				return nil, apperr.BadRequest("已禁用永久分享，请移除 forever")
+			}
 			if !valid[item] {
 				return nil, apperr.BadRequest("存在无效的过期方式")
 			}
 		}
+	}
+	if v, ok := next["default_expire_style"]; ok {
+		style := strings.TrimSpace(fmt.Sprint(v))
+		valid := map[string]bool{"day": true, "hour": true, "minute": true, "count": true}
+		if !valid[style] {
+			return nil, apperr.BadRequest("default_expire_style 必须是有效的过期方式")
+		}
+		next["default_expire_style"] = style
 	}
 	if v, ok := next["allowed_file_types"]; ok && len(v.([]string)) == 0 {
 		next["allowed_file_types"] = []string{"*"}
@@ -346,12 +468,25 @@ func coerceAuthSettings(values map[string]any) (map[string]any, error) {
 		return nil, apperr.BadRequest("单文件大小上限必须大于 0")
 	}
 	checks := map[string][2]int64{
-		"password_min_length": {6, 64}, "user_session_expire_days": {1, 365},
-		"default_user_valid_days": {0, 3650}, "renew_days": {1, 3650}, "max_user_valid_days": {0, 3650},
+		"password_min_length": {6, 64}, "user_session_expire_days": {1, config.UserSessionExpireMaxDays},
+		"admin_session_expire":    {config.AdminSessionExpireMin, config.AdminSessionExpireMax},
+		"default_user_valid_days": {1, config.MaxUserValidDaysHard}, "renew_days": {1, config.MaxUserValidDaysHard},
+		"max_user_valid_days": {1, config.MaxUserValidDaysHard},
+		"renew_window_days":   {1, config.RenewWindowDaysMax}, "renew_cooldown_hours": {0, config.RenewCooldownHoursMax},
 		"log_retention_days": {1, 365}, "smtp_port": {1, 65535}, "email_code_ttl_seconds": {60, 3600},
 		"email_code_cooldown_seconds": {0, 3600}, "email_code_daily_limit": {1, 1000},
-		"max_expire_count": {1, 100000}, "max_chunk_count": {0, 100000},
-		"max_chunk_size": {0, 1024 * 1024 * 1024}, "max_concurrent_chunk_uploads": {0, 256},
+		"max_expire_count": {1, config.MaxShareDownloads}, "default_download_limit": {1, config.MaxShareDownloads},
+		"default_expire_value": {1, config.DefaultExpireValueMax},
+		"file_renew_days":      {1, config.FileRenewDaysMax},
+		"chunk_expire_hours":   {1, config.ChunkExpireHoursMax},
+		"error_count":          {1, config.RateLimitCountMax}, "error_minute": {1, config.RateLimitWindowMax},
+		"login_count": {1, config.RateLimitCountMax}, "login_minute": {1, config.RateLimitWindowMax},
+		"upload_count": {1, config.RateLimitCountMax}, "upload_minute": {1, config.RateLimitWindowMax},
+		"max_save_seconds":       {3600, config.MaxSaveSecondsHard},
+		"ip_blacklist_threshold": {3, 100}, "ip_blacklist_window_minutes": {1, 1440},
+		"ip_blacklist_duration_minutes": {1, 10080},
+		"max_chunk_count":               {0, 100000},
+		"max_chunk_size":                {0, 1024 * 1024 * 1024}, "max_concurrent_chunk_uploads": {0, 256},
 		"mcp_max_body_size": {0, 64 * 1024 * 1024},
 	}
 	for key, bounds := range checks {
@@ -360,6 +495,11 @@ func coerceAuthSettings(values map[string]any) (map[string]any, error) {
 			if n < bounds[0] || n > bounds[1] {
 				return nil, apperr.BadRequest(fmt.Sprintf("%s 必须在 %d-%d 之间", key, bounds[0], bounds[1]))
 			}
+		}
+	}
+	if v, ok := next["admin_session_expire"]; ok {
+		if n := v.(int64); n%config.AdminSessionExpireMin != 0 {
+			return nil, apperr.BadRequest("admin_session_expire 必须是整天")
 		}
 	}
 	for _, key := range []string{"default_daily_upload_bytes", "default_daily_download_bytes", "default_daily_upload_count", "default_daily_download_count", "default_download_bytes_limit", "default_storage_bytes_limit"} {
@@ -386,6 +526,14 @@ func (a *App) UpdateAuthSettings(ctx context.Context, values map[string]any) err
 	}
 	for k, v := range nextValues {
 		merged[k] = v
+	}
+	if err := normalizeDefaultExpireInConfig(merged); err != nil {
+		return err
+	}
+	defaultUserDays, _ := config.IntValue(merged["default_user_valid_days"])
+	maxUserDays, _ := config.IntValue(merged["max_user_valid_days"])
+	if defaultUserDays > maxUserDays {
+		return apperr.BadRequest("新用户默认有效期不能超过用户最大有效期")
 	}
 	smtpReady := config.BoolValue(merged["smtp_enabled"]) && strings.TrimSpace(fmt.Sprint(merged["smtp_host"])) != "" && strings.TrimSpace(fmt.Sprint(merged["smtp_from"])) != ""
 	if smtpReady && config.BoolValue(merged["smtp_use_tls"]) && config.BoolValue(merged["smtp_use_ssl"]) {

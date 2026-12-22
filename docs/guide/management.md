@@ -3,7 +3,7 @@
 FileCodeBox 提供了功能完善的管理面板，让管理员可以方便地管理文件、查看系统状态和修改配置。本文档介绍管理面板的各项功能和使用方法。
 
 ::: tip 新版统一控制台
-推荐使用 `/console/`：管理员与普通用户共用一套界面，管理员可在左上角切换「管理 / 用户」。新版控制台包含用户管理、配额、访问日志、认证设置、OAuth2 服务商与 ip2region 管理，详见 [账户与权限](/guide/account)。
+推荐使用 `/console/`：管理员与普通用户共用一套界面，管理员可在左上角「工作区切换」中往返「个人空间 / 管理后台」。新版控制台包含用户管理、配额、访问日志、认证设置、OAuth2 服务商与 ip2region 管理，详见 [账户与权限](/guide/account)。
 :::
 
 ## 访问管理面板
@@ -19,7 +19,7 @@ FileCodeBox 提供了功能完善的管理面板，让管理员可以方便地�
 1. 首次访问站点时，按初始化页面设置管理员密码
 2. 在浏览器中访问 `http://your-domain.com/console/`
 3. 账号用初始化时设置的（默认 `admin`），密码为初始化时设置的密码
-4. 登录后可在左上角切换「管理 / 用户」
+4. 登录后可在左上角「工作区切换」中往返「个人空间 / 管理后台」
 
 旧版入口 `/#/admin` 仍然可用，但新功能只在 `/console/` 中提供。
 
@@ -213,7 +213,7 @@ GET /admin/local/lists?path=movies
 | 参数 | 说明 |
 |------|------|
 | `filename` | 相对 `data/local` 的路径，如 `movies/a.mp4` |
-| `expire_style` | 过期方式（day/hour/minute/forever/count） |
+| `expire_style` | 过期方式（day/hour/minute/count） |
 | `expire_value` | 过期值（天数/小时数/分钟数/下载次数） |
 
 ## 系统设置

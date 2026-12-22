@@ -155,7 +155,7 @@ func (e *testEnv) setup() {
 		"admin_password":   testAdminPassword,
 		"confirm_password": testAdminPassword,
 		"site_name":        "Parity Site",
-		"expire_style":     []string{"day", "forever", "count"},
+		"expire_style":     []string{"day", "hour", "count"},
 		"open_upload":      true,
 	}
 	resp, out := e.jsonReq(http.MethodPost, "/setup", payload, map[string]string{"Accept": "application/json"})
@@ -235,7 +235,7 @@ func TestSetupGateAndCustomAdminUsername(t *testing.T) {
 		"admin_password":   testAdminPassword,
 		"confirm_password": testAdminPassword,
 		"site_name":        "custom-admin",
-		"expire_style":     []string{"day", "forever", "count"},
+		"expire_style":     []string{"day", "hour", "count"},
 	}
 	r, out := env.jsonReq(http.MethodPost, "/setup", payload, map[string]string{"Accept": "application/json"})
 	if r.StatusCode != 200 {
@@ -907,14 +907,27 @@ func TestAdminFileOperations(t *testing.T) {
 	if dm["policy"] == nil || dm["metadata"] == nil || dm["timeline"] == nil {
 		t.Fatalf("detail shape: %v", dm)
 	}
-	// Policy action.
+	// Permanent policy is forbidden.
 	actResp, _ := env.jsonReq(http.MethodPost, "/admin/file/policy-action", map[string]any{
 		"id": id, "action": "make_permanent",
 	}, auth)
-	if actResp.StatusCode != 200 {
-		t.Fatalf("policy action: %d", actResp.StatusCode)
+	if actResp.StatusCode != 400 {
+		t.Fatalf("make_permanent status = %d, want 400", actResp.StatusCode)
 	}
-	// Batch policy.
+	// Bounded time extension still works.
+	extResp, extOut := env.jsonReq(http.MethodPost, "/admin/file/policy-action", map[string]any{
+		"id": id, "action": "extend_24h",
+	}, auth)
+	if extResp.StatusCode != 200 || extOut["detail"].(map[string]any)["policy"] == nil {
+		t.Fatalf("extend policy: %d %v", extResp.StatusCode, extOut)
+	}
+	// Batch policy rejects near-infinite download limits.
+	tooMany, _ := env.jsonReq(http.MethodPost, "/admin/file/batch-policy-action", map[string]any{
+		"ids": []int64{id}, "action": "reset_download_limit", "download_limit": 9999,
+	}, auth)
+	if tooMany.StatusCode != 400 {
+		t.Fatalf("reset_download_limit 9999 status = %d, want 400", tooMany.StatusCode)
+	}
 	batchResp, _ := env.jsonReq(http.MethodPost, "/admin/file/batch-policy-action", map[string]any{
 		"ids": []int64{id}, "action": "reset_download_limit", "download_limit": 5,
 	}, auth)

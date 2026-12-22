@@ -163,6 +163,9 @@ func CreateToken(secret string, data map[string]any, expiresIn int64, now time.T
 		payload[k] = v
 	}
 	payload["exp"] = now.Unix() + expiresIn
+	if _, exists := payload["iat"]; !exists {
+		payload["iat"] = now.Unix()
+	}
 	header := b64url([]byte(`{"alg":"HS256","typ":"JWT"}`))
 	body, err := jsonMarshal(payload)
 	if err != nil {

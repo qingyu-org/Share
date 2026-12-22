@@ -31,13 +31,13 @@ func (s *Server) handlePresignInit(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	expireValue := int64(1)
+	expireValue := s.App.Cfg.DefaultExpireValue()
 	if v, ok, err := optionalInt64(data, "expire_value"); err != nil {
 		return err
 	} else if ok {
 		expireValue = v
 	}
-	expireStyle := stringField(data, "expire_style", "day")
+	expireStyle := stringField(data, "expire_style", s.App.Cfg.DefaultExpireStyle())
 	ip, err := s.checkLimit(r, "upload")
 	if err != nil {
 		return err

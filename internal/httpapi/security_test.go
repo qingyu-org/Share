@@ -108,6 +108,8 @@ func TestRegularUserCannotAccessAdminEndpointsOrOtherUsersFiles(t *testing.T) {
 		{http.MethodDelete, "/admin/local/delete", map[string]any{"filename": "x"}},
 		{http.MethodPost, "/admin/local/share", map[string]any{"filename": "x", "expire_value": 1, "expire_style": "day"}},
 		{http.MethodGet, "/admin/activities", nil},
+		{http.MethodGet, "/admin/ip-blacklist", nil},
+		{http.MethodPost, "/admin/ip-blacklist", map[string]any{"ip": "203.0.113.9"}},
 	}
 	for _, check := range adminChecks {
 		resp, out := env.jsonReq(check.method, check.path, check.body, bobAuth)

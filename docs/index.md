@@ -22,13 +22,13 @@ hero:
 features:
   - icon: 01
     title: 多用户与统一控制台
-    details: 管理员与普通用户共用一套界面，主站登录支持用户名 / 邮箱 + 密码
+    details: 个人空间与管理后台可随时切换；主站支持用户名 / 邮箱 + 密码，管理配置覆盖默认过期、续期、限流与黑名单
   - icon: 02
     title: 文件内容去重
     details: 相同文件通过 ref_cnt 复用存储对象，删除与过期只解除引用
   - icon: 03
     title: 灵活失效
-    details: 按时间或取件次数失效，也可以永久保留并自动清理
+    details: 按时间或有限取件次数失效，禁止永久分享，到期自动清理
   - icon: 04
     title: 数据自主
     details: 支持本地、S3、OneDrive、WebDAV 与 OpenDAL 多种存储后端
@@ -45,7 +45,7 @@ docker run -d --restart unless-stopped \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
   --name filecodebox \
-  ghcr.io/qingyu-org/share:2.12.0 # x-release-please-version
+  ghcr.io/qingyu-org/share:2.13.0 # x-release-please-version
 ```
 
 打开 `http://localhost:12345`，按引导完成首次初始化。

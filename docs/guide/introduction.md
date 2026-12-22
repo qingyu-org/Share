@@ -1,14 +1,13 @@
 <div align="center">
 
-<img src="/screenshots/retrieve.webp" alt="FileCodeBox" width="860" />
+<img src="/screenshots/retrieve.webp" alt="清羽分享" width="860" />
 
 <p><em>匿名口令分享文本和文件，像拿快递一样取文件</em></p>
 
-[![GitHub stars](https://img.shields.io/github/stars/vastsa/FileCodeBox)](https://github.com/vastsa/FileCodeBox/stargazers)
-[![GitHub forks](https://img.shields.io/github/forks/vastsa/FileCodeBox)](https://github.com/vastsa/FileCodeBox/network)
-[![GitHub issues](https://img.shields.io/github/issues/vastsa/FileCodeBox)](https://github.com/vastsa/FileCodeBox/issues)
-[![GitHub license](https://img.shields.io/github/license/vastsa/FileCodeBox)](https://github.com/vastsa/FileCodeBox/blob/master/LICENSE)
-[![QQ Group](https://img.shields.io/badge/QQ%20Group-739673698-blue.svg)](https://qm.qq.com/q/PemPzhdEIM)
+[![GitHub stars](https://img.shields.io/github/stars/qingyu-org/Share)](https://github.com/qingyu-org/Share/stargazers)
+[![GitHub forks](https://img.shields.io/github/forks/qingyu-org/Share)](https://github.com/qingyu-org/Share/network)
+[![GitHub issues](https://img.shields.io/github/issues/qingyu-org/Share)](https://github.com/qingyu-org/Share/issues)
+[![GitHub license](https://img.shields.io/github/license/qingyu-org/Share)](https://github.com/qingyu-org/Share/blob/master/LICENSE)
 [![Go Version](https://img.shields.io/badge/Go-1.26+-00ADD8.svg?logo=go)](https://go.dev)
 [![Vue Version](https://img.shields.io/badge/Vue.js-3.x-brightgreen.svg)](https://v3.vuejs.org)
 </div>
@@ -45,7 +44,7 @@
 
 ## 📝 项目简介
 
-FileCodeBox 是一个基于 Go + Vue3 开发的轻量级文件分享工具。它允许用户通过简单的方式分享文本和文件，接收者只需要一个提取码就可以取得文件，就像从快递柜取出快递一样简单。
+清羽分享 是一个基于 Go + Vue3 开发的轻量级文件分享工具。它允许用户通过简单的方式分享文本和文件，接收者只需要一个提取码就可以取得文件，就像从快递柜取出快递一样简单。
 
 ## 🎯 应用场景
 
@@ -156,7 +155,7 @@ docker run -d --restart unless-stopped \
   -e LOG_LEVEL=warning \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
-  --name filecodebox \
+  --name qingyu-share \
   ghcr.io/qingyu-org/share:latest
 ```
 
@@ -244,7 +243,7 @@ A: 在管理面板中选择存储引擎并配置相应参数
 ### Q: 如何备份数据？
 A: 备份 `data` 目录即可
 
-更多问题请访问 [Wiki](https://github.com/vastsa/FileCodeBox/wiki/常见问题)
+更多问题请访问 [Wiki](https://github.com/qingyu-org/Share/wiki/常见问题)
 
 ## 📊 项目统计
 
@@ -253,7 +252,7 @@ A: 备份 `data` 目录即可
 
 ![Repobeats](https://repobeats.axiom.co/api/embed/7a6c92f1d96ee57e6fb67f0df371528397b0c9ac.svg)
 
-[![Star History](https://api.star-history.com/svg?repos=vastsa/FileCodeBox&type=Date)](https://star-history.com/#vastsa/FileCodeBox&Date)
+[![Star History](https://api.star-history.com/svg?repos=qingyu-org/Share&type=Date)](https://star-history.com/#qingyu-org/Share&Date)
 </div>
 
 ## 📜 免责声明

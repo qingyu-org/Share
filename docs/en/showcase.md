@@ -1,6 +1,6 @@
 # Showcase
 
-Here are some excellent sites built with FileCodeBox. If you've deployed FileCodeBox, feel free to submit a PR to add your site here!
+Here are some excellent sites built with QingyuShare. If you've deployed QingyuShare, feel free to submit a PR to add your site here!
 
 ## Official Demo
 
@@ -8,7 +8,7 @@ Here are some excellent sites built with FileCodeBox. If you've deployed FileCod
 
 <div class="showcase-item">
 
-### 🌟 FileCodeBox Demo
+### 🌟 QingyuShare Demo
 
 - **URL**: [share.lanol.cn](https://share.lanol.cn)
 - **Description**: Official demo site with the latest features
@@ -21,10 +21,10 @@ Here are some excellent sites built with FileCodeBox. If you've deployed FileCod
 ## Community Sites
 
 ::: tip Submit Your Site
-If you've built your own file sharing service using FileCodeBox, you can submit it through:
+If you've built your own file sharing service using QingyuShare, you can submit it through:
 
-1. Submit a PR on [GitHub](https://github.com/vastsa/FileCodeBox) to edit this page
-2. Open an [Issue](https://github.com/vastsa/FileCodeBox/issues) with your site info
+1. Submit a PR on [GitHub](https://github.com/qingyu-org/Share) to edit this page
+2. Open an [Issue](https://github.com/qingyu-org/Share/issues) with your site info
 3. Join QQ Group 739673698 to contact the admin
 :::
 
@@ -74,7 +74,7 @@ To ensure quality, please make sure your site meets the following criteria:
 
 1. **Stable**: Your site should be stable and accessible
 2. **Legal**: Content must be legal and compliant
-3. **Attribution**: We recommend keeping FileCodeBox attribution
+3. **Attribution**: We recommend keeping QingyuShare attribution
 4. **HTTPS**: We recommend enabling HTTPS
 
 ## Submission Template

@@ -2,12 +2,12 @@
 layout: home
 
 hero:
-  name: "青羽分享"
+  name: "清羽分享"
   text: "像取快递一样取文件"
   tagline: 多用户、可去重、轻量安全的自托管文件与文本分享服务
   image:
     src: /logo_small.png
-    alt: 青羽分享
+    alt: 清羽分享
   actions:
     - theme: brand
       text: 快速开始
@@ -22,7 +22,7 @@ hero:
 features:
   - icon: 01
     title: 多用户与统一控制台
-    details: 个人空间与管理后台可随时切换；主站支持用户名 / 邮箱 + 密码，管理配置覆盖默认过期、续期、限流与黑名单
+    details: 管理界面与用户界面可随时切换；主站支持用户名 / 邮箱 + 密码，管理配置覆盖默认过期、续期、限流与黑名单
   - icon: 02
     title: 文件内容去重
     details: 相同文件通过 ref_cnt 复用存储对象，删除与过期只解除引用
@@ -44,7 +44,7 @@ docker run -d --restart unless-stopped \
   -e LOG_LEVEL=warning \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
-  --name filecodebox \
+  --name qingyu-share \
   ghcr.io/qingyu-org/share:2.13.0 # x-release-please-version
 ```
 
@@ -54,7 +54,7 @@ docker run -d --restart unless-stopped \
   <a class="doc-path" href="/guide/getting-started">
     <span>开始使用</span>
     <strong>部署、初始化与升级</strong>
-    <small>从一台空服务器开始运行青羽分享 →</small>
+    <small>从一台空服务器开始运行清羽分享 →</small>
   </a>
   <a class="doc-path" href="/guide/storage">
     <span>管理服务</span>
@@ -89,5 +89,5 @@ docker run -d --restart unless-stopped \
 </table>
 
 ::: warning 使用须知
-请仅将青羽分享用于合法的文件与文本分享。服务运营者应自行负责部署安全、数据合规和内容管理。
+请仅将清羽分享用于合法的文件与文本分享。服务运营者应自行负责部署安全、数据合规和内容管理。
 :::

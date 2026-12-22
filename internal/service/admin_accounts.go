@@ -77,6 +77,7 @@ func (a *App) ConsoleOverview() map[string]any {
 			"download_require_login": a.Cfg.Bool("download_require_login"),
 			"oauth_login_enabled":    a.Cfg.Bool("oauth_login_enabled"),
 			"smtp_configured":        a.SMTPConfigured(),
+			"smtp_verified":          a.SMTPVerified(),
 		},
 	}
 }
@@ -669,7 +670,7 @@ func (a *App) AdminForceLogout(id int64) error {
 	if user == nil {
 		return apperr.NotFound("用户不存在")
 	}
-	if _, err := a.Store.UpdateUserFields(id, map[string]any{"token_version": user.TokenVersion + 1}); err != nil {
+	if _, err := a.Store.IncrementUserTokenVersion(id); err != nil {
 		return err
 	}
 	a.WriteLog("admin_user_logout", LogInput{Detail: fmt.Sprintf("强制用户 %s 下线", user.Username)})
@@ -742,8 +743,14 @@ func (a *App) SMTPTest(ctx context.Context, email string) error {
 		return apperr.BadRequest("邮箱格式不正确")
 	}
 	subject := fmt.Sprintf("【%s】SMTP 测试邮件", a.Cfg.String("name"))
-	if err := a.SendEmail(ctx, email, subject, "这是一封来自 FileCodeBox 的 SMTP 测试邮件，收到即表示配置成功。", ""); err != nil {
+	// Snapshot the transport fingerprint before sending so a concurrent SMTP
+	// configuration change cannot cause an untested config to be marked verified.
+	testedSig := smtpSignatureFrom(a.Cfg.Get)
+	if err := a.SendEmail(ctx, email, subject, "这是一封来自清羽分享的 SMTP 测试邮件，收到即表示配置成功。", ""); err != nil {
 		return apperr.New(502, "发送失败："+err.Error())
+	}
+	if err := a.markSMTPVerifiedSig(ctx, testedSig); err != nil {
+		return apperr.New(409, err.Error())
 	}
 	return nil
 }

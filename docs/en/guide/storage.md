@@ -1,6 +1,6 @@
 # Storage Configuration
 
-FileCodeBox supports multiple storage backends. You can choose the appropriate storage method based on your needs. This document details the configuration methods for various storage backends.
+QingyuShare supports multiple storage backends. You can choose the appropriate storage method based on your needs. This document details the configuration methods for various storage backends.
 
 ## Storage Types Overview
 
@@ -64,7 +64,7 @@ Supports all S3-compatible object storage services, including AWS S3, Aliyun OSS
 file_storage=s3
 s3_access_key_id=AKIAIOSFODNN7EXAMPLE
 s3_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
-s3_bucket_name=my-filecodebox-bucket
+s3_bucket_name=my-qingyushare-bucket
 s3_endpoint_url=https://s3.amazonaws.com
 s3_region_name=us-east-1
 s3_signature_version=s3v4
@@ -101,7 +101,7 @@ Common regions:
 file_storage=s3
 s3_access_key_id=minioadmin
 s3_secret_access_key=minioadmin
-s3_bucket_name=filecodebox
+s3_bucket_name=qingyushare
 s3_endpoint_url=http://localhost:9000
 s3_region_name=us-east-1
 s3_signature_version=s3v4
@@ -175,7 +175,7 @@ Log in to [Azure Portal](https://portal.azure.com/#view/Microsoft_AAD_Registered
 #### 2. Register Application
 
 1. Click **+ New registration** in the top left
-2. Enter application name (e.g., FileCodeBox)
+2. Enter application name (e.g., QingyuShare)
 3. **Supported account types**: Select "Accounts in any organizational directory (Any Azure AD directory - Multitenant) and personal Microsoft accounts"
 4. **Redirect URI**: Select `Web`, enter `http://localhost`
 5. Click **Register**
@@ -243,7 +243,7 @@ file_storage=webdav
 webdav_url=https://your-nextcloud.com/remote.php/dav/files/username/
 webdav_username=your_username
 webdav_password=your_app_password
-webdav_root_path=FileCodeBox
+webdav_root_path=QingyuShare
 ```
 
 ::: tip Nextcloud App Password
@@ -260,7 +260,7 @@ file_storage=webdav
 webdav_url=https://dav.jianguoyun.com/dav/
 webdav_username=your_email@example.com
 webdav_password=your_app_password
-webdav_root_path=FileCodeBox
+webdav_root_path=QingyuShare
 ```
 
 ::: tip Nutstore App Password
@@ -292,7 +292,7 @@ The binding bundles native libraries for Linux amd64/arm64, Windows amd64/arm64,
 ```bash
 file_storage=opendal
 opendal_scheme=gcs
-opendal_gcs_root=/filecodebox
+opendal_gcs_root=/qingyushare
 opendal_gcs_bucket=your-bucket-name
 opendal_gcs_credential=base64_encoded_credential
 ```
@@ -302,7 +302,7 @@ opendal_gcs_credential=base64_encoded_credential
 ```bash
 file_storage=opendal
 opendal_scheme=azblob
-opendal_azblob_root=/filecodebox
+opendal_azblob_root=/qingyushare
 opendal_azblob_container=your-container
 opendal_azblob_account_name=your_account
 opendal_azblob_account_key=your_key

@@ -222,7 +222,7 @@ func (r *IPRegion) Download(ctx context.Context, customURL string) map[string]an
 			errs = append(errs, candidate+" -> "+err.Error())
 			continue
 		}
-		req.Header.Set("User-Agent", "FileCodeBox/ip2region")
+		req.Header.Set("User-Agent", "QingyuShare/ip2region")
 		client := r.http
 		if client == nil {
 			client = &http.Client{Timeout: 60 * time.Second}

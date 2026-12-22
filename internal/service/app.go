@@ -277,8 +277,10 @@ func (a *App) Startup(ctx context.Context) error {
 
 // InitializeSystem completes the first-run setup wizard.
 func (a *App) InitializeSystem(ctx context.Context, adminPassword, siteName string, setupOptions map[string]any, adminUsername string) error {
-	adminPassword = strings.TrimSpace(adminPassword)
-	if len(adminPassword) < 8 {
+	if containsPasswordWhitespace(adminPassword) {
+		return apperr.BadRequest("管理员密码不能包含空格或其他空白字符")
+	}
+	if len([]rune(adminPassword)) < 8 {
 		return apperr.BadRequest("管理员密码至少需要 8 位")
 	}
 	normalizedAdmin, err := config.NormalizeAdminUsername(adminUsername)

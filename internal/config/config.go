@@ -46,14 +46,14 @@ var DefaultConfig = map[string]any{
 	"file_storage":   "local",
 	"storage_path":   "",
 	"storage_limit":  0,
-	"name":           "清羽中转",
-	"description":    "qingyu share · 轻量、安全的文件与文本中转站",
+	"name":           "清羽分享",
+	"description":    "轻量、安全的文件与文本分享服务",
 	"site_icon":      "",
 	"public_url":     "",
 	"notify_title":   "系统通知",
-	"notify_content": `欢迎使用 FileCodeBox，本程序开源于 <a href="https://github.com/vastsa/FileCodeBox" target="_blank">Github</a> ，欢迎Star和Fork。`,
+	"notify_content": `欢迎使用清羽分享，本程序开源于 <a href="https://github.com/qingyu-org/Share" target="_blank" rel="noopener">GitHub</a>，欢迎 Star 和 Fork。`,
 	"page_explain":   "请勿上传或分享违法内容。根据《中华人民共和国网络安全法》、《中华人民共和国刑法》、《中华人民共和国治安管理处罚法》等相关规定。 传播或存储违法、违规内容，会受到相关处罚，严重者将承担刑事责任。本站坚决配合相关部门，确保网络内容的安全，和谐，打造绿色网络环境。",
-	"keywords":       "清羽中转站, 文件中转, 口令分享, 文件中转站, FileCodeBox",
+	"keywords":       "清羽分享, QingyuShare, 文件分享, 文件中转, 口令分享",
 
 	"s3_access_key_id":     "",
 	"s3_secret_access_key": "",
@@ -154,9 +154,10 @@ var DefaultConfig = map[string]any{
 	"smtp_username":               "",
 	"smtp_password":               "",
 	"smtp_from":                   "",
-	"smtp_from_name":              "FileCodeBox",
+	"smtp_from_name":              "清羽分享",
 	"smtp_use_tls":                1,
 	"smtp_use_ssl":                0,
+	"smtp_verified_sig":           "",
 	"email_code_ttl_seconds":      600,
 	"email_code_cooldown_seconds": 60,
 	"email_code_daily_limit":      10,
@@ -174,9 +175,10 @@ var DefaultConfig = map[string]any{
 
 // InternalConfigKeys are never exposed through the generic config API.
 var InternalConfigKeys = map[string]bool{
-	"jwt_secret":       true,
-	"admin_username":   true,
-	AuthPolicySavedKey: true,
+	"jwt_secret":        true,
+	"admin_username":    true,
+	"smtp_verified_sig": true,
+	AuthPolicySavedKey:  true,
 }
 
 // Settings is a concurrency-safe snapshot of defaults overlaid with the DB row.

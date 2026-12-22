@@ -1,6 +1,6 @@
 # 存储配置
 
-FileCodeBox 支持多种存储后端，您可以根据需求选择合适的存储方式。本文档将详细介绍各种存储后端的配置方法。
+清羽分享 支持多种存储后端，您可以根据需求选择合适的存储方式。本文档将详细介绍各种存储后端的配置方法。
 
 ## 存储类型概览
 
@@ -63,7 +63,7 @@ storage_path=
 file_storage=s3
 s3_access_key_id=AKIAIOSFODNN7EXAMPLE
 s3_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
-s3_bucket_name=my-filecodebox-bucket
+s3_bucket_name=my-qingyushare-bucket
 s3_endpoint_url=https://s3.amazonaws.com
 s3_region_name=us-east-1
 s3_signature_version=s3v4
@@ -100,7 +100,7 @@ S3 客户端已将请求和响应校验和设为 `when_required`，避免 OSS �
 file_storage=s3
 s3_access_key_id=minioadmin
 s3_secret_access_key=minioadmin
-s3_bucket_name=filecodebox
+s3_bucket_name=qingyushare
 s3_endpoint_url=http://localhost:9000
 s3_region_name=us-east-1
 s3_signature_version=s3v4
@@ -176,7 +176,7 @@ onedrive_root_path=filebox_storage
 #### 2. 注册应用
 
 1. 点击左上角的 **+ 新注册**
-2. 输入应用名称（如：FileCodeBox）
+2. 输入应用名称（如：清羽分享）
 3. **受支持的帐户类型**：选择"任何组织目录(任何 Azure AD 目录 - 多租户)中的帐户和个人 Microsoft 帐户"
 4. **重定向 URI**：选择 `Web`，输入 `http://localhost`
 5. 点击**注册**
@@ -243,7 +243,7 @@ file_storage=webdav
 webdav_url=https://your-nextcloud.com/remote.php/dav/files/username/
 webdav_username=your_username
 webdav_password=your_app_password
-webdav_root_path=FileCodeBox
+webdav_root_path=清羽分享
 ```
 
 ::: tip Nextcloud 应用密码
@@ -260,7 +260,7 @@ file_storage=webdav
 webdav_url=https://dav.jianguoyun.com/dav/
 webdav_username=your_email@example.com
 webdav_password=your_app_password
-webdav_root_path=FileCodeBox
+webdav_root_path=清羽分享
 ```
 
 ::: tip 坚果云应用密码
@@ -292,7 +292,7 @@ Go 后端通过官方 OpenDAL Go 绑定（Apache OpenDAL）接入，保留原有
 ```bash
 file_storage=opendal
 opendal_scheme=gcs
-opendal_gcs_root=/filecodebox
+opendal_gcs_root=/qingyushare
 opendal_gcs_bucket=your-bucket-name
 opendal_gcs_credential=base64_encoded_credential
 ```
@@ -302,7 +302,7 @@ opendal_gcs_credential=base64_encoded_credential
 ```bash
 file_storage=opendal
 opendal_scheme=azblob
-opendal_azblob_root=/filecodebox
+opendal_azblob_root=/qingyushare
 opendal_azblob_container=your-container
 opendal_azblob_account_name=your_account
 opendal_azblob_account_key=your_key

@@ -89,7 +89,7 @@ func (s *Server) mcpToolDefinitions() []map[string]any {
 	return []map[string]any{
 		{
 			"name":        "share_text",
-			"description": "将文本快速上传到 FileCodeBox 并创建分享链接。",
+			"description": "将文本快速上传到清羽分享并创建分享链接。",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -102,7 +102,7 @@ func (s *Server) mcpToolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "share_file",
-			"description": "将 Base64 编码的文件上传到 FileCodeBox 并创建分享链接。",
+			"description": "将 Base64 编码的文件上传到清羽分享并创建分享链接。",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -420,7 +420,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) error {
 		result = map[string]any{
 			"protocolVersion": mcpProtocolVersion,
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
-			"serverInfo":      map[string]any{"name": "filecodebox", "version": "1.0.0"},
+			"serverInfo":      map[string]any{"name": "qingyushare", "version": "1.0.0"},
 		}
 	case "ping":
 		result = map[string]any{}

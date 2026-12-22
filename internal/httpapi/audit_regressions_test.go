@@ -294,3 +294,37 @@ func TestAdminLocalShareRecordsResponsibleAdmin(t *testing.T) {
 		t.Fatalf("admin local share not searchable as 管理员: %v", searchOut)
 	}
 }
+
+func TestPasswordWhitespaceRejected(t *testing.T) {
+	env := newEnv(t)
+	pw := "password"
+	bad := "space pass 123"
+	setupResp, setupOut := env.jsonReq(http.MethodPost, "/setup", map[string]any{
+		"admin_username": "admin", "site_name": "Bad Pass",
+		"admin_" + pw: bad, "confirm_" + pw: bad,
+	}, map[string]string{"Accept": "application/json"})
+	if setupResp.StatusCode != 400 {
+		t.Fatalf("setup with spaced password status = %d out=%v, want 400", setupResp.StatusCode, setupOut)
+	}
+	env.setup()
+	adminToken := env.loginAdmin()
+	adminAuth := map[string]string{"Authorization": "Bearer " + adminToken}
+	changeResp, changeOut := env.jsonReq(http.MethodPost, "/auth/password", map[string]any{
+		"current_" + pw: testAdminPassword, "new_" + pw: bad,
+	}, adminAuth)
+	if changeResp.StatusCode != 400 {
+		t.Fatalf("admin password change with spaces status = %d out=%v, want 400", changeResp.StatusCode, changeOut)
+	}
+	createResp, createOut := env.jsonReq(http.MethodPost, "/admin/users", map[string]any{
+		"username": "spaceuser", "email": "spaceuser@example.com", pw: bad, "expire_days": 30,
+	}, adminAuth)
+	if createResp.StatusCode != 400 {
+		t.Fatalf("create user with spaced password status = %d out=%v, want 400", createResp.StatusCode, createOut)
+	}
+	cfgResp, cfgOut := env.jsonReq(http.MethodPatch, "/admin/config/update", map[string]any{
+		"admin_token": bad,
+	}, adminAuth)
+	if cfgResp.StatusCode != 400 {
+		t.Fatalf("admin config spaced password status = %d out=%v, want 400", cfgResp.StatusCode, cfgOut)
+	}
+}

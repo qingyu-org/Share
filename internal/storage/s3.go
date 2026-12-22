@@ -422,7 +422,7 @@ func (s *S3) DeleteFile(ctx context.Context, ref FileRef) error {
 }
 
 func (s *S3) GetFileURL(ctx context.Context, ref FileRef) (string, error) {
-	if ref.Prefix == "文本分享" {
+	if ref.Text != "" {
 		return ref.Text, nil
 	}
 	if s.proxy {

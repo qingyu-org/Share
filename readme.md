@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="./docs/public/logo_small.png" alt="清羽分享 · Qingyu Share" width="112" />
+<img src="./docs/public/logo_small.png" alt="清羽分享" width="112" />
 
-# 清羽分享 · Qingyu Share
+# 清羽分享
 
 ### 轻量、安全、可自托管的文件与文本中转站
 
@@ -17,7 +17,7 @@
 
 <br />
 
-<img src="./.github/images/readme/banner_zh.webp" alt="清羽分享 · Qingyu Share" width="100%" />
+<img src="./.github/images/readme/banner_zh.webp" alt="清羽分享" width="100%" />
 
 </div>
 
@@ -66,7 +66,7 @@ docker compose up -d
 2. 设置站点名称、管理员账号（默认 `admin`）与管理员密码（至少 8 位）
 3. 初始化完成后自动前往登录页，使用刚设置的管理员账号登录
 
-- **统一控制台**：`/console/`，管理员与普通用户共用；管理员可在左上角「工作区切换」中往返「个人空间 / 管理后台」，两边各自记住停留页面
+- **统一控制台**：`/console/`，管理员与普通用户共用；管理员可在左上角「管理 / 用户」切换按钮往返管理界面与用户界面，两边各自记住停留页面
 - **主站登录**：`/` 的登录页同样支持用户名 / 邮箱 + 密码，普通用户登录后即可使用上传等登录功能
 - **普通用户**：由管理员在「用户管理」中创建，或开启注册后自行注册
 - **忘记管理员密码**：停止服务后在拥有数据目录权限的主机执行 `./qingyu-share reset-admin-password`，按提示交互式输入新密码即可重置并轮换会话密钥，不会丢失账号、分享与配置；Docker 部署可执行：
@@ -80,7 +80,7 @@ docker compose run --rm --no-deps qingyu-share reset-admin-password
 
 ## 🐳 Docker 与部署
 
-- **多阶段构建**：Node 阶段拉取并编译 2023 / 2024 主题（含多用户登录补丁与清羽品牌图标）；Go 阶段编译单二进制；运行时基于 Debian slim，仅保留二进制、静态资源与 OpenDAL 原生库所需的 glibc。
+- **多阶段构建**：Node 阶段拉取并编译 2023 / 2024 主题（含多用户登录补丁与清羽分享品牌图标）；Go 阶段编译单二进制；运行时基于 Debian slim，仅保留二进制、静态资源与 OpenDAL 原生库所需的 glibc。
 - **数据目录**：`/app/data` 保存 `filecodebox.db`、上传文件、`ip2region.xdb` 等；升级时只替换镜像并保留数据卷。
 - **单进程运行**：请保持 `WORKERS=1`，进程内限流与配置写锁不跨进程共享。
 - **反向代理**：设置 `FORWARDED_ALLOW_IPS` 为代理网段，并在后台「认证与站点 → 站点公开地址」填写外部域名，确保日志归属地与 OAuth 回调地址正确。
@@ -115,7 +115,7 @@ go build -o qingyu-share ./cmd/qingyu-share
 - 初始化页：`http://127.0.0.1:12345/setup`
 - 控制台：`http://127.0.0.1:12345/console/`
 - 仓库不包含 `themes/` 构建产物，因此从源码运行时公开首页 `/` 需要先准备主题；`/console/` 控制台可直接使用
-- 需要完整主站时请使用 Docker（构建阶段自动编译主题），或将 [FileCodeBoxFronted](https://github.com/vastsa/FileCodeBoxFronted) 的构建产物放入 `themes/2024/`
+- 需要完整主站时请使用 Docker（构建阶段自动编译主题），或将 [清羽分享](https://github.com/qingyu-org/Share) 的构建产物放入 `themes/2024/`
 
 ## 🧩 核心能力
 
@@ -142,7 +142,7 @@ go build -o qingyu-share ./cmd/qingyu-share
 - **MCP**：支持 Streamable HTTP，提供 `share_text` 与 `share_file` 工具；默认无需 Token，也可要求管理员 Token
 - **审计与防护**：上传、下载、登录、续期、IP 拉黑等操作记录 IP、归属地、文件名称与大小，默认保留 30 天；重复失败自动临时拉黑对应 IP，可在后台维护黑名单
 
-## 📦 从旧版 FileCodeBox 迁移
+## 📦 从旧版 清羽分享 迁移
 
 - 直接使用原 `data/` 目录启动新镜像，SQLite 数据库会原地补齐历史迁移列、规范化旧配置键并保留账号、分享、日志和配置
 - 旧版上传文件目录结构与主题资源保持兼容；已有分享口令、下载与过期策略继续生效
@@ -180,7 +180,7 @@ go build -o qingyu-share ./cmd/qingyu-share
 - [安全设置](https://fcb-docs.aiuo.net/guide/security) · 限流、会话与访问保护
 - [MCP 接入](https://fcb-docs.aiuo.net/guide/mcp) · AI 客户端接入指南
 - [API 文档](https://fcb-docs.aiuo.net/api/) · 上传、取件与管理接口
-- [前端源码](https://github.com/vastsa/FileCodeBoxFronted) · 2024 主题
+- [前端源码](https://github.com/qingyu-org/Share) · 2024 主题
 
 ## 🤝 参与项目
 

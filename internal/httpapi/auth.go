@@ -34,7 +34,9 @@ func (s *Server) registerUser(r chi.Router) {
 	r.Get("/user/overview", s.wrap(s.handleUserOverview))
 	r.Get("/user/files", s.wrap(s.handleUserFiles))
 	r.Delete("/user/files/{file_id}", s.wrap(s.handleUserDeleteFile))
+	r.Patch("/user/files/{file_id}", s.wrap(s.handleUserFileRename))
 	r.Post("/user/files/{file_id}/renew", s.wrap(s.handleUserFileRenew))
+	r.Post("/user/logout-all", s.wrap(s.handleUserLogoutAll))
 	r.Get("/user/records", s.wrap(s.handleUserRecords))
 	r.Post("/user/renew", s.wrap(s.handleUserRenew))
 	r.Get("/user/oauth-accounts", s.wrap(s.handleUserOAuthAccounts))
@@ -776,6 +778,42 @@ func (s *Server) handleUserFileRenew(w http.ResponseWriter, r *http.Request) err
 		return err
 	}
 	return ok(w, result)
+}
+
+func (s *Server) handleUserFileRename(w http.ResponseWriter, r *http.Request) error {
+	actor, err := s.requiredActor(r)
+	if err != nil {
+		return err
+	}
+	id, err := pathInt(r, "file_id")
+	if err != nil {
+		return err
+	}
+	body, err := parseBodyModel(r)
+	if err != nil {
+		return err
+	}
+	name, err := requireString(body, "name")
+	if err != nil {
+		return err
+	}
+	item, err := s.App.RenameUserFile(actor, id, name)
+	if err != nil {
+		return err
+	}
+	return ok(w, item)
+}
+
+func (s *Server) handleUserLogoutAll(w http.ResponseWriter, r *http.Request) error {
+	actor, err := s.requiredActor(r)
+	if err != nil {
+		return err
+	}
+	if err := s.App.LogoutAllSessions(actor); err != nil {
+		return err
+	}
+	clearSessionCookie(w, r)
+	return ok(w, map[string]any{"ok": true})
 }
 
 func (s *Server) handleUserOAuthAccounts(w http.ResponseWriter, r *http.Request) error {

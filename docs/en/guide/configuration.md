@@ -1,10 +1,10 @@
 # Configuration Guide
 
-FileCodeBox provides rich configuration options. Prefer the admin panel; directly editing the database can introduce invalid types or break security settings.
+QingyuShare provides rich configuration options. Prefer the admin panel; directly editing the database can introduce invalid types or break security settings.
 
 ## Configuration Methods
 
-FileCodeBox supports two configuration methods:
+QingyuShare supports two configuration methods:
 
 1. **Console Settings** (Recommended): Open `/console/` and use **Auth & Site** or **System & IP database**
 2. **Database Configuration**: Configuration is stored in the `data/filecodebox.db` database
@@ -19,9 +19,9 @@ On first startup, the system uses default configuration from `core/settings.py`.
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `name` | string | `文件快递柜 - FileCodeBox` | Site name, displayed in page title and navigation bar |
-| `description` | string | `开箱即用的文件快传系统` | Site description, used for SEO |
-| `keywords` | string | `FileCodeBox, 文件快递柜...` | Site keywords, used for SEO |
+| `name` | string | `清羽分享` (QingyuShare) | Site name, displayed in page title and navigation bar |
+| `description` | string | `轻量、安全的文件与文本分享服务` | Site description, used for SEO |
+| `keywords` | string | `清羽分享, QingyuShare, 文件分享, 文件中转, 口令分享` | Site keywords, used for SEO |
 | `server_host` | string | `0.0.0.0` | Service listening address |
 | `server_port` | int | `12345` | Service listening port |
 | `server_workers` | int | `1` | Worker count; keep one worker for SQLite deployments |

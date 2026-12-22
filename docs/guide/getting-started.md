@@ -2,7 +2,7 @@
 
 ## 简介
 
-FileCodeBox 是一个简单高效的文件分享工具，支持文件临时中转、分享和管理。本指南将帮助您快速部署和使用 FileCodeBox。
+清羽分享 是一个简单高效的文件分享工具，支持文件临时中转、分享和管理。本指南将帮助您快速部署和使用 清羽分享。
 
 ## 特性
 
@@ -27,7 +27,7 @@ docker run -d --restart unless-stopped \
   -e LOG_LEVEL=warning \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
-  --name filecodebox \
+  --name qingyu-share \
   ghcr.io/qingyu-org/share:latest
 ```
 
@@ -68,7 +68,7 @@ volumes:
 
 #### 首次初始化与管理员账号
 
-FileCodeBox 不提供默认账号或密码。第一次启动后：
+清羽分享 不提供默认账号或密码。第一次启动后：
 
 1. 打开 `http://localhost:12345/setup`
 2. 设置管理员账号（默认 `admin`）、密码（至少 8 位）与站点名称
@@ -100,7 +100,7 @@ docker run -d --restart=always \
   -e WORKERS=1 \
   -e APP_ENV=production \
   -e LOG_LEVEL=warning \
-  --name filecodebox \
+  --name qingyu-share \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
   ghcr.io/qingyu-org/share:latest

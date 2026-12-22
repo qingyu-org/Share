@@ -1,6 +1,6 @@
 # File Upload
 
-FileCodeBox provides multiple flexible file upload methods, supporting both regular upload and chunked upload to meet different scenario requirements.
+QingyuShare provides multiple flexible file upload methods, supporting both regular upload and chunked upload to meet different scenario requirements.
 
 ## Upload Methods
 
@@ -8,13 +8,13 @@ FileCodeBox provides multiple flexible file upload methods, supporting both regu
   <img src="/screenshots/send.webp" alt="Upload and send page" width="720" />
 </p>
 
-FileCodeBox supports the following upload methods:
+QingyuShare supports the following upload methods:
 
 ### Drag and Drop Upload
 
 Drag files directly to the upload area to start uploading. This is the most convenient upload method.
 
-1. Open the FileCodeBox homepage
+1. Open the QingyuShare homepage
 2. Drag files from your file manager to the upload area
 3. Release the mouse, file upload begins
 4. Get the extraction code after upload completes
@@ -172,7 +172,7 @@ curl -X POST "http://localhost:12345/share/text/" \
 
 ## Chunked Upload API
 
-For large files, FileCodeBox supports chunked upload functionality. Chunked upload splits large files into multiple small chunks for separate uploading, supporting resume capability.
+For large files, QingyuShare supports chunked upload functionality. Chunked upload splits large files into multiple small chunks for separate uploading, supporting resume capability.
 
 ::: warning Prerequisite
 Chunked upload functionality requires administrator enablement: `enable_chunk=1`

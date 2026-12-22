@@ -1,13 +1,13 @@
 # MCP Integration
 
-FileCodeBox provides a **Model Context Protocol (MCP)** endpoint over Streamable HTTP. Compatible AI clients can create text or file shares through it.
+QingyuShare provides a **Model Context Protocol (MCP)** endpoint over Streamable HTTP. Compatible AI clients can create text or file shares through it.
 
 ## Connection
 
 Add a remote HTTP server in your MCP client:
 
 - **Transport**: Streamable HTTP
-- **Server URL**: `http://<FileCodeBox host>:12345/mcp`
+- **Server URL**: `http://<QingyuShare host>:12345/mcp`
 - **Authentication**: no token required by default
 
 For a local instance, use `http://localhost:12345/mcp`. If the administrator disables guest uploads or enables MCP token validation in the admin settings, configure `Authorization: Bearer <admin token>` in the client. Never commit the token to public configuration or source code.
@@ -21,4 +21,4 @@ For a local instance, use `http://localhost:12345/mcp`. If the administrator dis
 
 ## Security and limits
 
-MCP uploads follow FileCodeBox's guest-upload switch, admin-token validation, upload-size and file-type limits, and upload rate limits. The request body is capped at 16MB by default (`mcp_max_body_size`; 0 removes this extra cap, while the `upload_size`-derived value and 64MB hard ceiling still apply). Expose the endpoint only to trusted AI clients. Use HTTPS for public deployments and keep the admin token secure.
+MCP uploads follow QingyuShare's guest-upload switch, admin-token validation, upload-size and file-type limits, and upload rate limits. The request body is capped at 16MB by default (`mcp_max_body_size`; 0 removes this extra cap, while the `upload_size`-derived value and 64MB hard ceiling still apply). Expose the endpoint only to trusted AI clients. Use HTTPS for public deployments and keep the admin token secure.

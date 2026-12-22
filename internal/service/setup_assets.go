@@ -420,7 +420,7 @@ const setupPageTemplate = `<!doctype html>
         <div class="form-grid">
           <div class="field">
             <label for="site_name">站点名称</label>
-            <input id="site_name" name="site_name" maxlength="80" value="{{.SiteName}}" placeholder="文件快递柜 - FileCodeBox">
+            <input id="site_name" name="site_name" maxlength="80" value="{{.SiteName}}" placeholder="清羽分享">
           </div>
           <div class="field">
             <label for="admin_username">管理员账号</label>
@@ -429,11 +429,12 @@ const setupPageTemplate = `<!doctype html>
           </div>
           <div class="field">
             <label for="admin_password">管理员密码</label>
-            <input id="admin_password" name="admin_password" type="password" minlength="8" required autofocus autocomplete="new-password">
+            <input id="admin_password" name="admin_password" type="password" minlength="8" pattern="\S+" title="不能包含空格或其他空白字符" required autofocus autocomplete="new-password">
+            <p class="help">不能包含空格或其他空白字符</p>
           </div>
           <div class="field">
             <label for="confirm_password">确认管理员密码</label>
-            <input id="confirm_password" name="confirm_password" type="password" minlength="8" required autocomplete="new-password">
+            <input id="confirm_password" name="confirm_password" type="password" minlength="8" pattern="\S+" title="不能包含空格或其他空白字符" required autocomplete="new-password">
           </div>
         </div>
       </section>

@@ -2,12 +2,12 @@
 layout: home
 
 hero:
-  name: "Qingyu Share"
+  name: "QingyuShare"
   text: "Share files like picking up a package"
   tagline: Multi-user, deduplicated, secure self-hosted file and text sharing
   image:
     src: /logo_small.png
-    alt: Qingyu Share
+    alt: QingyuShare
   actions:
     - theme: brand
       text: Get Started
@@ -44,7 +44,7 @@ docker run -d --restart unless-stopped \
   -e LOG_LEVEL=warning \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
-  --name filecodebox \
+  --name qingyu-share \
   ghcr.io/qingyu-org/share:2.13.0 # x-release-please-version
 ```
 
@@ -54,7 +54,7 @@ Open `http://localhost:12345` and complete the first-run setup.
   <a class="doc-path" href="/en/guide/getting-started">
     <span>Get started</span>
     <strong>Deploy, initialize, and upgrade</strong>
-    <small>Run Qingyu Share from a clean server →</small>
+    <small>Run QingyuShare from a clean server →</small>
   </a>
   <a class="doc-path" href="/en/guide/storage">
     <span>Operate</span>
@@ -89,5 +89,5 @@ Open `http://localhost:12345` and complete the first-run setup.
 </table>
 
 ::: warning Responsible use
-Use Qingyu Share only for lawful file and text sharing. Operators are responsible for deployment security, data compliance, and content moderation.
+Use QingyuShare only for lawful file and text sharing. Operators are responsible for deployment security, data compliance, and content moderation.
 :::

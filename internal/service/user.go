@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/qingyu-org/Share/internal/apperr"
@@ -39,10 +40,11 @@ func (a *App) AuthPublicConfig() map[string]any {
 			"email_login_enabled":      a.Cfg.Bool("email_login_enabled"),
 			"email_code_login_enabled": a.Cfg.Bool("email_code_login_enabled"),
 			"email_register_verify":    emailVerify,
-			"email_register_available": emailVerify && a.SMTPConfigured(),
+			"email_register_available": emailVerify && a.SMTPVerified(),
 			"oauth_login_enabled":      a.Cfg.Bool("oauth_login_enabled"),
 			"oauth_register_enabled":   a.Cfg.Bool("oauth_register_enabled"),
 			"smtp_configured":          a.SMTPConfigured(),
+			"smtp_verified":            a.SMTPVerified(),
 			"upload_require_login":     !a.Cfg.Bool("open_upload"),
 			"download_require_login":   a.Cfg.Bool("download_require_login"),
 			"password_min_length":      minLen,
@@ -332,6 +334,49 @@ func (a *App) RenewUserFile(actor *Actor, fileID int64, days *int, currentPasswo
 		"max_expire_at":  repo.FormatISO(&maxExpire),
 		"cooldown_hours": cooldownHours,
 	}, nil
+}
+
+// RenameUserFile updates the display name of a file owned by the signed-in user.
+func (a *App) RenameUserFile(actor *Actor, fileID int64, name string) (map[string]any, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, apperr.BadRequest("文件名称不能为空")
+	}
+	if len([]rune(name)) > 255 {
+		return nil, apperr.BadRequest("文件名称不能超过 255 个字符")
+	}
+	if strings.ContainsAny(name, "/\\") || strings.ContainsRune(name, 0) {
+		return nil, apperr.BadRequest("文件名称不能包含路径分隔符")
+	}
+	uid := actor.EffectiveUserID()
+	if uid == nil {
+		return nil, apperr.Unauthorized("请先登录")
+	}
+	fc, err := a.Store.GetFileByID(fileID)
+	if err != nil {
+		return nil, err
+	}
+	if fc == nil || fc.OwnerID == nil || *fc.OwnerID != *uid {
+		return nil, apperr.NotFound("文件不存在或无权修改")
+	}
+	now := repo.Now()
+	if isUploadPlaceholder(fc, now) {
+		return nil, apperr.Conflict("文件正在上传中，暂时无法修改")
+	}
+	oldName := fc.Prefix + fc.Suffix
+	prefix, suffix := splitExt(name)
+	if prefix == "" && suffix == "" {
+		prefix = name
+	}
+	if _, err := a.Store.UpdateFileFields(fc.ID, map[string]any{"prefix": prefix, "suffix": suffix}); err != nil {
+		return nil, err
+	}
+	fc.Prefix, fc.Suffix = prefix, suffix
+	a.WriteLog("file_update", LogInput{
+		Actor: actor, FileCode: fc.Code, FileName: name, FileSize: fc.Size,
+		Detail: "重命名分享：" + oldName + " → " + name,
+	})
+	return a.userFileItem(fc, now), nil
 }
 
 func (a *App) UserRecords(actor *Actor, page, size int, kind string) map[string]any {

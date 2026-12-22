@@ -2,7 +2,7 @@
 
 ## Introduction
 
-FileCodeBox is a simple and efficient file sharing tool that supports temporary file transfer, sharing, and management. This guide will help you quickly deploy and use FileCodeBox.
+QingyuShare is a simple and efficient file sharing tool that supports temporary file transfer, sharing, and management. This guide will help you quickly deploy and use QingyuShare.
 
 ## Features
 
@@ -25,7 +25,7 @@ docker run -d --restart unless-stopped \
   -e LOG_LEVEL=warning \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
-  --name filecodebox \
+  --name qingyu-share \
   ghcr.io/qingyu-org/share:latest
 ```
 
@@ -33,7 +33,7 @@ The named volume persists configuration and uploaded files across container upgr
 
 #### First-run setup and admin account
 
-FileCodeBox has no default account or password. On first start:
+QingyuShare has no default account or password. On first start:
 
 1. Open `http://localhost:12345/setup`
 2. Set the admin account name (defaults to `admin`), password (at least 8 characters) and site name

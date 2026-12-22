@@ -1,13 +1,13 @@
 # Security Settings
 
-FileCodeBox provides multiple layers of security mechanisms to protect your file sharing service. This document explains how to properly configure security options to ensure secure system operation.
+QingyuShare provides multiple layers of security mechanisms to protect your file sharing service. This document explains how to properly configure security options to ensure secure system operation.
 
 ## Admin Password
 
 ### First-Run Setup
 
 ::: danger Important Security Warning
-FileCodeBox does not ship with a default admin password. Open the site in your browser on first run and set the admin password on the setup page.
+QingyuShare does not ship with a default admin password. Open the site in your browser on first run and set the admin password on the setup page.
 :::
 
 Change the admin password through the console:
@@ -40,7 +40,7 @@ For public services, it's recommended to keep `show_admin_addr` at `0` and acces
 
 ## IP Rate Limiting
 
-FileCodeBox has built-in IP-based rate limiting mechanisms to effectively prevent abuse and attacks.
+QingyuShare has built-in IP-based rate limiting mechanisms to effectively prevent abuse and attacks.
 
 ### Upload Rate Limiting
 
@@ -226,7 +226,7 @@ server {
 
 **1. Pass Real IP**
 
-FileCodeBox only reads forwarding headers when the direct peer is a trusted proxy; otherwise it always uses the peer address, so clients cannot spoof `X-Forwarded-For` to bypass rate limits. Two ways to trust a proxy:
+QingyuShare only reads forwarding headers when the direct peer is a trusted proxy; otherwise it always uses the peer address, so clients cannot spoof `X-Forwarded-For` to bypass rate limits. Two ways to trust a proxy:
 
 - Docker: set `FORWARDED_ALLOW_IPS` to the proxy network;
 - Source deployment: add the proxy to `trusted_proxies` under **Auth & Site**.
@@ -248,7 +248,7 @@ Behind a domain or reverse proxy, set **Public site URL** under Auth & Site (for
 
 **2. Request Body Size Limit**
 
-Nginx's `client_max_body_size` should match or be slightly larger than FileCodeBox's `upload_size` configuration:
+Nginx's `client_max_body_size` should match or be slightly larger than QingyuShare's `upload_size` configuration:
 
 ```nginx
 client_max_body_size 100M;  # Allow max 100MB uploads
@@ -278,7 +278,7 @@ your-domain.com {
 
 ## Security Checklist
 
-Before deploying FileCodeBox, confirm the following security configurations:
+Before deploying QingyuShare, confirm the following security configurations:
 
 - [ ] Completed first-run setup and set the admin password (no default password exists)
 - [ ] Hidden admin entry `show_admin_addr: 0`

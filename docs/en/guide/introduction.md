@@ -1,14 +1,13 @@
 <div align="center">
 
-<img src="/screenshots/retrieve.webp" alt="FileCodeBox" width="860" />
+<img src="/screenshots/retrieve.webp" alt="QingyuShare" width="860" />
 
 <p><em>Share text and files anonymously with a passcode, like picking up a package</em></p>
 
-[![GitHub stars](https://img.shields.io/github/stars/vastsa/FileCodeBox)](https://github.com/vastsa/FileCodeBox/stargazers)
-[![GitHub forks](https://img.shields.io/github/forks/vastsa/FileCodeBox)](https://github.com/vastsa/FileCodeBox/network)
-[![GitHub issues](https://img.shields.io/github/issues/vastsa/FileCodeBox)](https://github.com/vastsa/FileCodeBox/issues)
-[![GitHub license](https://img.shields.io/github/license/vastsa/FileCodeBox)](https://github.com/vastsa/FileCodeBox/blob/master/LICENSE)
-[![QQ Group](https://img.shields.io/badge/QQ%20Group-739673698-blue.svg)](https://qm.qq.com/q/PemPzhdEIM)
+[![GitHub stars](https://img.shields.io/github/stars/qingyu-org/Share)](https://github.com/qingyu-org/Share/stargazers)
+[![GitHub forks](https://img.shields.io/github/forks/qingyu-org/Share)](https://github.com/qingyu-org/Share/network)
+[![GitHub issues](https://img.shields.io/github/issues/qingyu-org/Share)](https://github.com/qingyu-org/Share/issues)
+[![GitHub license](https://img.shields.io/github/license/qingyu-org/Share)](https://github.com/qingyu-org/Share/blob/master/LICENSE)
 [![Go Version](https://img.shields.io/badge/Go-1.26+-00ADD8.svg?logo=go)](https://go.dev)
 [![Vue Version](https://img.shields.io/badge/Vue.js-3.x-brightgreen.svg)](https://v3.vuejs.org)
 
@@ -16,19 +15,16 @@
 
 ## 📝 Introduction
 
-FileCodeBox is a lightweight file sharing tool developed with Go + Vue3. It allows users to share text and files easily, where recipients only need a passcode to retrieve the files, just like picking up a package from a delivery locker.
+QingyuShare is a lightweight file sharing tool developed with Go + Vue3. It allows users to share text and files easily, where recipients only need a passcode to retrieve the files, just like picking up a package from a delivery locker.
 
 ## 🖼️ Preview
 
 <div align="center">
 <h3>
-<a href="https://github.com/vastsa/FileCodeBoxFronted" target="_blank">
-<img src="https://img.shields.io/badge/Frontend-FileCodeBoxFronted-blue?style=for-the-badge&logo=github" alt="Frontend Repository">
+<a href="https://github.com/qingyu-org/Share" target="_blank">
+<img src="https://img.shields.io/badge/Frontend-QingyuShareFronted-blue?style=for-the-badge&logo=github" alt="Frontend Repository">
 </a>
 &nbsp;&nbsp;&nbsp;
-<a href="https://share.lanol.cn" target="_blank">
-<img src="https://img.shields.io/badge/Demo-share.lanol.cn-green?style=for-the-badge&logo=internet-explorer" alt="Demo Site">
-</a>
 </h3>
 </div>
 
@@ -142,7 +138,7 @@ docker run -d --restart unless-stopped \
   -e LOG_LEVEL=warning \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
-  --name filecodebox \
+  --name qingyu-share \
   ghcr.io/qingyu-org/share:latest
 ```
 
@@ -230,7 +226,7 @@ A: Select storage engine and configure parameters in admin panel
 ### Q: How to backup data?
 A: Backup the `data` directory
 
-For more questions, visit [Wiki](https://github.com/vastsa/FileCodeBox/wiki/常见问题)
+For more questions, visit [Wiki](https://github.com/qingyu-org/Share/wiki/常见问题)
 
 ## 😀 Project Statistics and Analytics
 
@@ -239,7 +235,7 @@ For more questions, visit [Wiki](https://github.com/vastsa/FileCodeBox/wiki/常�
 
 ![Repobeats](https://repobeats.axiom.co/api/embed/7a6c92f1d96ee57e6fb67f0df371528397b0c9ac.svg)
 
-[![Star History](https://api.star-history.com/svg?repos=vastsa/FileCodeBox&type=Date)](https://star-history.com/#vastsa/FileCodeBox&Date)
+[![Star History](https://api.star-history.com/svg?repos=qingyu-org/Share&type=Date)](https://star-history.com/#qingyu-org/Share&Date)
 </div>
 
 ## 📜 Disclaimer

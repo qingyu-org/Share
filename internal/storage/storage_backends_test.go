@@ -19,6 +19,14 @@ import (
 
 type storageRoundTripFunc func(*http.Request) (*http.Response, error)
 
+func TestS3TextShareURLDoesNotDependOnDisplayName(t *testing.T) {
+	store := &S3{}
+	url, err := store.GetFileURL(context.Background(), FileRef{Code: "c1", Prefix: "renamed", Suffix: ".txt", Text: "<p>text share</p>"})
+	if err != nil || url != "<p>text share</p>" {
+		t.Fatalf("text share URL = %q, %v; want inline text", url, err)
+	}
+}
+
 func (f storageRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func fakeJSONResp(status int, payload any) *http.Response {

@@ -2,8 +2,8 @@ import { defineConfig } from 'vitepress'
 
 // https://vitepress.dev/reference/site-config
 export default defineConfig({
-  title: '青羽分享 · Qingyu Share',
-  description: '青羽分享 · 轻量、安全、可自托管的文件与文本分享服务文档',
+  title: '清羽分享',
+  description: '清羽分享 · 轻量、安全、可自托管的文件与文本分享服务文档',
   lang: 'zh-CN',
   lastUpdated: true,
   cleanUrls: true,
@@ -18,7 +18,7 @@ export default defineConfig({
     root: {
       label: '简体中文',
       lang: 'zh-CN',
-      title: '青羽分享 · Qingyu Share',
+      title: '清羽分享',
       description: '多用户、可去重的文件与文本口令分享服务',
       themeConfig: {
         logo: '/logo_small.png',
@@ -53,7 +53,7 @@ export default defineConfig({
               text: '开始',
               items: [
                 {
-                  text: '什么是青羽分享',
+                  text: '什么是清羽分享',
                   link: '/guide/introduction',
                 },
                 { text: '快速开始', link: '/guide/getting-started' },
@@ -106,7 +106,7 @@ export default defineConfig({
         ],
         footer: {
           message: '基于 LGPL-3.0 许可证发布',
-          copyright: 'Copyright © 2022-present Qingyu Share',
+          copyright: 'Copyright © 2022-present QingyuShare',
         },
         editLink: {
           pattern: 'https://github.com/qingyu-org/Share/edit/master/docs/:path',
@@ -139,7 +139,7 @@ export default defineConfig({
     en: {
       label: 'English',
       lang: 'en-US',
-      title: '青羽分享 · Qingyu Share',
+      title: 'QingyuShare',
       description: 'A lightweight, secure, self-hosted file and text sharing service',
       themeConfig: {
         logo: '/logo_small.png',
@@ -174,7 +174,7 @@ export default defineConfig({
               text: 'Start',
               items: [
                 {
-                  text: 'What is Qingyu Share',
+                  text: 'What is QingyuShare',
                   link: '/en/guide/introduction',
                 },
                 {
@@ -233,7 +233,7 @@ export default defineConfig({
         ],
         footer: {
           message: 'Released under the LGPL-3.0 license',
-          copyright: 'Copyright © 2022-present Qingyu Share',
+          copyright: 'Copyright © 2022-present QingyuShare',
         },
         editLink: {
           pattern: 'https://github.com/qingyu-org/Share/edit/master/docs/:path',
@@ -277,7 +277,7 @@ export default defineConfig({
     // 页脚
     footer: {
       message: '基于 LGPL-3.0 license 发布',
-      copyright: 'Copyright © 2022-present Qingyu Share',
+      copyright: 'Copyright © 2022-present QingyuShare',
     },
 
     // 搜索

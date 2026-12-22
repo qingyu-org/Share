@@ -216,6 +216,9 @@ a:focus-visible, .btn:focus-visible, .icon-btn:focus-visible, .nav button:focus-
   cursor: pointer;
 }
 .oauth-btn:hover { background: var(--panel-soft); }
+.auth-actions { display: grid; gap: 8px; margin-top: 14px; }
+.auth-action-btn { justify-content: center; gap: 8px; min-height: 42px; text-decoration: none; }
+.auth-action-btn svg { width: 16px; height: 16px; }
 .alert {
   margin-bottom: 16px;
   padding: 10px 12px;

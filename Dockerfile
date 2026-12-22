@@ -22,6 +22,7 @@ WORKDIR /build
 
 # 克隆并构建固定版本的 2024 主题；应用多用户登录补丁（用户名 + 密码）。
 COPY scripts/theme-2024-login.patch /build/theme-2024-login.patch
+COPY scripts/rebrand-theme.py /build/rebrand-theme.py
 COPY console/favicon.png /build/theme-logo.png
 RUN git clone --filter=blob:none --no-checkout https://github.com/vastsa/FileCodeBoxFronted.git /build/fronted-2024 && \
     cd /build/fronted-2024 && \
@@ -39,7 +40,8 @@ RUN git clone --filter=blob:none --no-checkout https://github.com/vastsa/FileCod
     git fetch --depth 1 origin "${FRONTEND_2023_REF}" && \
     git checkout --detach FETCH_HEAD && \
     npm install --legacy-peer-deps && \
-    npm run build
+    npm run build && \
+    python3 /build/rebrand-theme.py /build/FileCodeBox/themes/2024 /build/fronted-2023/dist
 
 # 第二阶段：编译 Go 后端
 FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm AS backend-builder
@@ -68,12 +70,12 @@ ARG VCS_REF=unknown
 ARG FRONTEND_2024_REF=3dbc857b43d6b43d7a5d57a6e4dfed45ae310bb2
 ARG FRONTEND_2023_REF=main
 
-LABEL org.opencontainers.image.title="Qingyu Share" \
+LABEL org.opencontainers.image.title="QingyuShare" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.source="https://github.com/qingyu-org/Share" \
-      org.opencontainers.image.filecodebox.frontend-2024-revision="${FRONTEND_2024_REF}" \
-      org.opencontainers.image.filecodebox.frontend-2023-revision="${FRONTEND_2023_REF}"
+      org.opencontainers.image.qingyushare.frontend-2024-revision="${FRONTEND_2024_REF}" \
+      org.opencontainers.image.qingyushare.frontend-2023-revision="${FRONTEND_2023_REF}"
 
 # 时区、健康检查与 glibc（OpenDAL 预编译原生库依赖）运行时；
 # 保留 root 运行以兼容存量数据卷与只读 NAS 挂载。
@@ -113,6 +115,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 
 # 单进程运行：限流计数与配置写锁是进程内状态，SQLite 部署保持 WORKERS=1。
 # ENTRYPOINT 只放可执行文件，默认子命令放到 CMD，便于
-# `docker compose run file-code-box reset-admin-...` 覆盖为恢复命令。
+# `docker compose run file-code-box reset-admin-password` 覆盖为恢复命令。
 ENTRYPOINT ["/app/qingyu-share"]
 CMD ["serve"]

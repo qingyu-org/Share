@@ -1,6 +1,6 @@
 # File Sharing
 
-FileCodeBox provides simple and easy-to-use file and text sharing functionality. Users can securely share and retrieve files using extraction codes.
+QingyuShare provides simple and easy-to-use file and text sharing functionality. Users can securely share and retrieve files using extraction codes.
 
 ## Sharing Methods
 
@@ -8,7 +8,7 @@ FileCodeBox provides simple and easy-to-use file and text sharing functionality.
   <img src="/screenshots/send.webp" alt="Send page" width="720" />
 </p>
 
-FileCodeBox supports two sharing methods:
+QingyuShare supports two sharing methods:
 
 1. **Text Sharing** - Share text content directly, suitable for code snippets, configuration files, etc.
 2. **File Sharing** - Upload files for sharing, supports various file formats
@@ -105,7 +105,7 @@ Response example:
 
 ## Expiration Settings
 
-FileCodeBox supports multiple flexible expiration methods:
+QingyuShare supports multiple flexible expiration methods:
 
 | Expiration Method | Parameter Value | Description |
 |-------------------|-----------------|-------------|
@@ -208,7 +208,7 @@ This endpoint returns file content directly, suitable for direct browser access.
 
 ## Chunked Upload (Large Files)
 
-For large file uploads, FileCodeBox supports chunked upload functionality. This feature requires administrator enablement (`enable_chunk=1`).
+For large file uploads, QingyuShare supports chunked upload functionality. This feature requires administrator enablement (`enable_chunk=1`).
 
 ### Chunked Upload Flow
 

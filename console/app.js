@@ -1,7 +1,7 @@
 'use strict';
 
 /* =========================================================================
- * 清羽中转（qingyu share）控制台
+ * 清羽分享（QingyuShare）控制台
  * 单页、无构建依赖；管理端与用户端共用一套外壳，仅按角色显示导航。
  * ========================================================================= */
 
@@ -399,12 +399,12 @@ function brandMark(size = 42) {
 }
 
 function brandCopy(subtitle) {
-  const site = (state.config && state.config.site) || { name: '清羽中转', description: 'qingyu share · 轻量、安全的文件与文本中转站' };
-  return `<div class="brand-copy"><strong>${e(site.name || '清羽中转')}</strong><span>${e(subtitle || site.description || '')}</span></div>`;
+  const site = (state.config && state.config.site) || { name: '清羽分享', description: '轻量、安全的文件与文本分享服务' };
+  return `<div class="brand-copy"><strong>${e(site.name || '清羽分享')}</strong><span>${e(subtitle || site.description || '')}</span></div>`;
 }
 
 function setPageTitle(pageTitle) {
-  const site = (state.config && state.config.site && state.config.site.name) || '清羽中转';
+  const site = (state.config && state.config.site && state.config.site.name) || '清羽分享';
   document.title = pageTitle ? `${pageTitle} · ${site}` : `${site} · 控制台`;
 }
 
@@ -444,21 +444,31 @@ function renderLogin(params) {
   state.loginNoticeInfo = false;
   const passwordEnabled = auth.password_login_enabled !== false;
   const emailLoginEnabled = auth.email_login_enabled !== false;
+  const smtpReady = !!auth.smtp_verified;
   const loginSubtitle = passwordEnabled
     ? (emailLoginEnabled ? '使用账号密码登录，或选择其他登录方式' : '使用用户名和密码登录，或选择其他登录方式')
     : (providers.length && auth.oauth_login_enabled
-      ? '普通用户密码登录已关闭，请使用第三方账号，管理员仍可用密码登录'
+      ? '普通用户密码登录已关闭，请使用 OAuth2.0 第三方账号，管理员仍可用密码登录'
       : '普通用户密码登录已关闭，仅管理员可使用密码登录');
   const oauthList = providers.length && auth.oauth_login_enabled
-    ? `<div class="auth-divider">或使用第三方账号</div><div class="oauth-list">${providers.map((provider) => `
+    ? `<div class="auth-divider">或使用 OAuth2.0 / 第三方账号登录</div><div class="oauth-list">${providers.map((provider) => `
         <button type="button" class="oauth-btn" data-action="oauth-start" data-slug="${e(provider.slug)}">
           ${icon('globe')} 使用 ${e(provider.name)} 登录
         </button>`).join('')}</div>`
     : '';
+  const actionButtons = [];
+  if (auth.register_enabled) {
+    const emailRegister = !!(auth.email_register_available && smtpReady);
+    actionButtons.push(`<a class="btn btn-block auth-action-btn" href="#/register">${icon('user')}${emailRegister ? '使用邮箱注册' : '注册新账号'}</a>`);
+  }
+  if (auth.email_code_login_enabled && smtpReady) {
+    actionButtons.push(`<a class="btn btn-block auth-action-btn" href="#/email-login">${icon('mail')}使用邮箱验证码登录</a>`);
+  }
+  const actionHtml = actionButtons.length ? `<div class="auth-actions">${actionButtons.join('')}</div>` : '';
   const links = [];
   if (auth.register_enabled) links.push(`<a href="#/register">注册账号</a>`);
-  if (auth.email_code_login_enabled && auth.smtp_configured) links.push(`<a href="#/email-login">邮箱验证码登录</a>`);
-  if (auth.smtp_configured) links.push(`<a href="#/forgot">忘记密码</a>`);
+  if (auth.email_code_login_enabled && smtpReady) links.push(`<a href="#/email-login">邮箱验证码登录</a>`);
+  if (smtpReady) links.push(`<a href="#/forgot">忘记密码</a>`);
 
   setPageTitle('登录');
   app.innerHTML = `
@@ -479,6 +489,7 @@ function renderLogin(params) {
           <button class="btn btn-primary btn-block" type="submit">登录</button>
         </form>
         ${oauthList}
+        ${actionHtml}
         <div class="auth-links"><span>${links.join(' · ') || '&nbsp;'}</span><a href="/">返回站点</a></div>
       </div>
     </div>`;
@@ -491,10 +502,10 @@ function renderRegister() {
     return;
   }
   const verify = auth.email_register_verify;
-  const emailAvailable = auth.email_register_available !== false && !!auth.smtp_configured && !!verify;
+  const emailAvailable = auth.email_register_available !== false && !!auth.smtp_verified && !!verify;
   const providers = (state.config && state.config.oauth_providers) || [];
   const oauthButtons = providers.length && auth.oauth_register_enabled
-    ? `<div class="auth-divider">或使用第三方账号注册</div><div class="oauth-list">${providers.map((provider) => `
+    ? `<div class="auth-divider">或使用 OAuth2.0 / 第三方账号注册</div><div class="oauth-list">${providers.map((provider) => `
         <button type="button" class="oauth-btn" data-action="oauth-start" data-mode="register" data-slug="${e(provider.slug)}">
           ${icon('globe')} 使用 ${e(provider.name)} 注册
         </button>`).join('')}</div>`
@@ -524,7 +535,7 @@ function renderRegister() {
       </div>
       <button class="btn btn-primary btn-block" type="submit">注册并登录</button>
     </form>` : `
-    <div class="inline-note">当前仅支持 OAuth 第三方账号注册。请使用下方按钮完成注册并登录。</div>`;
+    <div class="inline-note">邮箱注册暂未可用（需管理员完成 SMTP 配置并通过测试）。${providers.length && auth.oauth_register_enabled ? '可使用下方 OAuth2.0 按钮注册并登录。' : '请联系管理员。'}</div>`;
   setPageTitle('注册');
   app.innerHTML = `
     <div class="auth-page">
@@ -540,7 +551,7 @@ function renderRegister() {
 
 function renderEmailLogin() {
   const auth = (state.config && state.config.auth) || {};
-  if (!auth.email_code_login_enabled || !auth.smtp_configured) {
+  if (!auth.email_code_login_enabled || !auth.smtp_verified) {
     navigate('login');
     return;
   }
@@ -570,7 +581,7 @@ function renderEmailLogin() {
 
 function renderForgot() {
   const auth = (state.config && state.config.auth) || {};
-  if (!auth.smtp_configured) {
+  if (!auth.smtp_verified) {
     navigate('login');
     return;
   }
@@ -686,7 +697,7 @@ async function renderOAuth(params) {
 const NAV = {
   user: [
     {
-      label: '个人空间',
+      label: '用户',
       items: [
         ['overview', '概览', 'home'],
         ['upload', '上传', 'upload'],
@@ -720,7 +731,7 @@ const NAV = {
 };
 
 const TITLES = {
-  'user/overview': ['个人概览', '仅统计与展示当前账号自己的上传、下载与文件'],
+  'user/overview': ['用户概览', '仅统计与展示当前账号自己的上传、下载与文件'],
   'user/upload': ['上传文件', '上传后文件归属当前账号，仅你和管理员可见'],
   'user/files': ['我的文件', '这里只列出归你负责的文件与文本分享'],
   'user/records': ['上传 / 下载记录', '仅记录当前账号的操作（按系统保留期清理）'],
@@ -745,10 +756,9 @@ function shell(mode, view, content) {
   const initial = (user.username || '?').slice(0, 1).toUpperCase();
   const modeSwitch = me.is_admin ? `
     <div class="workspace-switch">
-      <div class="workspace-switch-label">工作区切换</div>
-      <div class="mode-switch" role="group" aria-label="切换个人空间与管理后台">
-        <button type="button" class="${mode === 'user' ? 'active' : ''}" data-mode="user" aria-pressed="${mode === 'user'}" title="个人空间：我的文件、上传与记录">${icon('user')}<span>个人空间</span></button>
-        <button type="button" class="${mode === 'admin' ? 'active' : ''}" data-mode="admin" aria-pressed="${mode === 'admin'}" title="管理后台：全站用户、文件与配置">${icon('shield')}<span>管理后台</span></button>
+      <div class="mode-switch" role="group" aria-label="切换用户界面与管理界面">
+        <button type="button" class="${mode === 'admin' ? 'active' : ''}" data-mode="admin" aria-pressed="${mode === 'admin'}" title="管理界面：全站用户、文件与配置">管理</button>
+        <button type="button" class="${mode === 'user' ? 'active' : ''}" data-mode="user" aria-pressed="${mode === 'user'}" title="用户界面：我的文件、上传与记录">用户</button>
       </div>
     </div>` : '';
   const navHtml = navSections.map((section) => `
@@ -767,7 +777,7 @@ function shell(mode, view, content) {
       <aside class="sidebar" id="sidebar" aria-label="${mode === 'admin' ? '管理控制台侧栏' : '用户控制台侧栏'}">
         <div class="sidebar-brand">
           ${brandMark(36)}
-          ${brandCopy(mode === 'admin' ? '管理后台' : '个人空间')}
+          ${brandCopy(mode === 'admin' ? '管理界面' : '用户界面')}
         </div>
         ${modeSwitch}
         <nav class="nav" aria-label="控制台导航">
@@ -776,7 +786,7 @@ function shell(mode, view, content) {
         <div class="sidebar-footer">
           <div class="sidebar-user">
             <span class="avatar" aria-hidden="true">${e(initial)}</span>
-            <div><strong>${e(user.username || '未登录')}</strong><span>${mode === 'admin' ? '管理员 · 管理后台' : (user.role === 'admin' ? '管理员 · 个人空间' : '普通用户')}</span></div>
+            <div><strong>${e(user.username || '未登录')}</strong><span>${mode === 'admin' ? '管理员 · 管理界面' : (user.role === 'admin' ? '管理员 · 用户界面' : '普通用户')}</span></div>
           </div>
           <div class="sidebar-actions">
             <button class="btn btn-sm btn-ghost" type="button" data-action="back-site">${icon('home')}站点</button>
@@ -788,7 +798,7 @@ function shell(mode, view, content) {
         <header class="topbar">
           <button class="icon-btn menu-btn" id="sidebar-toggle" type="button" data-action="open-sidebar" aria-label="打开菜单" aria-controls="sidebar" aria-expanded="false">${icon('menu')}</button>
           <div class="title-block">
-            <div class="breadcrumb">清羽中转 <span>/</span> ${mode === 'admin' ? '管理后台' : (user.role === 'admin' ? '个人空间 · 管理员' : '个人空间')}</div>
+            <div class="breadcrumb">清羽分享 <span>/</span> ${mode === 'admin' ? '管理界面' : '用户界面'}</div>
             <h1>${e(title)}</h1>
             ${subtitle ? `<p>${e(subtitle)}</p>` : ''}
           </div>
@@ -1023,7 +1033,10 @@ async function buildView(mode, view, params) {
     if (view === 'upload') return userUploadHtml(await fetchShareConfig(true));
     if (view === 'files') return userFilesHtml(await fetchUserFiles());
     if (view === 'records') return userRecordsHtml(await fetchUserRecords());
-    if (view === 'settings') return userSettingsHtml(await api('/user/oauth-accounts'));
+    if (view === 'settings') {
+      const [oauth, overview] = await Promise.all([api('/user/oauth-accounts'), api('/user/overview')]);
+      return userSettingsHtml(oauth, overview);
+    }
     throw new Error(`未知页面：${view}`);
   }
   if (view === 'overview') return adminOverviewHtml(await api('/admin/console/overview'));
@@ -1219,19 +1232,19 @@ function userOverviewHtml(data) {
       <div class="card-body">
         <span class="workspace-banner-icon" aria-hidden="true">${icon('shield', 20)}</span>
         <div class="workspace-banner-copy">
-          <h2>管理员个人空间</h2>
-          <p>这里只统计和展示归你本人负责的上传、下载与文件。需要管理全站时，可从左上角「工作区切换」进入管理后台，两边会记住各自停留的页面。</p>
+          <h2>管理员 · 用户界面</h2>
+          <p>这里只统计和展示归你本人负责的上传、下载与文件。需要管理全站时，可从左上角「管理 / 用户」切换按钮进入管理界面，两边会记住各自停留的页面。</p>
         </div>
         <div class="workspace-banner-actions">
           <button class="btn btn-sm" type="button" data-nav="user/upload">${icon('upload')}上传文件</button>
-          <button class="btn btn-sm btn-primary" type="button" data-mode="admin">${icon('shield')}进入管理后台</button>
+          <button class="btn btn-sm btn-primary" type="button" data-mode="admin">${icon('shield')}切换到管理界面</button>
         </div>
       </div>
     </div>` : '';
   const scopeCard = personalAdmin ? `
         <div class="card mini-stat"><div class="card-body">
-          <div class="stat-label">${icon('shield')} 当前工作区</div>
-          <div class="stat-value" style="font-size:18px">个人空间</div>
+          <div class="stat-label">${icon('shield')} 当前界面</div>
+          <div class="stat-value" style="font-size:18px">用户界面</div>
           <div class="stat-sub">管理员账号 · 文件归属本人</div>
         </div></div>` : `
         <div class="card mini-stat"><div class="card-body">
@@ -1241,7 +1254,7 @@ function userOverviewHtml(data) {
         </div></div>`;
   const sideCard = personalAdmin ? `
         <div class="card">
-          <div class="card-head"><div><h2>个人空间快捷入口</h2><p>个人操作与全站管理分开，避免误操作</p></div></div>
+          <div class="card-head"><div><h2>用户快捷入口</h2><p>个人操作与全站管理分开，避免误操作</p></div></div>
           <div class="card-body">
             <div class="toolbar" style="margin:0">
               <button class="btn btn-sm" type="button" data-nav="user/upload">${icon('upload')}上传文件</button>
@@ -1249,7 +1262,7 @@ function userOverviewHtml(data) {
               <button class="btn btn-sm" type="button" data-nav="user/records">${icon('list')}我的记录</button>
             </div>
             <div class="inline-note" style="margin-top:14px">
-              管理员上传的文件归属「管理员」个人空间，不会出现在其他用户的文件列表中；可在管理后台「文件管理」中按责任人检索。管理员账号不设有效期和自助续期限制，密码在「账户设置」中修改。
+              管理员上传的文件归属「管理员」用户界面，不会出现在其他用户的文件列表中；可在管理界面「文件管理」中按责任人检索。管理员账号不设有效期和自助续期限制，密码在「账户设置」中修改。
             </div>
           </div>
         </div>` : `
@@ -1969,7 +1982,7 @@ function userFilesHtml(data) {
   const personalAdmin = !!(me.is_admin && Number((me.user || {}).id) === 0);
   return `
     <div class="card">
-      <div class="card-head"><div><h2>我的文件</h2><p>${data.total || 0} 个分享 · ${personalAdmin ? '管理员个人空间，仅显示归你本人负责的文件' : '仅显示归你本人负责的文件，其他用户无法查看或操作'}</p></div><button class="btn btn-sm" type="button" data-action="reload">${icon('refresh')}刷新</button></div>
+      <div class="card-head"><div><h2>我的文件</h2><p>${data.total || 0} 个分享 · ${personalAdmin ? '管理员 · 用户界面，仅显示归你本人负责的文件' : '仅显示归你本人负责的文件，其他用户无法查看或操作'}</p></div><button class="btn btn-sm" type="button" data-action="reload">${icon('refresh')}刷新</button></div>
       <div class="card-body" style="padding-bottom:0">
         <form class="toolbar" data-filter="user/files">
           <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="搜索文件名 / 口令" aria-label="搜索文件名或口令">
@@ -1994,6 +2007,7 @@ function userFilesHtml(data) {
           <td><div class="actions">
             ${!row.is_expired ? `<button class="btn btn-sm" type="button" data-action="copy" data-value="${e(`${location.origin}/#/?code=${encodeURIComponent(row.code)}`)}" title="复制分享链接">${icon('link')}链接</button>` : ''}
             <button class="btn btn-sm" type="button" data-action="copy" data-value="${e(row.code)}">${icon('copy')}口令</button>
+            <button class="btn btn-sm" type="button" data-action="rename-my-file" data-id="${row.id}" data-name="${e(row.name)}" title="修改显示名称">${icon('edit')}重命名</button>
             ${row.can_renew ? `<button class="btn btn-sm" type="button" data-action="renew-my-file" data-id="${row.id}" data-name="${e(row.name)}" data-default-days="${Number(row.renew_default_days || 7)}" data-max="${e(row.max_expire_at || '')}" title="续期不能超过最大持有期限">${icon('clock')}续期</button>` : ''}
             <button class="btn btn-sm btn-danger" type="button" data-action="delete-my-file" data-id="${row.id}" data-name="${e(row.name)}" aria-label="删除 ${e(row.name)}" title="删除分享">${icon('trash')}</button>
           </div></td>
@@ -2031,34 +2045,41 @@ function userRecordsHtml(data) {
     </div>`;
 }
 
-function userSettingsHtml(oauthData) {
+function userSettingsHtml(oauthData, overviewData = {}) {
   const user = (state.me && state.me.user) || {};
   const isRootAdmin = Number(user.id) === 0;
   const providers = (state.config && state.config.oauth_providers) || [];
   const bound = (oauthData && oauthData.data) || [];
-  const boundIds = new Set(bound.map((item) => item.provider_id));
+  const expiry = overviewData.expiry || {};
+  const account = overviewData.user || user;
+  const expireText = account.expire_at ? expiryLabel(account.expire_at) : '未设置';
+  const renewHtml = expiry.self_renew_enabled
+    ? (expiry.can_renew
+      ? `<button class="btn btn-primary" type="button" data-action="renew">${icon('clock')}验证密码并续期</button>`
+      : `<span class="inline-note">${expiry.renew_window_open ? (expiry.renew_available_at ? `下次可续期时间：${e(fmtDateTime(expiry.renew_available_at))}` : '已达到最大有效期，无法继续续期') : `尚未进入续期窗口（${e(fmtDate(expiry.renew_available_at))} 后可续期）`}</span>`)
+    : `<span class="inline-note">管理员已关闭自助续期，请联系管理员。</span>`;
   return `
     ${isRootAdmin ? `<div class="card workspace-banner">
       <div class="card-body">
         <span class="workspace-banner-icon" aria-hidden="true">${icon('shield', 20)}</span>
         <div class="workspace-banner-copy">
-          <h2>管理员个人空间</h2>
-          <p>这里修改的是管理员账号本身的登录/password；全站用户、文件与系统策略请从左上角切换到「管理后台」。</p>
+          <h2>管理员 · 用户界面</h2>
+          <p>这里修改的是管理员账号本身的登录/password；全站用户、文件与系统策略请从左上角切换到「管理」。</p>
         </div>
         <div class="workspace-banner-actions">
-          <button class="btn btn-sm btn-primary" type="button" data-mode="admin">${icon('shield')}进入管理后台</button>
+          <button class="btn btn-sm btn-primary" type="button" data-mode="admin">${icon('shield')}切换到管理界面</button>
         </div>
       </div>
     </div>` : ''}
     <div class="grid-2">
       <div class="card">
-        <div class="card-head"><div><h2>账号信息</h2><p>${isRootAdmin ? '管理员账号属于个人空间，同时拥有管理后台权限' : '如需修改用户名或邮箱请联系管理员'}</p></div></div>
+        <div class="card-head"><div><h2>账号信息</h2><p>${isRootAdmin ? '管理员账号同时拥有用户界面与管理权限' : '如需修改用户名或邮箱请联系管理员'}</p></div></div>
         <div class="card-body">
           <dl class="kv">
             <dt>用户名</dt><dd>${e(user.username || '—')}</dd>
             <dt>邮箱</dt><dd>${e(user.email || '未设置')}</dd>
             <dt>角色</dt><dd>${user.role === 'admin' ? '管理员' : '普通用户'}</dd>
-            <dt>工作区</dt><dd>${isRootAdmin ? '个人空间 / 管理后台' : '个人空间'}</dd>
+            <dt>当前界面</dt><dd>${isRootAdmin ? '管理 / 用户' : '用户'}</dd>
             <dt>有效期</dt><dd>${isRootAdmin ? '管理员账号（不适用）' : e(expiryLabel(user.expire_at))}</dd>
             <dt>注册时间</dt><dd>${fmtDateTime(user.created_at)}</dd>
             <dt>最近登录</dt><dd>${user.last_login_at ? `${fmtDateTime(user.last_login_at)} · ${e(user.last_login_ip || '')}` : '—'}</dd>
@@ -2070,15 +2091,33 @@ function userSettingsHtml(oauthData) {
         <div class="card-body">
           <form data-form="password">
             <div class="field"><label for="pwd-current">当前密码</label><input class="input" id="pwd-current" name="current_password" type="password" ${user.has_password === false ? '' : 'required'} autocomplete="current-password"><p class="field-hint">${user.has_password === false ? '当前账号通过 OAuth 登录，可直接设置密码' : ''}</p></div>
-            <div class="field"><label for="pwd-new">新密码</label><input class="input" id="pwd-new" name="new_password" type="password" autocomplete="new-password" required></div>
+            <div class="field"><label for="pwd-new">新密码</label><input class="input" id="pwd-new" name="new_password" type="password" autocomplete="new-password" required><p class="field-hint">不能包含空格或其他空白字符</p></div>
             <div class="field"><label for="pwd-confirm">确认新密码</label><input class="input" id="pwd-confirm" name="confirm" type="password" autocomplete="new-password" required></div>
             <button class="btn btn-primary" type="submit">保存新密码</button>
           </form>
+          ${!isRootAdmin && user.email && state.config && state.config.auth && state.config.auth.smtp_verified ? `<div class="auth-links" style="justify-content:flex-start"><a href="#/forgot">忘记当前密码？通过邮箱验证码重置</a></div>` : ''}
         </div>
       </div>
     </div>
+    ${isRootAdmin ? `<div class="card">
+      <div class="card-head"><div><h2>管理员账号安全</h2><p>管理员账号不设有效期；修改密码会立即让全部管理端会话失效</p></div></div>
+      <div class="card-body"><div class="inline-note">管理员账号同时拥有用户界面与管理权限，可通过上方「修改密码」轮换全部管理端登录凭证；如需重置站内普通用户的登录会话，请使用管理界面的用户管理或密钥重置功能。</div></div>
+    </div>` : `<div class="card">
+      <div class="card-head"><div><h2>账号续期</h2><p>续期需重新验证密码，并受续期窗口、冷却与最大有效期限制</p></div></div>
+      <div class="card-body">
+        <dl class="kv">
+          <dt>当前到期时间</dt><dd>${e(expireText)}</dd>
+          <dt>最大可到</dt><dd>${expiry.max_expire_at ? e(fmtDate(expiry.max_expire_at)) : '—'}</dd>
+          <dt>每次续期</dt><dd>${Number(expiry.renew_days || 0)} 天</dd>
+          <dt>续期窗口</dt><dd>到期前 ${Number(expiry.renew_window_days || 0)} 天内</dd>
+          <dt>续期冷却</dt><dd>${Number(expiry.renew_cooldown_hours || 0)} 小时</dd>
+          <dt>最大有效期</dt><dd>${Number(expiry.max_user_valid_days || 0) > 0 ? `${Number(expiry.max_user_valid_days)} 天（自账号创建起）` : '—'}</dd>
+        </dl>
+        <div style="margin-top:14px">${renewHtml}</div>
+      </div>
+    </div>`}
     <div class="card">
-      <div class="card-head"><div><h2>第三方登录</h2><p>绑定后可使用 OAuth 账号直接登录</p></div></div>
+      <div class="card-head"><div><h2>第三方登录</h2><p>绑定后可使用 OAuth2.0 账号直接登录</p></div></div>
       <div class="card-body">
         ${isRootAdmin ? `<div class="inline-note">站点管理员账号不支持绑定第三方登录。</div>` : providers.length ? `<div class="stack">${providers.map((provider) => {
           const account = bound.find((item) => item.provider_id === provider.id || item.provider_slug === provider.slug);
@@ -2092,8 +2131,14 @@ function userSettingsHtml(oauthData) {
       </div>
     </div>
     <div class="card">
-      <div class="card-head"><div><h2>登录状态</h2><p>退出后需要重新输入凭证</p></div></div>
-      <div class="card-body"><button class="btn btn-danger" type="button" data-action="logout">${icon('logout')}退出登录</button></div>
+      <div class="card-head"><div><h2>登录会话与账号重置</h2><p>退出当前设备，或重置登录会话让全部设备重新验证身份</p></div></div>
+      <div class="card-body">
+        <div class="toolbar" style="margin:0">
+          ${isRootAdmin ? `<span class="inline-note">管理员账号可通过修改密码轮换全部管理端会话。</span>` : `<button class="btn btn-danger" type="button" data-action="logout-all">${icon('logout')}退出全部设备</button>`}
+          <button class="btn" type="button" data-action="logout">${icon('logout')}退出当前登录</button>
+        </div>
+        ${isRootAdmin ? '' : '<p class="field-hint" style="margin-top:10px">“退出全部设备”会重置当前账号的登录会话；OAuth 绑定关系和个人文件不受影响，所有设备需要重新登录。</p>'}
+      </div>
     </div>`;
 }
 
@@ -2130,7 +2175,7 @@ function adminOverviewHtml(data) {
             <div class="switch-row"><div class="switch-copy"><strong>游客上传</strong><span>${auth.open_upload ? '允许未登录上传' : '仅登录用户可上传'}</span></div>${auth.open_upload ? badge('开放', 'warning') : badge('已关闭', 'success')}</div>
             <div class="switch-row"><div class="switch-copy"><strong>下载验证</strong><span>${auth.download_require_login ? '取件需要登录' : '游客可直接取件'}</span></div>${auth.download_require_login ? badge('已开启', 'success') : badge('免认证', '')}</div>
             <div class="switch-row"><div class="switch-copy"><strong>用户注册</strong><span>${auth.register_enabled ? '已开放注册' : '仅管理员可创建账号'}</span></div>${auth.register_enabled ? badge('开放', 'accent') : badge('已关闭', '')}</div>
-            <div class="switch-row"><div class="switch-copy"><strong>SMTP</strong><span>用于邮箱验证码与密码重置</span></div>${auth.smtp_configured ? badge('已配置', 'success') : badge('未配置', 'warning')}</div>
+            <div class="switch-row"><div class="switch-copy"><strong>SMTP</strong><span>用于邮箱验证码、注册验证与密码重置，需完成配置并通过测试</span></div>${auth.smtp_verified ? badge('已测试', 'success') : (auth.smtp_configured ? badge('未测试', 'warning') : badge('未配置', 'warning'))}</div>
             <div class="switch-row"><div class="switch-copy"><strong>OAuth 登录</strong><span>对接自有 SSO</span></div>${auth.oauth_login_enabled ? badge('已开启', 'success') : badge('已关闭', '')}</div>
           </div>
         </div>
@@ -2477,8 +2522,9 @@ function adminSettingsHtml(data) {
       </div>
 
       <div class="card settings-section" id="settings-smtp">
-        <div class="card-head"><div><h2>SMTP 邮件</h2><p>用于注册验证码、验证码登录与密码重置</p></div>${data.smtp_configured ? badge('已配置', 'success') : badge('未配置', 'warning')}</div>
+        <div class="card-head"><div><h2>SMTP 邮件</h2><p>用于注册验证码、验证码登录与密码重置；修改配置后必须重新测试</p></div>${data.smtp_verified ? badge('已配置 · 测试成功', 'success') : (data.smtp_configured ? badge('已配置 · 未测试', 'warning') : badge('未配置', 'warning'))}</div>
         <div class="card-body">
+          ${data.smtp_configured && !data.smtp_verified ? `<div class="alert alert-info" style="margin-bottom:14px">SMTP 已填写但尚未测试成功。未通过测试前不能开启邮箱验证码登录或邮箱注册；修改任意 SMTP 字段后也需要重新测试。</div>` : ''}
           ${switchRow('smtp_enabled', '启用 SMTP', '关闭后无法发送任何验证码邮件', Number(values.smtp_enabled) === 1)}
           <div class="form-grid" style="margin-top:14px">
             <div class="field"><label for="setting-smtp_host">SMTP 主机</label><input class="input" id="setting-smtp_host" name="smtp_host" value="${e(values.smtp_host || '')}" placeholder="smtp.example.com"></div>
@@ -2617,7 +2663,7 @@ function adminSystemHtml(overview, ip) {
       <div class="card-body">
         <form data-form="admin-password" style="max-width:480px">
           <div class="field"><label for="admin-current">当前密码</label><input class="input" id="admin-current" name="current_password" type="password" autocomplete="current-password" required></div>
-          <div class="field"><label for="admin-new">新密码</label><input class="input" id="admin-new" name="new_password" type="password" autocomplete="new-password" required></div>
+          <div class="field"><label for="admin-new">新密码</label><input class="input" id="admin-new" name="new_password" type="password" autocomplete="new-password" required><p class="field-hint">不能包含空格或其他空白字符</p></div>
           <div class="field"><label for="admin-confirm">确认新密码</label><input class="input" id="admin-confirm" name="confirm" type="password" autocomplete="new-password" required></div>
           <button class="btn btn-primary" type="submit">更新管理员密码</button>
         </form>
@@ -2740,6 +2786,17 @@ async function runAction(action, el) {
     navigate('login', { replace: true });
     return;
   }
+  if (action === 'logout-all') {
+    if (!window.confirm('确定退出全部设备？所有登录会话都会立即失效，需要重新登录。')) return;
+    await api('/user/logout-all', { method: 'POST' });
+    clearSession();
+    rememberNextRoute('');
+    state.loginNotice = '已退出全部设备，请重新登录';
+    state.loginNoticeInfo = true;
+    toast('已退出全部设备');
+    navigate('login', { replace: true });
+    return;
+  }
   if (action === 'reload') {
     renderRoute();
     return;
@@ -2808,6 +2865,10 @@ async function runAction(action, el) {
   }
   if (action === 'renew-my-file') {
     openFileRenewModal(el.dataset.id, el.dataset.name || '', el.dataset.defaultDays || 7, el.dataset.max || '');
+    return;
+  }
+  if (action === 'rename-my-file') {
+    openRenameFileModal(el.dataset.id, el.dataset.name || '');
     return;
   }
   if (action === 'unbind-oauth') {
@@ -2925,7 +2986,8 @@ async function runAction(action, el) {
     const value = email ? email.value.trim() : '';
     if (!value) throw new Error('请先填写测试收件邮箱');
     await api('/admin/smtp/test', { method: 'POST', body: { email: value } });
-    toast('测试邮件已发送，请查收', 'success');
+    toast('测试邮件已发送，SMTP 验证通过', 'success');
+    renderRoute();
     return;
   }
   if (action === 'ip2region-update') {
@@ -3186,6 +3248,16 @@ async function handleForm(kind, form) {
     renderRoute();
     return;
   }
+  if (kind === 'file-rename') {
+    const id = form.dataset.id;
+    const name = String(data.name || '').trim();
+    if (!name) throw new Error('请填写文件名称');
+    await api(`/user/files/${id}`, { method: 'PATCH', body: { name } });
+    closeModal();
+    toast('名称已更新', 'success');
+    renderRoute();
+    return;
+  }
   if (kind === 'file-renew') {
     const id = form.dataset.id;
     const days = Number(data.days || 7);
@@ -3400,6 +3472,17 @@ function openAccountRenewModal() {
     footer: `<button class="btn" type="button" data-close-modal>取消</button><button class="btn btn-primary" type="submit" data-action="submit-account-renew">确认续期</button>`,
   });
   bindFooterSubmit('submit-account-renew');
+}
+
+function openRenameFileModal(id, name) {
+  openModal({
+    title: '重命名分享',
+    body: `<form data-form="file-rename" data-id="${e(id)}">
+      <div class="field"><label for="file-rename-name">显示名称</label><input class="input" id="file-rename-name" name="name" value="${e(name)}" maxlength="255" required><p class="field-hint">仅修改显示名称，不影响口令、链接、大小与剩余取件次数</p></div>
+    </form>`,
+    footer: `<button class="btn" type="button" data-close-modal>取消</button><button class="btn btn-primary" type="submit" data-action="submit-file-rename">保存名称</button>`,
+  });
+  bindFooterSubmit('submit-file-rename');
 }
 
 function openFileRenewModal(id, name, defaultDays, maxExpireAt) {

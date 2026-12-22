@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="./docs/public/logo_small.png" alt="Qingyu Share" width="112" />
+<img src="./docs/public/logo_small.png" alt="QingyuShare" width="112" />
 
-# Qingyu Share
+# QingyuShare
 
 ### A lightweight, secure, self-hosted file & text relay
 
@@ -17,11 +17,11 @@ Share files like picking up a package: upload, hand over the code, retrieve.
 
 <br />
 
-<img src="./.github/images/readme/banner_en.webp" alt="Qingyu Share" width="100%" />
+<img src="./.github/images/readme/banner_en.webp" alt="QingyuShare" width="100%" />
 
 </div>
 
-## ✨ Why Qingyu Share
+## ✨ Why QingyuShare
 
 <table>
 <tr>
@@ -30,7 +30,7 @@ Share files like picking up a package: upload, hand over the code, retrieve.
 <td width="33%" valign="top"><b>Flexible uploads</b><br /><sub>Files, text, drag-and-drop, paste, batch, resumable chunked uploads, and presigned direct or proxy uploads—all through the right path for the job.</sub></td>
 </tr>
 <tr>
-<td width="33%" valign="top"><b>Expire on your terms</b><br /><sub>Expire by day, hour, minute, retrieval count, or never. Expired shares are cleaned automatically with retryable background tasks.</sub></td>
+<td width="33%" valign="top"><b>Expire on your terms</b><br /><sub>Expire by day, hour, minute, or retrieval count (permanent shares are blocked), within hard limits. Expired shares are cleaned automatically with retryable background tasks.</sub></td>
 <td width="33%" valign="top"><b>Own your data</b><br /><sub>Local disk, S3, WebDAV, OneDrive, and OpenDAL backends. Existing NAS files can be shared as codes directly without copying.</sub></td>
 <td width="33%" valign="top"><b>Security first</b><br /><sub>scrypt password hashes, JWT session rotation, same-origin CSRF checks, per-user authorization boundaries, rate limits, and detailed audit logs.</sub></td>
 </tr>
@@ -60,13 +60,13 @@ docker compose up -d
 
 ## 🧭 First run: setup and admin account
 
-Qingyu Share ships with **no default account or password**. On first start:
+QingyuShare ships with **no default account or password**. On first start:
 
 1. Open `http://localhost:12345/setup`
 2. Set the site name, admin account name (defaults to `admin`), and an admin password (at least 8 characters)
 3. After setup you are redirected to the login page and can sign in with that admin account
 
-- **Unified console**: `/console/`, shared by admins and regular users; admins switch between **Personal Space** and **Admin Console** from the top-left workspace switch, with each side remembering its last page
+- **Unified console**: `/console/`, shared by admins and regular users; admins switch between **Admin** and **User** views from the top-left switch, with each side remembering its last page
 - **Public site login**: the login page at `/` also accepts username/email + password, so regular users can sign in for upload and other account features
 - **Regular users**: create them under **Users** in the admin console, or enable registration
 - **Forgot the admin password**: stop the service and run `./qingyu-share reset-admin-password` on a host with access to the data directory, then enter the new password interactively. The reset rotates the session secret and keeps accounts, shares, and configuration. With Docker:
@@ -115,7 +115,7 @@ go build -o qingyu-share ./cmd/qingyu-share
 - Setup page: `http://127.0.0.1:12345/setup`
 - Console: `http://127.0.0.1:12345/console/`
 - The repository does not ship built `themes/` assets, so the public homepage `/` needs a theme build when running from source; `/console/` works directly
-- For the complete public site, use Docker (which builds the themes) or copy a build of [FileCodeBoxFronted](https://github.com/vastsa/FileCodeBoxFronted) into `themes/2024/`
+- For the complete public site, use Docker (which builds the themes) or copy a build of [QingyuShareFronted](https://github.com/qingyu-org/Share) into `themes/2024/`
 
 ## 🧩 Core features
 
@@ -142,7 +142,7 @@ go build -o qingyu-share ./cmd/qingyu-share
 - **MCP**: Streamable HTTP with `share_text` and `share_file` tools; no token required by default, or require an admin token
 - **Auditing**: uploads, downloads, logins, and renewals record IP, region, file name, and size for 30 days by default
 
-## 📦 Migrating from legacy FileCodeBox
+## 📦 Migrating from legacy QingyuShare
 
 - Point the new image at the existing `data/` directory: the SQLite database is upgraded in place, historical columns are added, legacy settings keys are normalized, and accounts, shares, logs, and configuration are preserved
 - Legacy stored files and theme resources remain compatible; existing codes, downloads, and expiry policies keep working
@@ -180,18 +180,18 @@ go build -o qingyu-share ./cmd/qingyu-share
 - [Security](https://fcb-docs.aiuo.net/en/guide/security) · rate limits, sessions, and access protection
 - [MCP integration](https://fcb-docs.aiuo.net/en/guide/mcp) · AI client setup
 - [API reference](https://fcb-docs.aiuo.net/en/api/) · upload, retrieval, and administration
-- [Frontend source](https://github.com/vastsa/FileCodeBoxFronted) · 2024 theme
+- [Frontend source](https://github.com/qingyu-org/Share) · 2024 theme
 
 ## 🤝 Contributing
 
-[Issues](https://github.com/qingyu-org/Share/issues/new/choose) and pull requests are welcome. Qingyu Share is released under [LGPL-3.0](./LICENSE).
+[Issues](https://github.com/qingyu-org/Share/issues/new/choose) and pull requests are welcome. QingyuShare is released under [LGPL-3.0](./LICENSE).
 
 ## ⚠️ Disclaimer
 
-Use Qingyu Share only for lawful file and text sharing. Do not upload, store, or distribute illegal, infringing, or unauthorized content; operators are responsible for deployment security, data compliance, and content moderation.
+Use QingyuShare only for lawful file and text sharing. Do not upload, store, or distribute illegal, infringing, or unauthorized content; operators are responsible for deployment security, data compliance, and content moderation.
 
 <div align="center">
 
-**If Qingyu Share helps you, consider leaving a Star.**
+**If QingyuShare helps you, consider leaving a Star.**
 
 </div>

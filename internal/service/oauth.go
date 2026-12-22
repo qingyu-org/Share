@@ -182,7 +182,7 @@ func (a *App) FetchOAuthUserinfo(ctx context.Context, provider *repo.OAuthProvid
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "FileCodeBox")
+	req.Header.Set("User-Agent", "QingyuShare")
 	client := a.HTTP
 	if client == nil {
 		client = &http.Client{Timeout: 20 * time.Second}

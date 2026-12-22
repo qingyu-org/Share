@@ -1,6 +1,6 @@
 name: Publish release
 
-run-name: Publish Qingyu Share ${{ inputs.version || 'manual' }} from ${{ github.ref_name }}
+run-name: Publish QingyuShare ${{ inputs.version || 'manual' }} from ${{ github.ref_name }}
 
 # 手动发布：校验版本、VERSION 文件与双语发布说明，运行测试与漏洞扫描，
 # 打出 6 个跨平台压缩包，构建 linux/amd64 + linux/arm64 镜像并推送到 GHCR，
@@ -80,7 +80,7 @@ jobs:
         run: bash scripts/check-release-notes.sh "$TAG"
 
   publish:
-    name: Build and publish Qingyu Share ${{ needs.validate.outputs.version }}
+    name: Build and publish QingyuShare ${{ needs.validate.outputs.version }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     needs: validate
@@ -190,7 +190,7 @@ jobs:
         run: |
           notes_file="release-notes/$TAG.md"
           bash scripts/check-release-notes.sh "$TAG"
-          release_title="青羽分享 $TAG · qingyu share"
+          release_title="清羽分享 $TAG"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/release/* --clobber

@@ -1,6 +1,6 @@
 # Admin Panel
 
-FileCodeBox provides a fully-featured admin panel that allows administrators to conveniently manage files, view system status, and modify configurations. This document introduces the various features and usage of the admin panel.
+QingyuShare provides a fully-featured admin panel that allows administrators to conveniently manage files, view system status, and modify configurations. This document introduces the various features and usage of the admin panel.
 
 ## Accessing the Admin Panel
 
@@ -395,7 +395,7 @@ Content-Type: application/json
 
 If you forgot the admin password, you can reset it through the following methods:
 
-1. Stop the FileCodeBox service
+1. Stop the QingyuShare service
 2. Open `data/filecodebox.db` using an SQLite tool
 3. Query the record with `key='settings'` in the `keyvalue` table
 4. Modify the `admin_token` value in the JSON

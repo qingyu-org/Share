@@ -67,7 +67,7 @@ func write(level Level, label, format string, args ...any) {
 		return
 	}
 	msg := fmt.Sprintf(format, args...)
-	fmt.Fprintf(os.Stdout, "%s - FileCodeBox - %s - %s\n", time.Now().Format("2006-01-02 15:04:05"), label, msg)
+	fmt.Fprintf(os.Stdout, "%s - QingyuShare - %s - %s\n", time.Now().Format("2006-01-02 15:04:05"), label, msg)
 }
 
 func Debugf(format string, args ...any) { write(Debug, "DEBUG", format, args...) }

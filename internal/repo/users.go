@@ -211,6 +211,16 @@ func (s *Store) UpdateUserFields(id int64, fields map[string]any) (int64, error)
 	return res.RowsAffected()
 }
 
+// IncrementUserTokenVersion atomically bumps the session generation for a user.
+func (s *Store) IncrementUserTokenVersion(id int64) (bool, error) {
+	res, err := s.DB.Exec(`UPDATE app_users SET token_version = token_version + 1, updated_at = ? WHERE id = ?`, FormatDB(Now()), id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
 // UpdateUserRenewal atomically updates account expiry and records renewal time.
 // When enforceCooldown is true, the update is skipped if another renewal
 // already happened within the same transaction window.

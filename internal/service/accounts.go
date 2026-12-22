@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/qingyu-org/Share/internal/apperr"
 	"github.com/qingyu-org/Share/internal/config"
@@ -45,7 +46,14 @@ func (a *App) ValidateUsername(username string) (string, error) {
 	return username, nil
 }
 
+func containsPasswordWhitespace(value string) bool {
+	return strings.IndexFunc(value, unicode.IsSpace) >= 0
+}
+
 func (a *App) ValidatePassword(password string) (string, error) {
+	if containsPasswordWhitespace(password) {
+		return "", apperr.BadRequest("密码不能包含空格或其他空白字符")
+	}
 	minLen := a.Cfg.Int("password_min_length")
 	if minLen < 6 {
 		minLen = 6
@@ -320,7 +328,7 @@ func (a *App) RegisterUser(username, email, password, code, ip, region, ua strin
 	if !security.IsValidEmail(email) {
 		return nil, apperr.BadRequest("邮箱格式不正确")
 	}
-	if !a.Cfg.Bool("email_register_verify") || !a.SMTPConfigured() {
+	if !a.Cfg.Bool("email_register_verify") || !a.SMTPVerified() {
 		return nil, apperr.Forbidden("邮箱注册未启用，请使用 OAuth 第三方账号登录/注册")
 	}
 	if err := a.VerifyEmailCode(email, code, "register"); err != nil {
@@ -363,7 +371,7 @@ func nullableStr(s string) *string {
 }
 
 func (a *App) LoginWithEmailCode(email, code, ip, region, ua string) (map[string]any, error) {
-	if !a.Cfg.Bool("email_code_login_enabled") {
+	if !a.Cfg.Bool("email_code_login_enabled") || !a.SMTPVerified() {
 		return nil, apperr.Forbidden("邮箱验证码登录未开启")
 	}
 	email = security.NormalizeEmail(email)
@@ -408,8 +416,8 @@ func (a *App) CreateAndSendEmailCode(ctx context.Context, email, purpose, ip str
 	if purpose != "register" && purpose != "login" && purpose != "reset" {
 		return nil, apperr.BadRequest("验证码用途不正确")
 	}
-	if !a.SMTPConfigured() {
-		return nil, apperr.Unavailable("管理员尚未配置 SMTP，无法发送验证码")
+	if !a.SMTPVerified() {
+		return nil, apperr.Unavailable("管理员尚未完成 SMTP 配置与测试，无法发送验证码")
 	}
 	if purpose == "register" && !a.Cfg.Bool("register_enabled") {
 		return nil, apperr.Forbidden("本站未开放注册")
@@ -463,7 +471,7 @@ func (a *App) CreateAndSendEmailCode(ctx context.Context, email, purpose, ip str
 	}
 	siteName := a.Cfg.String("name")
 	if siteName == "" {
-		siteName = "FileCodeBox"
+		siteName = "清羽分享"
 	}
 	subject, text, htmlBody := a.BuildCodeMail(siteName, code, purpose)
 	if err := a.SendEmail(ctx, email, subject, text, htmlBody); err != nil {
@@ -510,6 +518,9 @@ func (a *App) VerifyEmailCode(email, code, purpose string) error {
 }
 
 func (a *App) ResetPasswordByEmail(ctx context.Context, email, code, newPassword, ip, region, ua string) (map[string]any, error) {
+	if !a.SMTPVerified() {
+		return nil, apperr.Unavailable("管理员尚未完成 SMTP 配置与测试，无法通过邮箱重置密码")
+	}
 	newPassword, err := a.ValidatePassword(newPassword)
 	if err != nil {
 		return nil, err
@@ -715,3 +726,22 @@ func (a *App) RenewUser(user *repo.User, days *int, currentPassword, ip, region,
 }
 
 var _ = logger.Infof
+
+// LogoutAllSessions invalidates every session token for a regular database user.
+func (a *App) LogoutAllSessions(actor *Actor) error {
+	if actor == nil || actor.IsGuest {
+		return apperr.Unauthorized("请先登录")
+	}
+	if actor.User == nil {
+		return apperr.BadRequest("管理员账号请通过修改密码重置全部会话")
+	}
+	changed, err := a.Store.IncrementUserTokenVersion(actor.User.ID)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return apperr.NotFound("用户不存在")
+	}
+	a.WriteLog("logout", LogInput{Actor: actor, Detail: "重置登录会话，退出全部设备"})
+	return nil
+}

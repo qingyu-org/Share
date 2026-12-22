@@ -1,10 +1,10 @@
 # 配置说明
 
-FileCodeBox 提供了丰富的配置选项。请优先通过管理面板修改，避免直接编辑数据库造成类型错误或安全配置失效。
+清羽分享 提供了丰富的配置选项。请优先通过管理面板修改，避免直接编辑数据库造成类型错误或安全配置失效。
 
 ## 配置方式
 
-FileCodeBox 支持两种配置方式：
+清羽分享 支持两种配置方式：
 
 1. **控制台配置**（推荐）：访问 `/console/`，在管理后台「认证与站点」「系统与 IP 库」中修改配置
 2. **数据库配置**：配置存储在 `data/filecodebox.db` 数据库中
@@ -19,9 +19,9 @@ FileCodeBox 支持两种配置方式：
 
 | 配置项 | 类型 | 默认值 | 说明 |
 |--------|------|--------|------|
-| `name` | string | `文件快递柜 - FileCodeBox` | 站点名称，显示在页面标题和导航栏 |
-| `description` | string | `开箱即用的文件快传系统` | 站点描述，用于 SEO |
-| `keywords` | string | `FileCodeBox, 文件快递柜...` | 站点关键词，用于 SEO |
+| `name` | string | `清羽分享` | 站点名称，显示在页面标题和导航栏 |
+| `description` | string | `轻量、安全的文件与文本分享服务` | 站点描述，用于 SEO |
+| `keywords` | string | `清羽分享, QingyuShare, 文件分享, 文件中转, 口令分享` | 站点关键词，用于 SEO |
 | `server_host` | string | `0.0.0.0` | 服务监听地址 |
 | `server_port` | int | `12345` | 服务监听端口 |
 | `server_workers` | int | `1` | 工作进程数；SQLite 部署建议保持单进程 |
@@ -184,7 +184,7 @@ FileCodeBox 支持两种配置方式：
 
 ```jsonc
 {
-    "name": "公共文件快递柜",
+    "name": "公共清羽分享",
     "upload_size": 10485760,        # 10MB
     "upload_minute": 1,             # 1分钟
     "upload_count": 5,              # 最多5次

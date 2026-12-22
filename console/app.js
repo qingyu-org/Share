@@ -723,6 +723,7 @@ const NAV = {
       label: '配置',
       items: [
         ['settings', '认证与站点', 'shield'],
+        ['advanced', '公告与存储', 'drive'],
         ['oauth', 'OAuth 服务商', 'globe'],
         ['system', '系统与 IP 库', 'server'],
       ],
@@ -743,6 +744,7 @@ const TITLES = {
   'admin/logs': ['访问日志', '上传、下载与登录审计（按保留期自动清理）'],
   'admin/blacklist': ['IP 黑名单', '自动失败封禁与手动维护的黑名单规则'],
   'admin/settings': ['认证与站点', '登录方式、注册策略、SMTP 与配额默认值'],
+  'admin/advanced': ['公告、存储与 MCP', '站点公告、公开页外观、存储后端与 MCP 接入'],
   'admin/oauth': ['OAuth 服务商', '对接自有 SSO / OIDC 应用'],
   'admin/system': ['系统与 IP 库', '存储、ip2region 与管理员密码'],
 };
@@ -1056,6 +1058,7 @@ async function buildView(mode, view, params) {
   if (view === 'logs') return adminLogsHtml(await fetchAdminLogs());
   if (view === 'blacklist') return adminBlacklistHtml(await fetchAdminBlacklist());
   if (view === 'settings') return adminSettingsHtml(await api('/admin/auth-settings'));
+  if (view === 'advanced') return adminAdvancedHtml(await api('/admin/config/get'));
   if (view === 'oauth') return adminOAuthHtml(await api('/admin/oauth-providers'));
   if (view === 'system') {
     const [overview, ip2region] = await Promise.all([
@@ -2585,6 +2588,131 @@ function adminSettingsHtml(data) {
     </form>`;
 }
 
+function adminAdvancedHtml(cfg) {
+  const values = cfg || {};
+  const v = (key, fallback = '') => e(values[key] ?? fallback);
+  const secretPlaceholder = '留空表示保持当前值';
+  return `
+    <nav class="section-nav" aria-label="高级设置分区">
+      <button type="button" data-action="scroll-to" data-target="advanced-notify">公告与外观</button>
+      <button type="button" data-action="scroll-to" data-target="advanced-storage">存储后端</button>
+      <button type="button" data-action="scroll-to" data-target="advanced-mcp">MCP 接入</button>
+    </nav>
+    <form data-form="advanced-settings" class="stack settings-form">
+      <div class="card settings-section" id="advanced-notify">
+        <div class="card-head"><div><h2>公告与公开页外观</h2><p>影响主站公告、SEO 与公开页控制台入口</p></div></div>
+        <div class="card-body">
+          <div class="form-grid">
+            <div class="field"><label for="advanced-notify_title">公告标题</label><input class="input" id="advanced-notify_title" name="notify_title" value="${v('notify_title')}"></div>
+            <div class="field"><label for="advanced-keywords">站点关键词</label><input class="input" id="advanced-keywords" name="keywords" value="${v('keywords')}"><p class="field-hint">用于 SEO，逗号分隔</p></div>
+            <div class="field full"><label for="advanced-notify_content">公告内容</label><textarea class="textarea" id="advanced-notify_content" name="notify_content" rows="4">${v('notify_content')}</textarea><p class="field-hint">显示在公开页的通知弹窗中，支持简单 HTML</p></div>
+            <div class="field"><label for="advanced-background">公开页背景图 URL</label><input class="input" id="advanced-background" name="background" value="${v('background')}" placeholder="留空使用默认背景"></div>
+            <div class="field"><label for="advanced-opacity">背景遮罩不透明度</label><input class="input" id="advanced-opacity" name="opacity" type="number" min="0.1" max="1" step="0.05" value="${v('opacity', 0.9)}"></div>
+            <div class="field full"><label for="advanced-robots_text">robots.txt</label><textarea class="textarea" id="advanced-robots_text" name="robots_text" rows="3">${v('robots_text')}</textarea></div>
+          </div>
+          ${switchRow('show_admin_addr', '公开页右上角显示控制台入口', '关闭后访客需直接访问 /console/ 登录；管理员与普通用户共用控制台入口', Number(values.show_admin_addr) === 1)}
+        </div>
+      </div>
+
+      <div class="card settings-section" id="advanced-storage">
+        <div class="card-head"><div><h2>存储后端</h2><p>修改存储后端不会自动迁移已有文件，请先在测试环境验证；留空密钥字段表示保持当前值</p></div></div>
+        <div class="card-body">
+          <div class="form-grid">
+            <div class="field"><label for="advanced-file_storage">存储类型</label>
+              <select class="select" id="advanced-file_storage" name="file_storage">
+                <option value="local" ${values.file_storage === 'local' || !values.file_storage ? 'selected' : ''}>本地磁盘（local）</option>
+                <option value="s3" ${values.file_storage === 's3' ? 'selected' : ''}>S3 / 兼容对象存储（s3）</option>
+                <option value="webdav" ${values.file_storage === 'webdav' ? 'selected' : ''}>WebDAV</option>
+                <option value="onedrive" ${values.file_storage === 'onedrive' ? 'selected' : ''}>OneDrive</option>
+                <option value="opendal" ${values.file_storage === 'opendal' ? 'selected' : ''}>OpenDAL（opendal）</option>
+              </select>
+            </div>
+            <div class="field"><label for="advanced-storage_path">本地存储子目录</label><input class="input" id="advanced-storage_path" name="storage_path" value="${v('storage_path')}" placeholder="留空使用默认目录"></div>
+          </div>
+
+          <div class="settings-subsection">
+            <h3>S3 / 兼容对象存储</h3>
+            <div class="form-grid">
+              <div class="field"><label for="advanced-s3_access_key_id">Access Key ID</label><input class="input" id="advanced-s3_access_key_id" name="s3_access_key_id" value="${v('s3_access_key_id')}" autocomplete="off"></div>
+              <div class="field"><label for="advanced-s3_secret_access_key">Secret Access Key</label><input class="input" id="advanced-s3_secret_access_key" name="s3_secret_access_key" type="password" value="" placeholder="${secretPlaceholder}" autocomplete="new-password"></div>
+              <div class="field"><label for="advanced-s3_bucket_name">存储桶名称</label><input class="input" id="advanced-s3_bucket_name" name="s3_bucket_name" value="${v('s3_bucket_name')}"></div>
+              <div class="field"><label for="advanced-s3_endpoint_url">Endpoint URL</label><input class="input" id="advanced-s3_endpoint_url" name="s3_endpoint_url" value="${v('s3_endpoint_url')}" placeholder="https://s3.amazonaws.com"></div>
+              <div class="field"><label for="advanced-s3_region_name">区域</label><input class="input" id="advanced-s3_region_name" name="s3_region_name" value="${v('s3_region_name', 'auto')}"></div>
+              <div class="field"><label for="advanced-s3_signature_version">签名版本</label>
+                <select class="select" id="advanced-s3_signature_version" name="s3_signature_version">
+                  <option value="s3v2" ${values.s3_signature_version === 's3v2' ? 'selected' : ''}>S3v2</option>
+                  <option value="s3v4" ${values.s3_signature_version === 's3v4' ? 'selected' : ''}>S3v4</option>
+                </select>
+              </div>
+              <div class="field"><label for="advanced-s3_hostname">自定义域名</label><input class="input" id="advanced-s3_hostname" name="s3_hostname" value="${v('s3_hostname')}" placeholder="可选"></div>
+              <div class="field"><label for="advanced-s3_addressing_style">地址风格</label>
+                <select class="select" id="advanced-s3_addressing_style" name="s3_addressing_style">
+                  <option value="auto" ${!values.s3_addressing_style || values.s3_addressing_style === 'auto' ? 'selected' : ''}>自动</option>
+                  <option value="path" ${values.s3_addressing_style === 'path' ? 'selected' : ''}>Path-style</option>
+                  <option value="virtual" ${values.s3_addressing_style === 'virtual' ? 'selected' : ''}>Virtual-host</option>
+                </select>
+              </div>
+              <div class="field full"><label for="advanced-aws_session_token">Session Token</label><input class="input" id="advanced-aws_session_token" name="aws_session_token" type="password" value="" placeholder="${secretPlaceholder}" autocomplete="new-password"></div>
+            </div>
+            ${switchRow('s3_proxy', '通过服务端代理访问 S3', '开启后下载走本站代理，适合对象存储需要隐藏或兼容性受限的场景', Number(values.s3_proxy) === 1)}
+          </div>
+
+          <div class="settings-subsection">
+            <h3>WebDAV</h3>
+            <div class="form-grid">
+              <div class="field full"><label for="advanced-webdav_url">WebDAV 地址</label><input class="input" id="advanced-webdav_url" name="webdav_url" value="${v('webdav_url')}" placeholder="https://dav.example.com"></div>
+              <div class="field"><label for="advanced-webdav_root_path">根路径</label><input class="input" id="advanced-webdav_root_path" name="webdav_root_path" value="${v('webdav_root_path', 'filebox_storage')}"></div>
+              <div class="field"><label for="advanced-webdav_username">用户名</label><input class="input" id="advanced-webdav_username" name="webdav_username" value="${v('webdav_username')}" autocomplete="off"></div>
+              <div class="field"><label for="advanced-webdav_password">密码</label><input class="input" id="advanced-webdav_password" name="webdav_password" type="password" value="" placeholder="${secretPlaceholder}" autocomplete="new-password"></div>
+            </div>
+            ${switchRow('webdav_proxy', '通过服务端代理访问 WebDAV', '', Number(values.webdav_proxy) === 1)}
+          </div>
+
+          <div class="settings-subsection">
+            <h3>OneDrive</h3>
+            <div class="form-grid">
+              <div class="field"><label for="advanced-onedrive_domain">租户域名</label><input class="input" id="advanced-onedrive_domain" name="onedrive_domain" value="${v('onedrive_domain')}" placeholder="common 或租户域名"></div>
+              <div class="field"><label for="advanced-onedrive_client_id">Client ID</label><input class="input" id="advanced-onedrive_client_id" name="onedrive_client_id" value="${v('onedrive_client_id')}" autocomplete="off"></div>
+              <div class="field"><label for="advanced-onedrive_username">账号</label><input class="input" id="advanced-onedrive_username" name="onedrive_username" value="${v('onedrive_username')}" autocomplete="off"></div>
+              <div class="field"><label for="advanced-onedrive_password">密码 / 密钥</label><input class="input" id="advanced-onedrive_password" name="onedrive_password" type="password" value="" placeholder="${secretPlaceholder}" autocomplete="new-password"></div>
+              <div class="field"><label for="advanced-onedrive_root_path">根路径</label><input class="input" id="advanced-onedrive_root_path" name="onedrive_root_path" value="${v('onedrive_root_path', 'filebox_storage')}"></div>
+            </div>
+            ${switchRow('onedrive_proxy', '通过服务端代理访问 OneDrive', '', Number(values.onedrive_proxy) === 1)}
+          </div>
+
+          <div class="settings-subsection">
+            <h3>OpenDAL</h3>
+            <div class="form-grid">
+              <div class="field"><label for="advanced-opendal_scheme">OpenDAL Scheme</label><input class="input" id="advanced-opendal_scheme" name="opendal_scheme" value="${v('opendal_scheme', 's3')}" placeholder="s3、gcs、azblob、oss..."></div>
+            </div>
+            <p class="field-hint">OpenDAL 各后端的详细连接参数（opendal_&lt;scheme&gt;_*）请通过环境变量或配置文件配置。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="card settings-section" id="advanced-mcp">
+        <div class="card-head"><div><h2>MCP 接入</h2><p>允许 AI 客户端通过 Streamable HTTP 调用分享能力</p></div></div>
+        <div class="card-body">
+          ${switchRow('mcp_require_token', 'MCP 上传需要管理员 Token', '关闭后游客上传开启时允许免 Token 调用；关闭游客上传时仍强制验证 Token', Number(values.mcp_require_token) === 1)}
+          <div class="form-grid" style="margin-top:14px">
+            <div class="field full"><label for="advanced-mcp_endpoint">MCP 接口地址</label>
+              <div class="input-row">
+                <input class="input" id="advanced-mcp_endpoint" value="${e(location.origin + '/mcp')}" readonly>
+                <button class="btn" type="button" data-action="copy" data-value="${e(location.origin + '/mcp')}">${icon('copy')}复制</button>
+              </div>
+              <p class="field-hint">传输协议：Streamable HTTP；提供 share_text 与 share_file 工具。请求体大小上限请在「认证与站点 → 上传与存储」中调整。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-actions">
+        <span class="settings-actions-hint">保存后立即生效；存储后端切换不会迁移已上传文件</span>
+        <button class="btn btn-primary" type="submit">${icon('check')}保存高级设置</button>
+      </div>
+    </form>`;
+}
+
 function adminOAuthHtml(data) {
   const list = data.data || [];
   list.forEach((provider) => { state.cache.providers[provider.id] = provider; });
@@ -3238,6 +3366,10 @@ async function handleForm(kind, form) {
     await saveAuthSettings(form);
     return;
   }
+  if (kind === 'advanced-settings') {
+    await saveAdvancedSettings(form);
+    return;
+  }
   if (kind === 'renew-account') {
     const result = await api('/user/renew', {
       method: 'POST',
@@ -3627,6 +3759,37 @@ async function saveProviderModal(form) {
   }
   closeModal();
   toast('OAuth 服务商已保存', 'success');
+  renderRoute();
+}
+
+async function saveAdvancedSettings(form) {
+  const formData = new FormData(form);
+  const values = {};
+  const keepSecret = new Set(['s3_secret_access_key', 'aws_session_token', 'webdav_password', 'onedrive_password']);
+  for (const [name, raw] of formData.entries()) {
+    const input = form.elements[name];
+    if (input && input.type === 'checkbox') {
+      values[name] = input.checked ? 1 : 0;
+      continue;
+    }
+    if (input && input.type === 'number') {
+      values[name] = Number(raw || 0);
+      continue;
+    }
+    const value = String(raw);
+    if (keepSecret.has(name) && !value) continue;
+    values[name] = value;
+  }
+  form.querySelectorAll('input[type="checkbox"][name]').forEach((input) => {
+    if (!(input.name in values)) values[input.name] = 0;
+  });
+  await api('/admin/config/update', { method: 'PATCH', body: values });
+  state.shareConfig = null;
+  try {
+    state.config = await api('/auth/config', { auth: false });
+    applySiteBranding();
+  } catch (error) { /* 保存已成功，配置刷新失败时保留现有站点信息 */ }
+  toast('高级设置已保存', 'success');
   renderRoute();
 }
 

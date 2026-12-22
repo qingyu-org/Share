@@ -1,6 +1,14 @@
 # Changelog
 
+## 2.16.0 (2026-12-23)
+
+### Features
+
+* Added an admin "Announcements & Storage" advanced settings page for site notices, SEO keywords, public background/overlay, robots.txt, public console entry visibility, S3 / WebDAV / OneDrive / OpenDAL backend configuration, and MCP token/endpoint settings.
+* Expanded the admin menu so announcement, appearance, storage, and MCP configuration no longer depend on the legacy theme admin.
+
 ## 2.15.0 (2026-12-23)
+
 
 ### Bug Fixes
 
@@ -54,7 +62,7 @@
 
 ## [Unreleased]
 
-<!-- Current release: 2.15.0 x-release-please-version -->
+<!-- Current release: 2.16.0 x-release-please-version -->
 
 ### Added
 

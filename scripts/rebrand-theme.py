@@ -36,12 +36,30 @@ MANIFEST_DESCRIPTION = "清羽分享 · 轻量、安全的文件与文本分享�
 
 BANNER_RE = re.compile(r"const\s+\w+\s*=\s*String\.raw`[^`]*____[^`]*`;\s*console\.info\(\w+\);?")
 
+# Built admin dashboard chunks embed the upstream frontend package version and
+# commit hash. Replace them with the version/commit of this release so the
+# footer no longer reports a stale upstream frontend version.
+VERSION_CONST_RE = re.compile(
+    r'([A-Za-z_$][\w$]*)="([0-9a-fA-F]{7,40})"\.slice\(0,12\),'
+    r'([A-Za-z_$][\w$]*)=Object\.freeze\(\{version:"([^"]+)",commit:\1,displayVersion:[^}]+\}\)'
+)
 
-def rebrand_text(text: str) -> str:
+
+def rebrand_text(text: str, version: str | None = None, commit: str | None = None) -> str:
     for old, new in REPLACEMENTS:
         text = text.replace(old, new)
     # Drop the upstream ASCII art console banner left in the built bundle.
     text = BANNER_RE.sub("", text)
+    if version:
+        def replace_version(match: re.Match[str]) -> str:
+            commit_var, old_commit, info_var = match.group(1), match.group(2), match.group(3)
+            commit12 = commit if commit and re.fullmatch(r"[0-9a-fA-F]{7,40}", commit) else old_commit
+            commit12 = commit12[:12]
+            return (
+                f'{commit_var}="{commit12}".slice(0,12),'
+                f'{info_var}=Object.freeze({{version:"{version}",commit:{commit_var},displayVersion:"{version}"}})'
+            )
+        text = VERSION_CONST_RE.sub(replace_version, text)
     return text
 
 
@@ -58,7 +76,7 @@ def rebrand_manifest(path: Path) -> None:
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def rebrand_dir(root: Path) -> int:
+def rebrand_dir(root: Path, version: str | None = None, commit: str | None = None) -> int:
     changed = 0
     for path in sorted(root.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in TEXT_SUFFIXES:
@@ -71,7 +89,7 @@ def rebrand_dir(root: Path) -> int:
             original = path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             continue
-        updated = rebrand_text(original)
+        updated = rebrand_text(original, version, commit)
         if updated != original:
             path.write_text(updated, encoding="utf-8")
             changed += 1
@@ -79,15 +97,30 @@ def rebrand_dir(root: Path) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 2:
+    version = None
+    commit = None
+    dirs: list[str] = []
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--version" and i + 1 < len(argv):
+            version = argv[i + 1].strip().lstrip("vV")
+            i += 2
+        elif arg == "--commit" and i + 1 < len(argv):
+            commit = argv[i + 1].strip()
+            i += 2
+        else:
+            dirs.append(arg)
+            i += 1
+    if not dirs:
         print(__doc__.strip(), file=sys.stderr)
         return 2
-    for arg in argv[1:]:
+    for arg in dirs:
         root = Path(arg)
         if not root.is_dir():
             print(f"rebrand-theme: directory not found: {root}", file=sys.stderr)
             return 1
-        count = rebrand_dir(root)
+        count = rebrand_dir(root, version, commit)
         print(f"rebrand-theme: updated {count} files in {root}")
     return 0
 

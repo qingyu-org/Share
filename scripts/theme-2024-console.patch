@@ -1,0 +1,132 @@
+diff --git a/src/App.vue b/src/App.vue
+index fe3fc9e..40c378a 100644
+--- a/src/App.vue
++++ b/src/App.vue
+@@ -1,7 +1,7 @@
+ <script setup lang="ts">
+ import { computed, onMounted } from 'vue'
+ import { storeToRefs } from 'pinia'
+-import { RouterLink, RouterView } from 'vue-router'
++import { RouterView } from 'vue-router'
+ import { LogInIcon, ShieldCheckIcon } from 'lucide-vue-next'
+ import { useI18n } from 'vue-i18n'
+ import ThemeToggle from './components/common/ThemeToggle.vue'
+@@ -26,9 +26,11 @@ const { config } = storeToRefs(configStore)
+ const adminStore = useAdminStore()
+ const { t } = useI18n()
+ const { verifySession } = useAdminSession()
+-const showAdminAddress = computed(
+-  () => config.value.show_admin_addr === 1 && (!adminStore.isAuthenticated || adminStore.isAdmin)
+-)
++const showAdminAddress = computed(() => config.value.show_admin_addr === 1)
++const adminEntryHref = computed(() => {
++  if (!adminStore.isAuthenticated) return '/console/#/login'
++  return adminStore.isAdmin ? '/console/#/admin/overview' : '/console/#/user/overview'
++})
+ const adminEntryLabel = computed(() =>
+   t(adminStore.isAuthenticated ? 'admin.session.loggedIn' : 'admin.session.loggedOut')
+ )
+@@ -44,9 +46,9 @@ onMounted(() => {
+       v-if="showGlobalControls"
+       class="fixed top-4 right-4 z-50 flex items-center gap-2 sm:top-6 sm:right-6 sm:gap-3"
+     >
+-      <RouterLink
++      <a
+         v-if="showAdminAddress"
+-        :to="ROUTES.ADMIN"
++        :href="adminEntryHref"
+         class="rounded-full border p-2.5 shadow-sm backdrop-blur-xl transition-all duration-300 hover:scale-105 active:scale-95 sm:p-3"
+         :class="
+           adminStore.isAuthenticated
+@@ -62,7 +64,7 @@ onMounted(() => {
+       >
+         <ShieldCheckIcon v-if="adminStore.isAuthenticated" class="h-5 w-5" />
+         <LogInIcon v-else class="h-5 w-5" />
+-      </RouterLink>
++      </a>
+       <LanguageSwitcher />
+       <ThemeToggle v-model="isDarkMode" />
+     </div>
+diff --git a/src/i18n/locales/en-US.ts b/src/i18n/locales/en-US.ts
+index 75b9a35..29d9580 100644
+--- a/src/i18n/locales/en-US.ts
++++ b/src/i18n/locales/en-US.ts
+@@ -55,8 +55,8 @@ export default {
+   admin: {
+     logout: 'Logout',
+     session: {
+-      loggedIn: 'Signed in, open admin console',
+-      loggedOut: 'Sign in to admin console'
++      loggedIn: 'Signed in, open console',
++      loggedOut: 'Sign in / Register'
+     },
+     mcp: {
+       title: 'MCP Quick Share',
+diff --git a/src/i18n/locales/zh-CN.ts b/src/i18n/locales/zh-CN.ts
+index afb4332..8873f38 100644
+--- a/src/i18n/locales/zh-CN.ts
++++ b/src/i18n/locales/zh-CN.ts
+@@ -55,8 +55,8 @@ export default {
+   admin: {
+     logout: '退出登录',
+     session: {
+-      loggedIn: '已登录，进入管理后台',
+-      loggedOut: '登录管理后台'
++      loggedIn: '已登录，进入控制台',
++      loggedOut: '登录 / 注册'
+     },
+     mcp: {
+       title: 'MCP 快捷分享',
+diff --git a/src/router/index.ts b/src/router/index.ts
+index ab36ec0..efda2e6 100644
+--- a/src/router/index.ts
++++ b/src/router/index.ts
+@@ -110,7 +110,27 @@ const router = createRouter({
+   routes
+ })
+ 
++const consoleAdminTarget = (path: string) => {
++  const section = path.replace(/^\/admin\/?/, '').split('/')[0]
++  const map: Record<string, string> = {
++    dashboard: 'overview',
++    files: 'files',
++    local: 'local',
++    settings: 'settings',
++    mcp: 'settings'
++  }
++  return `/console/#/admin/${map[section] || 'overview'}`
++}
++
+ router.beforeEach((to) => {
++  if (to.path === ROUTES.LOGIN) {
++    window.location.replace('/console/#/login')
++    return false
++  }
++  if (to.path === ROUTES.ADMIN || to.path.startsWith(`${ROUTES.ADMIN}/`)) {
++    window.location.replace(consoleAdminTarget(to.path))
++    return false
++  }
+   if (to.meta.requiresAuth && !hasValidStoredAdminSession()) {
+     return {
+       path: ROUTES.LOGIN,
+diff --git a/src/views/SendFileView.vue b/src/views/SendFileView.vue
+index 7590dfd..c2ed801 100644
+--- a/src/views/SendFileView.vue
++++ b/src/views/SendFileView.vue
+@@ -202,7 +202,6 @@ import SideDrawer from '@/components/common/SideDrawer.vue'
+ import SentRecordList from '@/components/common/SentRecordList.vue'
+ import SentRecordDetailModal from '@/components/common/SentRecordDetailModal.vue'
+ import { useInjectedDarkMode, useSendFlow, useSiteBackground } from '@/composables'
+-import { ROUTES } from '@/constants'
+ 
+ const isDarkMode = useInjectedDarkMode()
+ const { hasBackground, backgroundStyle } = useSiteBackground()
+@@ -243,7 +242,7 @@ const {
+ } = useSendFlow()
+ 
+ const goLoginForUpload = () => {
+-  router.push({ path: ROUTES.LOGIN, query: { redirect: ROUTES.SEND } })
++  window.location.href = '/console/#/login'
+ }
+ 
+ const toRetrieve = () => {

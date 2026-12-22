@@ -1,6 +1,14 @@
 # Changelog
 
+## 2.15.0 (2026-12-23)
+
+### Bug Fixes
+
+* Public-site login, the top-right console entry, and legacy theme admin routes now open the unified console: admins land in the admin view with the 管理 / 用户 switch, regular users land in the user view, and the login page exposes OAuth2.0 and email authentication.
+* Theme build assets now report the current release as their frontend version instead of the stale upstream 2.4.0 and old commit hash.
+
 ## 2.14.0 (2026-12-23)
+
 
 ### Features
 
@@ -46,7 +54,7 @@
 
 ## [Unreleased]
 
-<!-- Current release: 2.14.0 x-release-please-version -->
+<!-- Current release: 2.15.0 x-release-please-version -->
 
 ### Added
 

@@ -39,3 +39,9 @@ docs/.vitepress/dist/
 .html
 
 AGENTS.md
+
+# Embedded ip2region databases are fetched at build time
+internal/ipdata/data/*.xdb
+
+# Local visual verification screenshots
+/preview/

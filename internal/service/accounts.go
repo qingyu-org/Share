@@ -97,6 +97,7 @@ func (a *App) SerializeUser(user *repo.User, includeAdminFields bool) map[string
 		"id":                   user.ID,
 		"username":             user.Username,
 		"email":                nullableString(user.Email),
+		"avatar":               nullableString(user.Avatar),
 		"role":                 user.Role,
 		"status":               user.Status,
 		"must_change_password": user.MustChangepassword,
@@ -141,6 +142,7 @@ func (a *App) AdminPublicAccount() map[string]any {
 		"id":                   AdminUserID,
 		"username":             a.Cfg.AdminUsername(),
 		"email":                nil,
+		"avatar":               a.adminAvatar(),
 		"role":                 RoleAdmin,
 		"status":               StatusActive,
 		"is_admin":             true,
@@ -156,6 +158,18 @@ func (a *App) AdminPublicAccount() map[string]any {
 			"upload_bytes": 0, "download_bytes": 0, "upload_count": 0, "download_count": 0,
 		},
 	}
+}
+
+func (a *App) adminAvatar() string {
+	raw, ok, err := a.Store.GetKV("admin_avatar")
+	if err != nil || !ok || len(raw) == 0 {
+		return ""
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return ""
+	}
+	return value
 }
 
 func (a *App) looksLikeAdminAccount(account string) bool {

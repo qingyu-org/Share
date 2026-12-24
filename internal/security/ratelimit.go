@@ -140,6 +140,13 @@ func (l *IPRateLimiter) RemoveExpired() {
 	}
 }
 
+func (l *IPRateLimiter) Reset(ip string) {
+	key := RateLimitKey(ip)
+	l.mu.Lock()
+	l.removeLocked(key)
+	l.mu.Unlock()
+}
+
 func (l *IPRateLimiter) Clear() {
 	l.mu.Lock()
 	l.ips = map[string]*ipRecord{}

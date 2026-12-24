@@ -47,7 +47,7 @@ docker run -d --restart unless-stopped \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
   --name qingyu-share \
-  ghcr.io/qingyu-org/share:2.16.0 # x-release-please-version
+  ghcr.io/qingyu-org/share:2.17.0 # x-release-please-version
 ```
 
 打开 `http://localhost:12345` 完成首次初始化。生产环境建议固定版本号；`latest` 始终指向最新正式版。
@@ -80,8 +80,8 @@ docker compose run --rm --no-deps qingyu-share reset-admin-password
 
 ## 🐳 Docker 与部署
 
-- **多阶段构建**：Node 阶段拉取并编译 2023 / 2024 主题（含多用户登录补丁与清羽分享品牌图标）；Go 阶段编译单二进制；运行时基于 Debian slim，仅保留二进制、静态资源与 OpenDAL 原生库所需的 glibc。
-- **数据目录**：`/app/data` 保存 `filecodebox.db`、上传文件、`ip2region.xdb` 等；升级时只替换镜像并保留数据卷。
+- **多阶段构建**：Node 阶段拉取并编译唯一的 2024 主题（含多用户登录、CAPTCHA 与纸质手绘风格补丁及清羽分享品牌图标）；Go 阶段编译单二进制；运行时基于 Debian slim，仅保留二进制、静态资源与 OpenDAL 原生库所需的 glibc。
+- **数据目录**：`/app/data` 保存 `filecodebox.db`、上传文件等（ip2region IPv4/IPv6 数据库已内置于二进制）；升级时只替换镜像并保留数据卷。
 - **单进程运行**：请保持 `WORKERS=1`，进程内限流与配置写锁不跨进程共享。
 - **反向代理**：设置 `FORWARDED_ALLOW_IPS` 为代理网段，并在后台「认证与站点 → 站点公开地址」填写外部域名，确保日志归属地与 OAuth 回调地址正确。
 - **健康检查**：镜像与 Compose 均内置 `GET /health` 健康检查，初始化前也返回 200。

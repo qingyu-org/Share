@@ -14,7 +14,7 @@ import (
 
 var configIntFields = map[string]bool{
 	"admin_session_expire": true, "enable_chunk": true, "error_count": true, "error_minute": true,
-	"login_count": true, "login_minute": true, "max_save_seconds": true, "onedrive_proxy": true,
+	"login_count": true, "login_minute": true, "register_count": true, "register_minute": true, "max_save_seconds": true, "onedrive_proxy": true,
 	"open_upload": true, "mcp_require_token": true, "port": true, "s3_proxy": true,
 	"server_port": true, "server_workers": true, "show_admin_addr": true, "storage_limit": true,
 	"upload_count": true, "upload_minute": true, "upload_size": true, "max_chunk_count": true,
@@ -33,6 +33,7 @@ var configIntFields = map[string]bool{
 	"smtp_use_tls": true, "smtp_use_ssl": true, "email_code_ttl_seconds": true,
 	"email_code_cooldown_seconds": true, "email_code_daily_limit": true,
 	"ip2region_enabled": true, "ip2region_auto_download": true,
+	"captcha_enabled":   true,
 	"renew_window_days": true, "renew_cooldown_hours": true,
 	"ip_blacklist_enabled": true, "ip_blacklist_threshold": true,
 	"ip_blacklist_window_minutes": true, "ip_blacklist_duration_minutes": true,
@@ -61,7 +62,7 @@ func (a *App) UpdateAdminConfig(ctx context.Context, data map[string]any) error 
 	}
 	updateData := map[string]any{}
 	for k, v := range data {
-		if k == "themes_choices" {
+		if k == "themes_choices" || k == "themes_select" {
 			continue
 		}
 		if _, ok := config.DefaultConfig[k]; !ok || config.InternalConfigKeys[k] {
@@ -122,6 +123,16 @@ func (a *App) UpdateAdminConfig(ctx context.Context, data map[string]any) error 
 			next[key] = value
 		}
 	}
+	if v, ok := updateData["code_generate_type"]; ok {
+		codeType := strings.ToLower(strings.TrimSpace(fmt.Sprint(v)))
+		if codeType != "number" && codeType != "secret" {
+			return apperr.BadRequest("code_generate_type 仅支持 number（纯数字）或 secret（数字 + 字母）")
+		}
+		next["code_generate_type"] = codeType
+	}
+	// The bundled 2024 theme is the only supported public theme.
+	next["themes_select"] = "themes/2024"
+	next["themes_choices"] = config.DefaultConfig["themes_choices"]
 	for _, policyKey := range []string{"register_enabled", "oauth_login_enabled", "oauth_register_enabled"} {
 		if _, ok := updateData[policyKey]; ok {
 			next[config.AuthPolicySavedKey] = 1
@@ -189,7 +200,7 @@ func (a *App) UpdateAdminConfig(ctx context.Context, data map[string]any) error 
 	if n := intAt("chunk_expire_hours"); n < 1 || n > config.ChunkExpireHoursMax {
 		return apperr.BadRequest(fmt.Sprintf("chunk_expire_hours 必须在 1-%d 之间", config.ChunkExpireHoursMax))
 	}
-	for _, key := range []string{"error_count", "error_minute", "login_count", "login_minute", "upload_count", "upload_minute"} {
+	for _, key := range []string{"error_count", "error_minute", "login_count", "login_minute", "register_count", "register_minute", "upload_count", "upload_minute"} {
 		max := int64(config.RateLimitWindowMax)
 		if strings.HasSuffix(key, "_count") {
 			max = config.RateLimitCountMax
@@ -321,7 +332,7 @@ func (a *App) UpdateAdminConfig(ctx context.Context, data map[string]any) error 
 var authSettingKeys = []string{
 	"name", "description", "site_icon", "public_url", "page_explain", "upload_size",
 	"max_chunk_count", "max_chunk_size", "max_concurrent_chunk_uploads", "mcp_max_body_size",
-	"storage_limit", "allowed_file_types", "expire_style", "enable_chunk", "register_enabled",
+	"storage_limit", "allowed_file_types", "expire_style", "code_generate_type", "enable_chunk", "register_enabled",
 	"password_login_enabled", "email_login_enabled", "email_code_login_enabled",
 	"email_register_verify", "oauth_login_enabled", "oauth_register_enabled", "oauth_auto_link_email",
 	"download_require_login", "open_upload", "user_session_expire_days", "admin_session_expire", "password_min_length",
@@ -330,7 +341,8 @@ var authSettingKeys = []string{
 	"default_daily_download_count", "default_download_bytes_limit", "default_storage_bytes_limit",
 	"max_expire_count", "default_download_limit", "default_expire_style", "default_expire_value",
 	"file_renew_days", "max_save_seconds", "chunk_expire_hours", "log_retention_days",
-	"error_count", "error_minute", "login_count", "login_minute", "upload_count", "upload_minute",
+	"error_count", "error_minute", "login_count", "login_minute", "register_count", "register_minute",
+	"upload_count", "upload_minute",
 	"smtp_enabled", "smtp_host", "smtp_port",
 	"smtp_username", "smtp_password", "smtp_from", "smtp_from_name", "smtp_use_tls",
 	"smtp_use_ssl", "email_code_ttl_seconds", "email_code_cooldown_seconds",
@@ -339,6 +351,9 @@ var authSettingKeys = []string{
 	"renew_window_days", "renew_cooldown_hours",
 	"ip_blacklist_enabled", "ip_blacklist_threshold",
 	"ip_blacklist_window_minutes", "ip_blacklist_duration_minutes",
+	"captcha_enabled", "captcha_provider", "cap_api_endpoint", "cap_secret",
+	"cap_widget_script", "cap_wasm_url", "cap_hashwx_url",
+	"geetest_captcha_id", "geetest_captcha_key",
 }
 
 var authIntKeys = map[string]bool{
@@ -353,6 +368,7 @@ var authIntKeys = map[string]bool{
 	"max_expire_count": true, "default_download_limit": true, "default_expire_value": true,
 	"file_renew_days": true, "max_save_seconds": true, "chunk_expire_hours": true,
 	"error_count": true, "error_minute": true, "login_count": true, "login_minute": true,
+	"register_count": true, "register_minute": true,
 	"upload_count": true, "upload_minute": true,
 	"upload_size": true, "max_chunk_count": true, "max_chunk_size": true,
 	"max_concurrent_chunk_uploads": true, "mcp_max_body_size": true, "storage_limit": true,
@@ -360,6 +376,7 @@ var authIntKeys = map[string]bool{
 	"smtp_use_tls": true, "smtp_use_ssl": true, "email_code_ttl_seconds": true,
 	"email_code_cooldown_seconds": true, "email_code_daily_limit": true,
 	"ip2region_enabled": true, "ip2region_auto_download": true,
+	"captcha_enabled":   true,
 	"renew_window_days": true, "renew_cooldown_hours": true,
 	"ip_blacklist_enabled": true, "ip_blacklist_threshold": true,
 	"ip_blacklist_window_minutes": true, "ip_blacklist_duration_minutes": true,
@@ -378,8 +395,10 @@ func (a *App) GetAuthSettings() map[string]any {
 	for _, key := range authSettingKeys {
 		values[key] = a.Cfg.Get(key)
 	}
-	if v, _ := values["smtp_password"].(string); v != "" {
-		values["smtp_password"] = "••••••••"
+	for _, key := range []string{"smtp_password", "cap_secret", "geetest_captcha_key"} {
+		if v, _ := values[key].(string); v != "" {
+			values[key] = "••••••••"
+		}
 	}
 	oauthReady, _ := a.Store.HasEnabledOAuthProvider(0)
 	return map[string]any{
@@ -388,6 +407,7 @@ func (a *App) GetAuthSettings() map[string]any {
 		"smtp_verified":      a.SMTPVerified(),
 		"oauth_ready":        oauthReady,
 		"oauth_callback_url": "/auth/oauth/callback",
+		"captcha_ready":      a.CaptchaEnabled(),
 	}
 }
 
@@ -491,6 +511,32 @@ func coerceAuthSettings(values map[string]any) (map[string]any, error) {
 		}
 		next["public_url"] = normalized
 	}
+	if v, ok := next["captcha_provider"]; ok {
+		provider := strings.ToLower(strings.TrimSpace(fmt.Sprint(v)))
+		if provider != CaptchaProviderCap && provider != CaptchaProviderGeetest {
+			return nil, apperr.BadRequest("人机验证方式仅支持 Cap 或极验")
+		}
+		next["captcha_provider"] = provider
+	}
+	for _, key := range []string{"cap_api_endpoint", "cap_widget_script", "cap_wasm_url", "cap_hashwx_url"} {
+		if v, ok := next[key]; ok {
+			value := strings.TrimSpace(fmt.Sprint(v))
+			if value != "" && !isHTTPURL(value) {
+				return nil, apperr.BadRequest(key + " 必须是 http(s) 完整 URL")
+			}
+			if key == "cap_api_endpoint" && value != "" && !strings.HasSuffix(value, "/") {
+				value += "/"
+			}
+			next[key] = value
+		}
+	}
+	if v, ok := next["code_generate_type"]; ok {
+		codeType := strings.ToLower(strings.TrimSpace(fmt.Sprint(v)))
+		if codeType != "number" && codeType != "secret" {
+			return nil, apperr.BadRequest("取件码类型仅支持纯数字（number）或数字 + 字母（secret）")
+		}
+		next["code_generate_type"] = codeType
+	}
 	if v, ok := next["expire_style"]; ok {
 		items := v.([]string)
 		if len(items) == 0 {
@@ -534,6 +580,7 @@ func coerceAuthSettings(values map[string]any) (map[string]any, error) {
 		"chunk_expire_hours":   {1, config.ChunkExpireHoursMax},
 		"error_count":          {1, config.RateLimitCountMax}, "error_minute": {1, config.RateLimitWindowMax},
 		"login_count": {1, config.RateLimitCountMax}, "login_minute": {1, config.RateLimitWindowMax},
+		"register_count": {1, config.RateLimitCountMax}, "register_minute": {1, config.RateLimitWindowMax},
 		"upload_count": {1, config.RateLimitCountMax}, "upload_minute": {1, config.RateLimitWindowMax},
 		"max_save_seconds":       {3600, config.MaxSaveSecondsHard},
 		"ip_blacklist_threshold": {3, 100}, "ip_blacklist_window_minutes": {1, 1440},
@@ -582,8 +629,10 @@ func (a *App) UpdateAuthSettings(ctx context.Context, values map[string]any) err
 	for k, v := range nextValues {
 		merged[k] = v
 	}
-	if v, _ := merged["smtp_password"].(string); v == "••••••••" {
-		merged["smtp_password"] = a.Cfg.Get("smtp_password")
+	for _, key := range []string{"smtp_password", "cap_secret", "geetest_captcha_key"} {
+		if v, _ := merged[key].(string); v == "••••••••" {
+			merged[key] = a.Cfg.Get(key)
+		}
 	}
 	if err := normalizeDefaultExpireInConfig(merged); err != nil {
 		return err
@@ -592,6 +641,19 @@ func (a *App) UpdateAuthSettings(ctx context.Context, values map[string]any) err
 	maxUserDays, _ := config.IntValue(merged["max_user_valid_days"])
 	if defaultUserDays > maxUserDays {
 		return apperr.BadRequest("新用户默认有效期不能超过用户最大有效期")
+	}
+	captchaProvider := strings.ToLower(strings.TrimSpace(fmt.Sprint(merged["captcha_provider"])))
+	if captchaProvider != CaptchaProviderCap && captchaProvider != CaptchaProviderGeetest {
+		return apperr.BadRequest("人机验证方式仅支持 Cap 或极验")
+	}
+	if config.BoolValue(merged["captcha_enabled"]) {
+		if captchaProvider == CaptchaProviderCap {
+			if strings.TrimSpace(fmt.Sprint(merged["cap_api_endpoint"])) == "" || strings.TrimSpace(fmt.Sprint(merged["cap_secret"])) == "" {
+				return apperr.BadRequest("启用 Cap 人机验证前必须填写验证端点与 Secret Key")
+			}
+		} else if strings.TrimSpace(fmt.Sprint(merged["geetest_captcha_id"])) == "" || strings.TrimSpace(fmt.Sprint(merged["geetest_captcha_key"])) == "" {
+			return apperr.BadRequest("启用极验人机验证前必须填写 Captcha ID 与 Captcha Key")
+		}
 	}
 	smtpReady := config.BoolValue(merged["smtp_enabled"]) && strings.TrimSpace(fmt.Sprint(merged["smtp_host"])) != "" && strings.TrimSpace(fmt.Sprint(merged["smtp_from"])) != ""
 	if smtpReady && config.BoolValue(merged["smtp_use_tls"]) && config.BoolValue(merged["smtp_use_ssl"]) {
@@ -633,7 +695,7 @@ func (a *App) UpdateAuthSettings(ctx context.Context, values map[string]any) err
 		_ = json.Unmarshal(raw, &stored)
 	}
 	for key, value := range nextValues {
-		if key == "smtp_password" {
+		if key == "smtp_password" || key == "cap_secret" || key == "geetest_captcha_key" {
 			if s, ok := value.(string); ok && (s == "" || s == "••••••••") {
 				continue
 			}

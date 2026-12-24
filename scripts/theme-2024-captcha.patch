@@ -1,0 +1,60 @@
+diff --git a/src/services/client.ts b/src/services/client.ts
+index 15a26ea..8daef93 100644
+--- a/src/services/client.ts
++++ b/src/services/client.ts
+@@ -44,6 +44,16 @@ const getSetupPath = (payload?: ApiErrorPayload) => {
+   return ''
+ }
+ 
++type CaptchaDetail = { code?: string; scope?: string; provider?: string }
++type CaptchaRetryConfig = InternalAxiosRequestConfig & { _captchaRetry?: boolean }
++
++const captchaDetail = (error: AxiosError<ApiErrorPayload>): CaptchaDetail | null => {
++  if (error.response?.status !== 423) return null
++  const detail = error.response.data?.detail
++  if (!detail || typeof detail !== 'object') return null
++  return detail as CaptchaDetail
++}
++
+ const handleAuthError = (error: AxiosError<ApiErrorPayload>) => {
+   if (error.response?.status === API_STATUS_CODES.SETUP_REQUIRED) {
+     window.dispatchEvent(
+@@ -60,12 +70,36 @@ const handleAuthError = (error: AxiosError<ApiErrorPayload>) => {
+   return Promise.reject(error)
+ }
+ 
++const handleCaptchaError = (client: typeof apiClient | typeof rawApiClient) => {
++  const interceptor = async (error: AxiosError<ApiErrorPayload>) => {
++    const detail = captchaDetail(error)
++    if (detail?.code === 'CAPTCHA_REQUIRED') {
++      const config = error.config as CaptchaRetryConfig | undefined
++      const verifier = (window as unknown as { QingyuCaptcha?: { verify?: (value: CaptchaDetail) => Promise<boolean> } }).QingyuCaptcha
++      if (config && !config._captchaRetry && verifier && typeof verifier.verify === 'function') {
++        let passed = false
++        try {
++          passed = await verifier.verify(detail)
++        } catch {
++          passed = false
++        }
++        if (passed) {
++          config._captchaRetry = true
++          return client(config as never) as never
++        }
++      }
++    }
++    return handleAuthError(error)
++  }
++  return interceptor
++}
++
+ apiClient.interceptors.request.use(attachAuthToken, (error) => Promise.reject(error))
+ 
+ rawApiClient.interceptors.request.use(attachAuthToken, (error) => Promise.reject(error))
+ 
+-apiClient.interceptors.response.use((response) => response.data, handleAuthError)
++apiClient.interceptors.response.use((response) => response.data, handleCaptchaError(apiClient))
+ 
+-rawApiClient.interceptors.response.use((response) => response, handleAuthError)
++rawApiClient.interceptors.response.use((response) => response, handleCaptchaError(rawApiClient))
+ 
+ export default apiClient

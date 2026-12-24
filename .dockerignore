@@ -38,3 +38,6 @@ node_modules/
 
 # Test sources
 tests/
+
+# Build-time ip2region downloads are refreshed inside the builder
+internal/ipdata/data/*.xdb

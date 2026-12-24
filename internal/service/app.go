@@ -88,6 +88,7 @@ func NewApp(db *sql.DB, cfg *config.Settings, version, baseDir, dataRoot string)
 			"email_code":     security.NewIPRateLimiter(10, 60),
 			"password_reset": security.NewIPRateLimiter(5, 60),
 			"oauth":          security.NewIPRateLimiter(20, 10),
+			"captcha":        security.NewIPRateLimiter(30, 10),
 		},
 		Upload:        NewUploadCoordinator(),
 		HTTP:          &http.Client{Timeout: 120 * time.Second},
@@ -106,6 +107,7 @@ func (a *App) syncRateLimits() {
 	a.Limiters["metadata"].SetLimit(a.Cfg.Int("error_count"), a.Cfg.Int("error_minute"))
 	a.Limiters["upload"].SetLimit(a.Cfg.Int("upload_count"), a.Cfg.Int("upload_minute"))
 	a.Limiters["login"].SetLimit(a.Cfg.Int("login_count"), a.Cfg.Int("login_minute"))
+	a.Limiters["register"].SetLimit(a.Cfg.Int("register_count"), a.Cfg.Int("register_minute"))
 }
 
 // EnsureSettingsRow creates the settings row with secure defaults if missing.

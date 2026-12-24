@@ -115,9 +115,17 @@ Console responses carry a strict CSP (same-origin scripts only), `X-Frame-Option
 
 Uploads, downloads, logins, registrations, renewals and admin actions are written to `access_logs`, retained for 30 days by default (`log_retention_days`). Each record includes user, file, size, IP, User-Agent and region.
 
-IP regions use the ip2region v4 xdb database:
+IP regions use the embedded ip2region xdb databases (IPv4 + IPv6):
 
-- Downloaded automatically from jsDelivr to `data/ip2region.xdb` when missing.
-- Can be updated manually under **System → IP database**, or pointed at an internal mirror via `ip2region_download_url`.
-- Failure to download never blocks uploads/downloads; only the region field is empty.
-- The reader currently supports IPv4.
+- Every image or release build downloads the latest `ip2region_v4.xdb` and `ip2region_v6.xdb` and embeds them, so no runtime download is required.
+- Private and reserved addresses are displayed as **Local network** / **Reserved address** instead of raw Reserved fields.
+- IPv4/IPv6 readiness is shown under **System → IP database**; `ip2region_xdb_path` can still override the IPv4 file.
+- Turning off **Record IP region** keeps only the IP in logs.
+
+## Human verification
+
+When a rate-limit window exceeds its configured count, a verification card appears if a provider is enabled and fully configured:
+
+- Self-hosted [Cap](https://github.com/tiagozip/cap): API endpoint including the site key and the secret key, with optional custom widget/WASM URLs.
+- GeeTest v4: Captcha ID and Captcha Key verified server-side.
+- A successful verification resets only the rate-limit bucket that triggered it; without a provider the request is rejected as before.

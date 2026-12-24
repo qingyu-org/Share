@@ -1,0 +1,23 @@
+diff --git a/src/composables/useTheme.ts b/src/composables/useTheme.ts
+index 63fe823..1729bb8 100644
+--- a/src/composables/useTheme.ts
++++ b/src/composables/useTheme.ts
+@@ -48,15 +48,10 @@ export function useTheme() {
+     }
+   }
+   
+-  // 切换主题
++  // 切换主题：按钮只显示太阳/月亮，点击时直接在浅色与深色之间切换，
++  // 避免系统浅色时第一次点击进入「浅色」状态而看起来没有变化。
+   const toggleTheme = () => {
+-    if (themeMode.value === THEME_MODES.LIGHT) {
+-      setThemeMode(THEME_MODES.DARK)
+-    } else if (themeMode.value === THEME_MODES.DARK) {
+-      setThemeMode(THEME_MODES.SYSTEM)
+-    } else {
+-      setThemeMode(THEME_MODES.LIGHT)
+-    }
++    setThemeMode(isDarkMode.value ? THEME_MODES.LIGHT : THEME_MODES.DARK)
+   }
+   
+   // 监听系统主题变化

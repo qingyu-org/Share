@@ -101,7 +101,6 @@ var DefaultConfig = map[string]any{
 	"opacity":                      0.9,
 	"background":                   "",
 	"themes_choices": []any{
-		map[string]any{"name": "2023", "key": "themes/2023", "author": "Lan", "version": "1.0"},
 		map[string]any{"name": "2024", "key": "themes/2024", "author": "Lan", "version": "1.0"},
 	},
 	"themes_select":      "themes/2024",
@@ -109,6 +108,8 @@ var DefaultConfig = map[string]any{
 	"error_count":        10,
 	"login_count":        5,
 	"login_minute":       15,
+	"register_count":     5,
+	"register_minute":    60,
 	"server_workers":     1,
 	"server_host":        "0.0.0.0",
 	"server_port":        12345,
@@ -163,9 +164,19 @@ var DefaultConfig = map[string]any{
 	"email_code_daily_limit":      10,
 
 	"ip2region_enabled":       1,
-	"ip2region_auto_download": 1,
+	"ip2region_auto_download": 0,
 	"ip2region_xdb_path":      "",
-	"ip2region_download_url":  "https://cdn.jsdelivr.net/gh/lionsoul2014/ip2region@master/data/ip2region_v4.xdb",
+	"ip2region_download_url":  "",
+
+	"captcha_enabled":     0,
+	"captcha_provider":    "cap",
+	"cap_api_endpoint":    "",
+	"cap_secret":          "",
+	"cap_widget_script":   "https://cdn.jsdelivr.net/npm/cap-widget@0.1.69",
+	"cap_wasm_url":        "",
+	"cap_hashwx_url":      "",
+	"geetest_captcha_id":  "",
+	"geetest_captcha_key": "",
 
 	"ip_blacklist_enabled":          1,
 	"ip_blacklist_threshold":        10,
@@ -175,10 +186,12 @@ var DefaultConfig = map[string]any{
 
 // InternalConfigKeys are never exposed through the generic config API.
 var InternalConfigKeys = map[string]bool{
-	"jwt_secret":        true,
-	"admin_username":    true,
-	"smtp_verified_sig": true,
-	AuthPolicySavedKey:  true,
+	"jwt_secret":          true,
+	"admin_username":      true,
+	"smtp_verified_sig":   true,
+	"cap_secret":          true,
+	"geetest_captcha_key": true,
+	AuthPolicySavedKey:    true,
 }
 
 // Settings is a concurrency-safe snapshot of defaults overlaid with the DB row.
@@ -203,6 +216,9 @@ func (s *Settings) Replace(user map[string]any) {
 	for k, v := range user {
 		merged[k] = cloneValue(v)
 	}
+	// Only the bundled 2024 paper theme is supported; ignore legacy persisted choices.
+	merged["themes_select"] = "themes/2024"
+	merged["themes_choices"] = cloneValue(DefaultConfig["themes_choices"])
 	s.mu.Lock()
 	s.user = cloneMap(user)
 	s.values = merged
@@ -738,6 +754,21 @@ func NormalizeAdminUsername(value string) (string, error) {
 	return username, nil
 }
 
+// NormalizeCodeGenerateType maps legacy aliases to the two public share-code styles.
+func NormalizeCodeGenerateType(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "num", "number":
+		return "number"
+	default:
+		return "secret"
+	}
+}
+
+// CodeGenerateType returns the configured share-code style: number or secret.
+func (s *Settings) CodeGenerateType() string {
+	return NormalizeCodeGenerateType(s.String("code_generate_type"))
+}
+
 // PublicConfig is the legacy public configuration object.
 func (s *Settings) PublicConfig() map[string]any {
 	flag := func(v any) int {
@@ -753,6 +784,7 @@ func (s *Settings) PublicConfig() map[string]any {
 		"upload_size":            s.Int64("upload_size"),
 		"allowed_file_types":     s.Get("allowed_file_types"),
 		"expire_style":           s.EffectiveExpireStyles(),
+		"code_generate_type":     s.CodeGenerateType(),
 		"enable_chunk":           s.Int("enable_chunk"),
 		"open_upload":            flag(s.Get("open_upload")),
 		"download_require_login": flag(s.Get("download_require_login")),

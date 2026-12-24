@@ -14,6 +14,32 @@ const app = document.getElementById('app');
 const toastHost = document.getElementById('toast-host');
 const modalRoot = document.getElementById('modal-root');
 
+/* 控制台与公共主题共用 colorMode 偏好，避免从主题页进入控制台时主题跳变。 */
+const THEME_MODE_KEY = 'colorMode';
+function applyConsoleTheme() {
+  let mode = 'system';
+  try { mode = localStorage.getItem(THEME_MODE_KEY) || 'system'; } catch (error) { /* ignore */ }
+  let systemDark = false;
+  try { systemDark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); } catch (error) { /* ignore */ }
+  const dark = mode === 'dark' || (mode !== 'light' && systemDark);
+  document.documentElement.classList.toggle('dark', dark);
+  document.documentElement.classList.toggle('light', !dark);
+}
+applyConsoleTheme();
+try {
+  const media = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+  if (media && typeof media.addEventListener === 'function') {
+    media.addEventListener('change', () => {
+      let mode = 'system';
+      try { mode = localStorage.getItem(THEME_MODE_KEY) || 'system'; } catch (error) { /* ignore */ }
+      if (mode === 'system') applyConsoleTheme();
+    });
+  }
+} catch (error) { /* ignore */ }
+window.addEventListener('storage', (event) => {
+  if (!event.key || event.key === THEME_MODE_KEY) applyConsoleTheme();
+});
+
 const state = {
   config: null,
   configError: null,
@@ -27,6 +53,7 @@ const state = {
   uploadTask: null,
   localPath: '',
   nextRoute: '',
+  externalNext: '',
   loginNotice: '',
   loginNoticeInfo: false,
   lastScrollKey: '',
@@ -166,67 +193,89 @@ class ApiError extends Error {
 
 async function api(path, options = {}) {
   const { method = 'GET', body, headers = {}, signal, skipAuthRedirect = false } = options;
-  // 会话 Cookie 由浏览器自动携带（同源 fetch 默认 credentials: same-origin）。
-  const init = { method, headers: { ...headers } };
-  if (signal) init.signal = signal;
-  if (body instanceof FormData) {
-    init.body = body;
-  } else if (body !== undefined) {
-    init.headers['Content-Type'] = 'application/json';
-    init.body = JSON.stringify(body);
-  }
-  let response;
-  try {
-    response = await fetch(path, init);
-  } catch (error) {
-    if (error && error.name === 'AbortError') throw error;
-    throw new ApiError('网络连接失败，请检查服务是否正常', 0, 'NETWORK');
-  }
-  let text = '';
-  try {
-    text = await response.text();
-  } catch (error) {
-    if (error && error.name === 'AbortError') throw error;
-    throw new ApiError('网络连接失败，请检查服务是否正常', 0, 'NETWORK');
-  }
-  let payload = null;
-  try {
-    payload = text ? JSON.parse(text) : null;
-  } catch (error) {
-    payload = null;
-  }
-  if (!response.ok) {
-    let detail = payload && payload.detail;
-    let message = '';
-    let code = '';
-    if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
-      message = detail.message || detail.msg || '';
-      code = detail.code || '';
-    } else if (Array.isArray(detail)) {
-      message = detail.map((item) => item.msg || item.message || '').filter(Boolean).join('；');
-    } else if (typeof detail === 'string') {
-      message = detail;
-    } else if (payload && payload.message) {
-      message = payload.message;
+  const buildInit = () => {
+    // 会话 Cookie 由浏览器自动携带（同源 fetch 默认 credentials: same-origin）。
+    const init = { method, headers: { ...headers } };
+    if (signal) init.signal = signal;
+    if (body instanceof FormData) {
+      init.body = body;
+    } else if (body !== undefined) {
+      init.headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(body);
     }
-    if (!message) message = `请求失败（HTTP ${response.status}）`;
-    if (response.status === 401 && !skipAuthRedirect) {
-      clearSession();
-      const current = parseHash();
-      if (current.path && !AUTH_PAGE_PATHS.includes(current.path)) {
-        rememberNextRoute(currentRouteString());
-        state.loginNotice = '登录状态已失效，请重新登录';
-        state.loginNoticeInfo = false;
-        setTimeout(() => {
-          if (!AUTH_PAGE_PATHS.includes(parseHash().path)) {
-            navigate('login', { replace: true });
-          }
-        }, 0);
+    return init;
+  };
+  let captchaRetried = false;
+  while (true) {
+    let response;
+    try {
+      response = await fetch(path, buildInit());
+    } catch (error) {
+      if (error && error.name === 'AbortError') throw error;
+      throw new ApiError('网络连接失败，请检查服务是否正常', 0, 'NETWORK');
+    }
+    let text = '';
+    try {
+      text = await response.text();
+    } catch (error) {
+      if (error && error.name === 'AbortError') throw error;
+      throw new ApiError('网络连接失败，请检查服务是否正常', 0, 'NETWORK');
+    }
+    let payload = null;
+    try {
+      payload = text ? JSON.parse(text) : null;
+    } catch (error) {
+      payload = null;
+    }
+    if (!response.ok) {
+      let detail = payload && payload.detail;
+      let message = '';
+      let code = '';
+      if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+        message = detail.message || detail.msg || '';
+        code = detail.code || '';
+      } else if (Array.isArray(detail)) {
+        message = detail.map((item) => item.msg || item.message || '').filter(Boolean).join('；');
+      } else if (typeof detail === 'string') {
+        message = detail;
+      } else if (payload && payload.message) {
+        message = payload.message;
       }
+      if (!message) message = `请求失败（HTTP ${response.status}）`;
+      if (
+        response.status === 423 &&
+        code === 'CAPTCHA_REQUIRED' &&
+        !captchaRetried &&
+        window.QingyuCaptcha &&
+        typeof window.QingyuCaptcha.verify === 'function'
+      ) {
+        captchaRetried = true;
+        let passed = false;
+        try {
+          passed = await window.QingyuCaptcha.verify(detail);
+        } catch (error) {
+          passed = false;
+        }
+        if (passed) continue;
+      }
+      if (response.status === 401 && !skipAuthRedirect) {
+        clearSession();
+        const current = parseHash();
+        if (current.path && !AUTH_PAGE_PATHS.includes(current.path)) {
+          rememberNextRoute(currentRouteString());
+          state.loginNotice = '登录状态已失效，请重新登录';
+          state.loginNoticeInfo = false;
+          setTimeout(() => {
+            if (!AUTH_PAGE_PATHS.includes(parseHash().path)) {
+              navigate('login', { replace: true });
+            }
+          }, 0);
+        }
+      }
+      throw new ApiError(message, response.status, code, detail);
     }
-    throw new ApiError(message, response.status, code, detail);
+    return payload && Object.prototype.hasOwnProperty.call(payload, 'detail') ? payload.detail : payload;
   }
-  return payload && Object.prototype.hasOwnProperty.call(payload, 'detail') ? payload.detail : payload;
 }
 
 function clearSession() {
@@ -296,6 +345,7 @@ function handleActionError(error) {
 
 const AUTH_PAGE_PATHS = ['login', 'register', 'forgot', 'email-login', 'oauth', 'setup-password'];
 const NEXT_ROUTE_KEY = 'fcb_console_next';
+const EXTERNAL_NEXT_KEY = 'fcb_console_external_next';
 
 function emptyParams() {
   return new URLSearchParams();
@@ -325,6 +375,40 @@ function rememberNextRoute(path) {
     if (state.nextRoute) sessionStorage.setItem(NEXT_ROUTE_KEY, state.nextRoute);
     else sessionStorage.removeItem(NEXT_ROUTE_KEY);
   } catch (error) { /* 隐私模式下无法使用存储时仅保留内存状态 */ }
+}
+
+function normalizeExternalNext(raw) {
+  const value = String(raw || '').trim();
+  if (value === 'send' || value === '/#/send') return '/#/send';
+  if (value === 'home' || value === 'retrieve' || value === '/#/') return '/#/';
+  return '';
+}
+
+function rememberExternalNext(next) {
+  state.externalNext = next || '';
+  try {
+    if (state.externalNext) sessionStorage.setItem(EXTERNAL_NEXT_KEY, state.externalNext);
+    else sessionStorage.removeItem(EXTERNAL_NEXT_KEY);
+  } catch (error) { /* 隐私模式下仅保留内存状态 */ }
+}
+
+function consumeExternalNext() {
+  let next = state.externalNext || '';
+  state.externalNext = '';
+  try {
+    if (!next) next = sessionStorage.getItem(EXTERNAL_NEXT_KEY) || '';
+    sessionStorage.removeItem(EXTERNAL_NEXT_KEY);
+  } catch (error) { /* 忽略存储异常 */ }
+  return normalizeExternalNext(next);
+}
+
+function finishAuthNavigation(me, options = {}) {
+  const externalNext = consumeExternalNext();
+  if (externalNext) {
+    window.location.href = externalNext;
+    return;
+  }
+  navigate(consumeNextRoute(me), options);
 }
 
 function peekNextRoute() {
@@ -401,6 +485,21 @@ function brandMark(size = 42) {
 function brandCopy(subtitle) {
   const site = (state.config && state.config.site) || { name: '清羽分享', description: '轻量、安全的文件与文本分享服务' };
   return `<div class="brand-copy"><strong>${e(site.name || '清羽分享')}</strong><span>${e(subtitle || site.description || '')}</span></div>`;
+}
+
+function avatarUrl(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  if (/^https?:\/\//i.test(raw)) return raw;
+  return `https://weavatar.com/avatar/${encodeURIComponent(raw)}?s=96&d=404`;
+}
+
+function avatarMark(user, size = 34) {
+  const initial = ((user && user.username) || '?').slice(0, 1).toUpperCase();
+  const url = avatarUrl(user && user.avatar);
+  const style = `width:${size}px;height:${size}px`;
+  if (!url) return `<span class="avatar" style="${style}" aria-hidden="true"><span class="avatar-initial">${e(initial)}</span></span>`;
+  return `<span class="avatar has-img" style="${style}" aria-hidden="true"><span class="avatar-initial">${e(initial)}</span><img class="avatar-img" src="${e(url)}" alt="" decoding="async" referrerpolicy="no-referrer"></span>`;
 }
 
 function setPageTitle(pageTitle) {
@@ -501,8 +600,13 @@ function renderRegister() {
     navigate('login');
     return;
   }
-  const verify = auth.email_register_verify;
+  const verify = auth.email_register_enabled !== undefined ? !!auth.email_register_enabled : !!auth.email_register_verify;
   const emailAvailable = auth.email_register_available !== false && !!auth.smtp_verified && !!verify;
+  const emailNotice = !verify
+    ? '管理员未开启邮箱注册。'
+    : (!auth.smtp_verified
+      ? '邮箱注册需要发送邮箱验证码，管理员尚未完成 SMTP 配置与测试。'
+      : '邮箱注册暂不可用，请稍后再试或联系管理员。');
   const providers = (state.config && state.config.oauth_providers) || [];
   const oauthButtons = providers.length && auth.oauth_register_enabled
     ? `<div class="auth-divider">或使用 OAuth2.0 / 第三方账号注册</div><div class="oauth-list">${providers.map((provider) => `
@@ -535,7 +639,7 @@ function renderRegister() {
       </div>
       <button class="btn btn-primary btn-block" type="submit">注册并登录</button>
     </form>` : `
-    <div class="inline-note">邮箱注册暂未可用（需管理员完成 SMTP 配置并通过测试）。${providers.length && auth.oauth_register_enabled ? '可使用下方 OAuth2.0 按钮注册并登录。' : '请联系管理员。'}</div>`;
+    <div class="inline-note">${e(emailNotice)}${providers.length && auth.oauth_register_enabled ? '可使用下方 OAuth2.0 按钮注册并登录。' : ''}</div>`;
   setPageTitle('注册');
   app.innerHTML = `
     <div class="auth-page">
@@ -684,6 +788,11 @@ async function renderOAuth(params) {
       toast('第三方账号已绑定', 'success');
       navigate('user/settings');
     } else {
+      const externalNext = consumeExternalNext();
+      if (externalNext) {
+        window.location.href = externalNext;
+        return;
+      }
       toast('登录成功', 'success');
       navigate(consumeNextRoute(state.me));
     }
@@ -755,7 +864,6 @@ function shell(mode, view, content) {
   const navSections = NAV[mode] || NAV.user;
   const meta = TITLES[`${mode}/${view}`] || (view === '__not_found__' ? ['页面不存在', '没有找到这个控制台页面'] : ['控制台', '']);
   const [title, subtitle] = meta;
-  const initial = (user.username || '?').slice(0, 1).toUpperCase();
   const modeSwitch = me.is_admin ? `
     <div class="workspace-switch">
       <div class="mode-switch" role="group" aria-label="切换用户界面与管理界面">
@@ -787,7 +895,7 @@ function shell(mode, view, content) {
         </nav>
         <div class="sidebar-footer">
           <div class="sidebar-user">
-            <span class="avatar" aria-hidden="true">${e(initial)}</span>
+            ${avatarMark(user, 36)}
             <div><strong>${e(user.username || '未登录')}</strong><span>${mode === 'admin' ? '管理员 · 管理界面' : (user.role === 'admin' ? '管理员 · 用户界面' : '普通用户')}</span></div>
           </div>
           <div class="sidebar-actions">
@@ -834,11 +942,20 @@ function emptyBlock(title, hint = '', iconName = 'folder') {
 
 /* ------------------------------ 渲染入口 ------------------------------ */
 
+function onAvatarError(event) {
+  const target = event.target;
+  if (!(target instanceof HTMLImageElement) || !target.classList.contains('avatar-img')) return;
+  const wrap = target.parentElement;
+  if (wrap) wrap.classList.remove('has-img');
+  target.remove();
+}
+
 async function boot() {
   document.addEventListener('click', onClick);
   document.addEventListener('submit', onSubmit);
   document.addEventListener('change', onChange);
   document.addEventListener('keydown', onKeyDown);
+  document.addEventListener('error', onAvatarError, true);
   window.addEventListener('hashchange', () => renderRoute());
   try {
     state.config = await api('/auth/config', { auth: false });
@@ -894,6 +1011,8 @@ let renderSeq = 0;
 async function renderRoute() {
   const seq = ++renderSeq;
   const { path, params } = parseHash();
+  const externalNext = normalizeExternalNext(params.get('next'));
+  if (externalNext) rememberExternalNext(externalNext);
   if (path === 'oauth') {
     await renderOAuth(params);
     return;
@@ -924,7 +1043,7 @@ async function renderRoute() {
       navigate('setup-password', { replace: true });
       return;
     }
-    navigate(consumeNextRoute(me), { replace: true });
+    finishAuthNavigation(me, { replace: true });
     return;
   }
   if (path === 'setup-password') {
@@ -935,7 +1054,7 @@ async function renderRoute() {
       return;
     }
     if (!me.user || !me.user.must_change_password) {
-      navigate(consumeNextRoute(me), { replace: true });
+      finishAuthNavigation(me, { replace: true });
       return;
     }
     renderSetupPassword();
@@ -950,7 +1069,7 @@ async function renderRoute() {
         navigate('setup-password', { replace: true });
         return;
       }
-      navigate(consumeNextRoute(me), { replace: true });
+      finishAuthNavigation(me, { replace: true });
       return;
     }
     if (path === 'register') {
@@ -1178,6 +1297,37 @@ function pager(data, listKey) {
   </div>`;
 }
 
+function displayRegion(region) {
+  const raw = String(region == null ? '' : region).trim();
+  if (!raw) return '';
+  const fields = raw.replace(/\|/g, ' ').split(/\s+/).filter((part) => {
+    if (!part || part === '0' || part === '-') return false;
+    const lower = part.toLowerCase();
+    return lower !== 'unknown' && !lower.startsWith('reserved');
+  });
+  const cleaned = [];
+  fields.forEach((part) => {
+    if (!cleaned.length || cleaned[cleaned.length - 1] !== part) cleaned.push(part);
+  });
+  return cleaned.length ? cleaned.join(' ') : '保留地址';
+}
+
+function ipRegionCell(ip, region) {
+  const value = String(ip || '').trim();
+  const label = displayRegion(region);
+  const parts = [];
+  if (value) parts.push(`<span class="tag tag-ip mono">${e(value)}</span>`);
+  if (label) parts.push(`<span class="tag tag-region">${e(label)}</span>`);
+  return parts.length ? `<div class="ip-region-cell">${parts.join('')}</div>` : '<span class="cell-sub">—</span>';
+}
+
+function overviewStatus(label, value, tone = '') {
+  return `<div class="status-chip ${tone ? `is-${tone}` : ''}">
+    <span class="status-chip-label">${e(label)}</span>
+    <strong>${e(value)}</strong>
+  </div>`;
+}
+
 function logRows(rows) {
   if (!rows || !rows.length) return `<tr><td colspan="7">${emptyBlock('暂无记录')}</td></tr>`;
   return rows.map((row) => `<tr>
@@ -1186,7 +1336,7 @@ function logRows(rows) {
     <td>${e(row.username || '游客')}</td>
     <td><div class="cell-main">${e(row.file_name || row.detail || '—')}</div><div class="cell-sub mono">${e(row.file_code || '')}</div></td>
     <td style="white-space:nowrap">${row.file_size ? fmtBytes(row.file_size) : '—'}</td>
-    <td><div class="mono">${e(row.ip || '—')}</div><div class="cell-sub">${e(row.region || '—')}</div></td>
+    <td>${ipRegionCell(row.ip, row.region)}</td>
     <td>${row.status === 'ok' ? badge('成功', 'success') : badge('失败', 'danger')}</td>
   </tr>`).join('');
 }
@@ -1337,7 +1487,7 @@ function userOverviewHtml(data) {
             <td class="cell-sub" style="white-space:nowrap">${fmtDateTime(row.created_at)}</td>
             <td><div class="cell-main">${e(row.file_name || '—')}</div><div class="cell-sub mono">${e(row.file_code || '')}</div></td>
             <td>${row.file_size ? fmtBytes(row.file_size) : '—'}</td>
-            <td><div class="mono">${e(row.ip || '—')}</div><div class="cell-sub">${e(row.region || '—')}</div></td>
+            <td>${ipRegionCell(row.ip, row.region)}</td>
           </tr>`).join('') || `<tr><td colspan="4">${emptyBlock('暂无上传记录')}</td></tr>`}</tbody></table></div>
         </div>
         <div class="card">
@@ -1347,7 +1497,7 @@ function userOverviewHtml(data) {
             <td class="cell-sub" style="white-space:nowrap">${fmtDateTime(row.created_at)}</td>
             <td><div class="cell-main">${e(row.file_name || '—')}</div><div class="cell-sub mono">${e(row.file_code || '')}</div></td>
             <td>${row.file_size ? fmtBytes(row.file_size) : '—'}</td>
-            <td><div class="mono">${e(row.ip || '—')}</div><div class="cell-sub">${e(row.region || '—')}</div></td>
+            <td>${ipRegionCell(row.ip, row.region)}</td>
           </tr>`).join('') || `<tr><td colspan="4">${emptyBlock('暂无下载记录')}</td></tr>`}</tbody></table></div>
         </div>
       </div>
@@ -2087,6 +2237,17 @@ function userSettingsHtml(oauthData, overviewData = {}) {
             <dt>注册时间</dt><dd>${fmtDateTime(user.created_at)}</dd>
             <dt>最近登录</dt><dd>${user.last_login_at ? `${fmtDateTime(user.last_login_at)} · ${e(user.last_login_ip || '')}` : '—'}</dd>
           </dl>
+          <div class="avatar-editor">
+            <div class="avatar-editor-preview">${avatarMark({ ...user, avatar: account.avatar ?? user.avatar }, 64)}</div>
+            <form data-form="avatar" class="avatar-form">
+              <div class="field">
+                <label for="avatar-value">个人头像</label>
+                <input class="input" id="avatar-value" name="avatar" value="${e(user.avatar || '')}" placeholder="WeAvatar 邮箱 / 哈希 或图片 URL" autocomplete="off">
+                <p class="field-hint">留空显示用户名首字母；填写邮箱或哈希时使用 weavatar.com 头像，也可直接填写 http(s) 图片地址</p>
+              </div>
+              <button class="btn btn-primary btn-sm" type="submit">保存头像</button>
+            </form>
+          </div>
         </div>
       </div>
       <div class="card">
@@ -2153,35 +2314,118 @@ function adminOverviewHtml(data) {
   const today = data.today || {};
   const ip = data.ip2region || {};
   const auth = data.auth || {};
+  const captcha = data.captcha || {};
+  const blacklist = data.blacklist || {};
+  const limits = data.limits || {};
+  const trend = Array.isArray(data.trend) ? data.trend : [];
+  const uploadsToday = Number(today.uploads || 0);
+  const downloadsToday = Number(today.downloads || 0);
+  const uploadsMax = Math.max(1, ...trend.map((point) => Number(point.uploads || 0)));
+  const downloadsMax = Math.max(1, ...trend.map((point) => Number(point.downloads || 0)));
+  const maxTrend = Math.max(uploadsMax, downloadsMax);
+  const sumUploads = trend.reduce((sum, point) => sum + Number(point.uploads || 0), 0);
+  const sumDownloads = trend.reduce((sum, point) => sum + Number(point.downloads || 0), 0);
+  const sumUploadBytes = trend.reduce((sum, point) => sum + Number(point.upload_bytes || 0), 0);
+  const sumDownloadBytes = trend.reduce((sum, point) => sum + Number(point.download_bytes || 0), 0);
+  const ipv4Ready = !!(ip.ipv4 && ip.ipv4.ready);
+  const ipv6Ready = !!(ip.ipv6 && ip.ipv6.ready);
+  const ipStatusText = ipv4Ready && ipv6Ready ? 'IPv4 · IPv6 内置' : (ipv4Ready || ipv6Ready ? 'IP 库部分就绪' : 'IP 库未就绪');
+  const storageUsed = Number(files.storage_used || 0);
+  const storageLimit = Number(files.storage_limit || 0);
+  const storagePct = storageLimit > 0 ? Math.min(100, (storageUsed / storageLimit) * 100) : 0;
+  const storageCls = storagePct >= 90 ? 'danger' : storagePct >= 70 ? 'warn' : '';
+  const regions = Array.isArray(data.top_regions) ? data.top_regions : [];
+  const captchaLabel = captcha.ready ? (captcha.provider === 'geetest' ? '极验生效中' : 'Cap 生效中') : (captcha.enabled ? '配置不完整' : '未启用');
+  const blacklistActive = Number(blacklist.active || 0);
+  const blacklistLabel = blacklistActive > 0 ? `${blacklistActive} 条生效` : (blacklist.enabled === false ? '已关闭' : '当前无受限');
+  const trendChart = trend.map((point) => {
+    const uploads = Number(point.uploads || 0);
+    const downloads = Number(point.downloads || 0);
+    const uHeight = uploads ? Math.max(8, Math.round((uploads / maxTrend) * 100)) : 0;
+    const dHeight = downloads ? Math.max(8, Math.round((downloads / maxTrend) * 100)) : 0;
+    return `<div class="trend-col">
+      <div class="trend-bars" aria-hidden="true">
+        <span class="trend-bar is-upload" style="height:${uHeight}%" title="上传 ${uploads} 次 · ${fmtBytes(point.upload_bytes)}"></span>
+        <span class="trend-bar is-download" style="height:${dHeight}%" title="下载 ${downloads} 次 · ${fmtBytes(point.download_bytes)}"></span>
+      </div>
+      <div class="trend-day">${e(point.weekday || '')}<small>${e(point.label || '')}</small></div>
+    </div>`;
+  }).join('');
   return `
-    <div class="stack">
-      <div class="stat-grid">
+    <div class="stack overview-page">
+      <div class="stat-grid overview-stats">
         ${statCard('注册用户', Number(users.total || 0).toLocaleString('zh-CN'), `${users.active || 0} 正常 · ${users.disabled || 0} 禁用`, true, 'users')}
-        ${statCard('分享总数', Number(files.total || 0).toLocaleString('zh-CN'), `存储占用 ${fmtBytes(files.storage_used)}`, false, 'folder')}
-        ${statCard('今日上传', Number(today.uploads || 0).toLocaleString('zh-CN'), `${fmtBytes(today.upload_bytes)} · 游客 ${today.guest_uploads || 0}`, false, 'upload')}
-        ${statCard('今日下载', Number(today.downloads || 0).toLocaleString('zh-CN'), `${fmtBytes(today.download_bytes)} · 游客 ${today.guest_downloads || 0}`, false, 'download')}
+        ${statCard('分享总数', Number(files.total || 0).toLocaleString('zh-CN'), `占用 ${fmtBytes(storageUsed)}`, false, 'folder')}
+        ${statCard('今日上传', uploadsToday.toLocaleString('zh-CN'), `${fmtBytes(today.upload_bytes)} · 游客 ${today.guest_uploads || 0}`, false, 'upload')}
+        ${statCard('今日下载', downloadsToday.toLocaleString('zh-CN'), `${fmtBytes(today.download_bytes)} · 游客 ${today.guest_downloads || 0}`, false, 'download')}
       </div>
 
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-head"><div><h2>今日来源地区</h2><p>基于 ip2region，用于异常溯源</p></div>${ip.exists ? badge('IP 库已就绪', 'success') : badge('IP 库未就绪', 'warning')}</div>
-          <div class="card-body">
-            ${(data.top_regions || []).length ? `<div class="stack">${data.top_regions.map((row) => `
-              <div class="quota-row"><div class="quota-top"><span>${e(row.region)}</span><strong>${row.count}</strong></div>
-              <div class="progress"><span style="width:${Math.min(100, (row.count / Math.max(1, data.top_regions[0].count)) * 100)}%"></span></div></div>`).join('')}</div>`
-              : `<div class="inline-note">暂无归属地数据。首次部署后可在「系统与 IP 库」下载 IP 库。</div>`}
+      <div class="overview-grid overview-main-grid">
+        <section class="card overview-trend-card">
+          <div class="card-head">
+            <div><h2>近 7 日访问趋势</h2><p>上传与下载请求次数，按天汇总</p></div>
+            <div class="chart-legend"><span class="legend-dot is-upload"></span>上传<span class="legend-dot is-download"></span>下载</div>
           </div>
-        </div>
-        <div class="card">
-          <div class="card-head"><div><h2>准入策略</h2><p>可在「认证与站点」中调整</p></div></div>
           <div class="card-body">
-            <div class="switch-row"><div class="switch-copy"><strong>游客上传</strong><span>${auth.open_upload ? '允许未登录上传' : '仅登录用户可上传'}</span></div>${auth.open_upload ? badge('开放', 'warning') : badge('已关闭', 'success')}</div>
-            <div class="switch-row"><div class="switch-copy"><strong>下载验证</strong><span>${auth.download_require_login ? '取件需要登录' : '游客可直接取件'}</span></div>${auth.download_require_login ? badge('已开启', 'success') : badge('免认证', '')}</div>
-            <div class="switch-row"><div class="switch-copy"><strong>用户注册</strong><span>${auth.register_enabled ? '已开放注册' : '仅管理员可创建账号'}</span></div>${auth.register_enabled ? badge('开放', 'accent') : badge('已关闭', '')}</div>
-            <div class="switch-row"><div class="switch-copy"><strong>SMTP</strong><span>用于邮箱验证码、注册验证与密码重置，需完成配置并通过测试</span></div>${auth.smtp_verified ? badge('已测试', 'success') : (auth.smtp_configured ? badge('未测试', 'warning') : badge('未配置', 'warning'))}</div>
-            <div class="switch-row"><div class="switch-copy"><strong>OAuth 登录</strong><span>对接自有 SSO</span></div>${auth.oauth_login_enabled ? badge('已开启', 'success') : badge('已关闭', '')}</div>
+            <div class="trend-chart" role="img" aria-label="近 7 日上传与下载趋势">${trendChart}</div>
+            <div class="trend-summary">
+              <div><span>7 日上传</span><strong>${sumUploads.toLocaleString('zh-CN')}</strong><small>${fmtBytes(sumUploadBytes)}</small></div>
+              <div><span>7 日下载</span><strong>${sumDownloads.toLocaleString('zh-CN')}</strong><small>${fmtBytes(sumDownloadBytes)}</small></div>
+              <div><span>今日互动</span><strong>${(uploadsToday + downloadsToday).toLocaleString('zh-CN')}</strong><small>上传 + 下载</small></div>
+            </div>
           </div>
-        </div>
+        </section>
+
+        <section class="card overview-access-card">
+          <div class="card-head"><div><h2>准入与防护</h2><p>当前站点策略与人机验证状态</p></div><span class="quiet-badge">${captcha.ready ? '验证已就绪' : '基础限频'}</span></div>
+          <div class="card-body">
+            <div class="status-grid">
+              ${overviewStatus('游客上传', auth.open_upload ? '允许' : '仅登录', auth.open_upload ? 'warn' : 'ok')}
+              ${overviewStatus('游客下载', auth.download_require_login ? '需登录' : '可直接取件', auth.download_require_login ? 'ok' : '')}
+              ${overviewStatus('用户注册', auth.register_enabled ? '已开放' : '仅管理员', auth.register_enabled ? 'accent' : '')}
+              ${overviewStatus('SMTP', auth.smtp_verified ? '已验证' : (auth.smtp_configured ? '未测试' : '未配置'), auth.smtp_verified ? 'ok' : 'warn')}
+              ${overviewStatus('OAuth', auth.oauth_login_enabled ? '已开启' : '未开启', auth.oauth_login_enabled ? 'ok' : '')}
+              ${overviewStatus('人机验证', captchaLabel, captcha.ready ? 'ok' : (captcha.enabled ? 'warn' : ''))}
+              ${overviewStatus('IP 黑名单', blacklistLabel, blacklistActive > 0 ? 'warn' : '')}
+              ${overviewStatus('日志保留', `${data.log_retention_days || 30} 天`, '')}
+            </div>
+            <div class="limit-strip">
+              <span class="limit-chip">登录 <b>${limits.login_count || '-'}</b> 次 / ${limits.login_minute || '-'} 分钟</span>
+              <span class="limit-chip">上传 <b>${limits.upload_count || '-'}</b> 次 / ${limits.upload_minute || '-'} 分钟</span>
+              <span class="limit-chip">取件 <b>${limits.error_count || '-'}</b> 次 / ${limits.error_minute || '-'} 分钟</span>
+            </div>
+            <p class="overview-note">超过限频后${captcha.ready ? '将自动弹出人机验证，验证通过即可继续操作' : '会暂时拒绝请求，可在「认证与站点」配置 Cap 或极验'}。</p>
+          </div>
+        </section>
+      </div>
+
+      <div class="overview-grid overview-secondary-grid">
+        <section class="card overview-region-card">
+          <div class="card-head"><div><h2>近 7 天来源地区</h2><p>按近 7 天访问日志汇总高频来源，用于异常溯源</p></div><span class="quiet-badge">${e(ipStatusText)}</span></div>
+          <div class="card-body">
+            ${regions.length
+              ? `<div class="region-tags">${regions.map((row, index) => `<span class="region-pill ${index === 0 ? 'is-top' : ''}"><span>${e(displayRegion(row.region) || '未知地区')}</span><b>${Number(row.count || 0).toLocaleString('zh-CN')}</b></span>`).join('')}</div>`
+              : emptyBlock('近 7 天暂无来源数据', '有访问记录后会自动汇总归属地')}
+            ${!ipv4Ready || !ipv6Ready ? '<p class="overview-note">IP 库未完整内置，请前往「系统与 IP 库」查看状态。</p>' : ''}
+          </div>
+        </section>
+
+        <section class="card overview-storage-card">
+          <div class="card-head"><div><h2>存储概览</h2><p>站点文件占用与用户状态</p></div><span class="quiet-badge mono">${e(files.storage_backend || 'local')}</span></div>
+          <div class="card-body">
+            <div class="storage-head">
+              <div><strong>${fmtBytes(storageUsed)}</strong><span> / ${storageLimit > 0 ? fmtBytes(storageLimit) : '不限'}</span></div>
+              <span>${storageLimit > 0 ? `${storagePct.toFixed(1)}%` : '未设上限'}</span>
+            </div>
+            <div class="progress ${storageCls}"><span style="width:${storagePct}%"></span></div>
+            <div class="storage-facts">
+              <div><span>分享总数</span><strong>${Number(files.total || 0).toLocaleString('zh-CN')}</strong></div>
+              <div><span>正常用户</span><strong>${Number(users.active || 0).toLocaleString('zh-CN')}</strong></div>
+              <div><span>禁用用户</span><strong>${Number(users.disabled || 0).toLocaleString('zh-CN')}</strong></div>
+              <div><span>已过期用户</span><strong>${Number(users.expired || 0).toLocaleString('zh-CN')}</strong></div>
+            </div>
+          </div>
+        </section>
       </div>
 
       <div class="card">
@@ -2228,7 +2472,7 @@ function adminUsersHtml(data) {
             <td class="cell-sub">${e(expiryLabel(user.expire_at))}</td>
             <td class="cell-sub">↑ ${fmtBytes(today.upload_bytes)}<br>↓ ${fmtBytes(today.download_bytes)}</td>
             <td>${Number(user.file_count || 0)}</td>
-            <td class="cell-sub">${user.last_login_at ? `${fmtDateTime(user.last_login_at)}<br>${e(user.last_login_region || user.last_login_ip || '')}` : '—'}</td>
+            <td class="cell-sub">${user.last_login_at ? `${fmtDateTime(user.last_login_at)}<br>${e(displayRegion(user.last_login_region) || user.last_login_ip || '')}` : '—'}</td>
             <td><div class="actions">
               <button class="btn btn-sm" type="button" data-action="user-edit" data-id="${user.id}">${icon('edit')}编辑</button>
               <button class="btn btn-sm" type="button" data-action="user-renew" data-id="${user.id}" data-name="${e(user.username)}">续期</button>
@@ -2435,8 +2679,9 @@ function adminSettingsHtml(data) {
       <button type="button" data-action="scroll-to" data-target="settings-storage">上传与存储</button>
       <button type="button" data-action="scroll-to" data-target="settings-quota">用户与配额</button>
       <button type="button" data-action="scroll-to" data-target="settings-smtp">SMTP 邮件</button>
+      <button type="button" data-action="scroll-to" data-target="settings-security">限频与防护</button>
+      <button type="button" data-action="scroll-to" data-target="settings-captcha">人机验证</button>
       <button type="button" data-action="scroll-to" data-target="settings-ip">ip2region</button>
-      <button type="button" data-action="scroll-to" data-target="settings-security">安全与防护</button>
     </nav>
     <form data-form="auth-settings" class="stack settings-form">
       <div class="card settings-section" id="settings-site">
@@ -2457,13 +2702,13 @@ function adminSettingsHtml(data) {
         <div class="card-body">
           ${switchRow('open_upload', '允许游客上传', '关闭后必须登录才能上传（推荐关闭）', Number(values.open_upload) === 1)}
           ${switchRow('download_require_login', '取件需要登录', '关闭时任何人都可以通过口令下载（推荐关闭）', Number(values.download_require_login) === 1)}
-          ${switchRow('register_enabled', '开放注册', '开启前必须配置 SMTP 邮箱验证或 OAuth 注册', Number(values.register_enabled) === 1)}
+          ${switchRow('register_enabled', '开放注册（总开关）', '默认关闭，关闭后登录页不显示注册入口；开启前至少配置邮箱注册或 OAuth 注册', Number(values.register_enabled) === 1)}
+          ${switchRow('email_register_verify', '邮箱注册（需要验证码）', '开启后注册页显示邮箱注册表单，必须完成邮箱验证码；需先完成 SMTP 配置并通过测试', Number(values.email_register_verify) === 1)}
+          ${switchRow('oauth_register_enabled', 'OAuth 自动注册', '第三方账号首次登录时自动创建本地用户；需启用至少一个 OAuth 服务商', Number(values.oauth_register_enabled) === 1)}
           ${switchRow('password_login_enabled', '允许密码登录', '关闭后普通用户只能使用 OAuth 登录（管理员始终可密码登录）', Number(values.password_login_enabled) === 1)}
           ${switchRow('email_login_enabled', '允许邮箱 + 密码登录', '关闭后仍可用用户名 + 密码登录，只是不能用邮箱作为账号', Number(values.email_login_enabled) === 1)}
-          ${switchRow('email_register_verify', '注册邮箱验证', '注册时必须填写邮箱验证码；需先完整配置 SMTP，否则只能走 OAuth 注册', Number(values.email_register_verify) === 1)}
           ${switchRow('email_code_login_enabled', '邮箱验证码登录', '允许用户不输入密码，用邮箱验证码登录；未配置 SMTP 时不能开启', Number(values.email_code_login_enabled) === 1)}
           ${switchRow('oauth_login_enabled', 'OAuth 登录', '显示已启用服务商的登录入口', Number(values.oauth_login_enabled) === 1)}
-          ${switchRow('oauth_register_enabled', 'OAuth 自动注册', '第三方账号首次登录时自动创建本地用户', Number(values.oauth_register_enabled) === 1)}
           ${switchRow('oauth_auto_link_email', '按邮箱自动绑定', '第三方邮箱与本地账号一致时自动绑定', Number(values.oauth_auto_link_email) === 1)}
           <div class="inline-note" style="margin-top:14px">OAuth 回调地址：<code>${e(String(values.public_url || location.origin).replace(/\/$/, '') + (data.oauth_callback_url || '/auth/oauth/callback'))}</code>，请在各 SSO 应用中登记。</div>
         </div>
@@ -2473,6 +2718,14 @@ function adminSettingsHtml(data) {
         <div class="card-head"><div><h2>上传与存储</h2><p>全站生效；单用户配额不能突破这里的上限</p></div></div>
         <div class="card-body">
           <div class="form-grid">
+            <div class="field">
+              <label for="setting-code_generate_type">取件码类型</label>
+              <select class="select" id="setting-code_generate_type" name="code_generate_type">
+                <option value="secret" ${String(values.code_generate_type || 'secret') !== 'number' ? 'selected' : ''}>数字 + 字母（5 位）</option>
+                <option value="number" ${String(values.code_generate_type || '') === 'number' ? 'selected' : ''}>纯数字（5 位）</option>
+              </select>
+              <p class="field-hint">决定新取件码的生成方式与取件页校验；纯数字时取件页仅允许数字并隐藏字母键盘切换，切换后旧格式取件码需切回原类型才能取件</p>
+            </div>
             ${numberField('单文件大小上限（MB）', 'upload_size', bytesToMb(values.upload_size), '超过会被拒绝', 'min="1" step="1" data-unit="mb"')}
             ${numberField('站点存储总量上限（MB）', 'storage_limit', bytesToMb(values.storage_limit), '所有用户与游客共享；0 表示不限制', 'min="0" step="1" data-unit="mb"')}
             ${numberField('单次上传最多分片数', 'max_chunk_count', values.max_chunk_count ?? 1000, '防止用极小分片刷出海量分片文件与记录；0 表示不限制', 'min="0" max="100000"')}
@@ -2550,15 +2803,17 @@ function adminSettingsHtml(data) {
       </div>
 
       <div class="card settings-section" id="settings-security">
-        <div class="card-head"><div><h2>频率限制与 IP 防护</h2><p>先限流，重复失败达到阈值后再自动临时拉黑对应 IP；可在「IP 黑名单」中查看与维护</p></div></div>
+        <div class="card-head"><div><h2>频率限制与 IP 防护</h2><p>先限流；超过次数后若已启用人机验证则先验证，否则暂时拒绝；重复失败达到阈值后再自动临时拉黑对应 IP</p></div></div>
         <div class="card-body">
           <label class="field-label" style="margin-top:0">请求频率限制</label>
           <div class="form-grid" style="margin-top:8px">
-            ${numberField('取件 / 元数据最多次数', 'error_count', values.error_count ?? 10, '窗口内单个 IP 允许的取件与元数据请求次数，1-1000', 'min="1" max="1000"')}
+            ${numberField('取件 / 元数据最多次数', 'error_count', values.error_count ?? 10, '窗口内单个 IP 允许的取件与元数据请求次数，1-1000；超过后触发人机验证', 'min="1" max="1000"')}
             ${numberField('取件 / 元数据窗口（分钟）', 'error_minute', values.error_minute ?? 1, '超过窗口后计数重新开始，1-1440 分钟', 'min="1" max="1440"')}
-            ${numberField('登录最多次数', 'login_count', values.login_count ?? 5, '窗口内单个 IP 允许的登录尝试次数，1-1000', 'min="1" max="1000"')}
-            ${numberField('登录窗口（分钟）', 'login_minute', values.login_minute ?? 15, '超过窗口后登录失败计数重新开始，1-1440 分钟', 'min="1" max="1440"')}
-            ${numberField('上传最多次数', 'upload_count', values.upload_count ?? 10, '窗口内单个 IP 允许的上传次数，1-1000', 'min="1" max="1000"')}
+            ${numberField('登录最多次数', 'login_count', values.login_count ?? 5, '窗口内单个 IP 允许的登录尝试次数，1-1000；超过后触发人机验证', 'min="1" max="1000"')}
+            ${numberField('登录窗口（分钟）', 'login_minute', values.login_minute ?? 15, '超过窗口后登录计数重新开始，1-1440 分钟', 'min="1" max="1440"')}
+            ${numberField('注册最多次数', 'register_count', values.register_count ?? 5, '窗口内单个 IP 允许的注册尝试次数，1-1000；超过后触发人机验证', 'min="1" max="1000"')}
+            ${numberField('注册窗口（分钟）', 'register_minute', values.register_minute ?? 60, '超过窗口后注册计数重新开始，1-1440 分钟', 'min="1" max="1440"')}
+            ${numberField('上传最多次数', 'upload_count', values.upload_count ?? 10, '窗口内单个 IP 允许的上传次数，1-1000；超过后触发人机验证', 'min="1" max="1000"')}
             ${numberField('上传窗口（分钟）', 'upload_minute', values.upload_minute ?? 1, '超过窗口后上传计数重新开始，1-1440 分钟', 'min="1" max="1440"')}
           </div>
           <label class="field-label" style="margin-top:8px">自动 IP 黑名单</label>
@@ -2571,13 +2826,46 @@ function adminSettingsHtml(data) {
         </div>
       </div>
 
-      <div class="card settings-section" id="settings-ip">
-        <div class="card-head"><div><h2>ip2region</h2><p>记录上传/下载 IP 归属地，便于溯源</p></div>${data.values.ip2region_enabled ? badge('已启用', 'success') : badge('已关闭', '')}</div>
+      <div class="card settings-section" id="settings-captcha">
+        <div class="card-head"><div><h2>人机验证</h2><p>请求超过频率限制时按需弹出，支持自托管 Cap 与极验 GeeTest v4</p></div>${data.captcha_ready ? badge('已启用且就绪', 'success') : (Number(values.captcha_enabled) === 1 ? badge('已开启 · 待完善', 'warning') : badge('未启用', ''))}</div>
         <div class="card-body">
-          ${switchRow('ip2region_enabled', '记录 IP 归属地', '关闭后日志只记录 IP，不解析地区', Number(values.ip2region_enabled) === 1)}
-          ${switchRow('ip2region_auto_download', '自动下载 IP 库', '启动时若数据库不存在则自动下载', Number(values.ip2region_auto_download) === 1)}
-          <div class="field" style="margin-top:14px"><label for="setting-ip2region_xdb_path">数据库路径</label><input class="input" id="setting-ip2region_xdb_path" name="ip2region_xdb_path" value="${e(values.ip2region_xdb_path || '')}" placeholder="留空使用 data/ip2region.xdb"></div>
-          <div class="field"><label for="setting-ip2region_download_url">下载地址</label><input class="input" id="setting-ip2region_download_url" name="ip2region_download_url" value="${e(values.ip2region_download_url || '')}"></div>
+          ${switchRow('captcha_enabled', '启用限频人机验证', '超过次数后先要求完成一次验证；验证成功会重置当前触发的频控计数，不会放开其他限制', Number(values.captcha_enabled) === 1)}
+          <div class="form-grid" style="margin-top:14px">
+            <div class="field">
+              <label for="setting-captcha_provider">验证方式</label>
+              <select class="select" id="setting-captcha_provider" name="captcha_provider">
+                <option value="cap" ${String(values.captcha_provider || 'cap') !== 'geetest' ? 'selected' : ''}>Cap（开源自托管）</option>
+                <option value="geetest" ${String(values.captcha_provider || '') === 'geetest' ? 'selected' : ''}>极验 GeeTest v4</option>
+              </select>
+              <p class="field-hint">仅需配置所选方式的参数；未启用或未填完整时，超过次数会直接暂时拒绝请求</p>
+            </div>
+          </div>
+          <div class="settings-subsection captcha-provider-panel" data-captcha-panel="cap" ${String(values.captcha_provider || 'cap') === 'cap' ? '' : 'hidden'}>
+            <h3>Cap 自托管参数</h3>
+            <div class="form-grid">
+              <div class="field full"><label for="setting-cap_api_endpoint">Cap API 端点</label><input class="input" id="setting-cap_api_endpoint" name="cap_api_endpoint" value="${e(values.cap_api_endpoint || '')}" placeholder="https://cap.example.com/&lt;站点 Key&gt;/"><p class="field-hint">需包含站点 Key 并以 / 结尾，例如 capd 的 https://cap.example.com/abc123def0/；浏览器会直接请求该地址</p></div>
+              <div class="field"><label for="setting-cap_secret">Secret Key</label><input class="input" id="setting-cap_secret" name="cap_secret" type="password" value="${values.cap_secret === '••••••••' ? '' : e(values.cap_secret || '')}" placeholder="${values.cap_secret === '••••••••' ? '已配置，留空保持当前值' : 'sk-...'}" autocomplete="new-password"><p class="field-hint">站点密钥，只在服务端用于 /siteverify 校验</p></div>
+              <div class="field"><label for="setting-cap_widget_script">Widget 脚本地址</label><input class="input" id="setting-cap_widget_script" name="cap_widget_script" value="${e(values.cap_widget_script || '')}" placeholder="https://cdn.jsdelivr.net/npm/cap-widget@0.1.69"><p class="field-hint">默认 jsDelivr；国内访问较慢时填写自托管地址，如 https://cap.example.com/assets/widget.js</p></div>
+              <div class="field"><label for="setting-cap_wasm_url">WASM 求解器地址（可选）</label><input class="input" id="setting-cap_wasm_url" name="cap_wasm_url" value="${e(values.cap_wasm_url || '')}" placeholder="留空使用 jsDelivr"></div>
+              <div class="field"><label for="setting-cap_hashwx_url">HashWX 求解器地址（可选）</label><input class="input" id="setting-cap_hashwx_url" name="cap_hashwx_url" value="${e(values.cap_hashwx_url || '')}" placeholder="留空使用 jsDelivr"></div>
+            </div>
+          </div>
+          <div class="settings-subsection captcha-provider-panel" data-captcha-panel="geetest" ${String(values.captcha_provider || '') === 'geetest' ? '' : 'hidden'}>
+            <h3>极验 GeeTest v4 参数</h3>
+            <div class="form-grid">
+              <div class="field"><label for="setting-geetest_captcha_id">Captcha ID</label><input class="input" id="setting-geetest_captcha_id" name="geetest_captcha_id" value="${e(values.geetest_captcha_id || '')}" placeholder="极验后台的 Captcha ID"></div>
+              <div class="field"><label for="setting-geetest_captcha_key">Captcha Key</label><input class="input" id="setting-geetest_captcha_key" name="geetest_captcha_key" type="password" value="${values.geetest_captcha_key === '••••••••' ? '' : e(values.geetest_captcha_key || '')}" placeholder="${values.geetest_captcha_key === '••••••••' ? '已配置，留空保持当前值' : '极验后台的 Captcha Key'}" autocomplete="new-password"></div>
+            </div>
+            <p class="field-hint">服务端会使用密钥签名后请求极验 v4 校验接口；Captcha Key 不会下发到浏览器。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="card settings-section" id="settings-ip">
+        <div class="card-head"><div><h2>ip2region</h2><p>内置 IPv4 / IPv6 归属地库，用于上传下载溯源</p></div>${data.values.ip2region_enabled ? badge('已启用', 'success') : badge('已关闭', '')}</div>
+        <div class="card-body">
+          ${switchRow('ip2region_enabled', '记录 IP 归属地', '关闭后日志只记录 IP，不再展示归属地标签', Number(values.ip2region_enabled) === 1)}
+          <div class="inline-note" style="margin-top:14px">IPv4 与 IPv6 XDB 文件随每次构建自动下载并内置进镜像/二进制，无需在运行时联网下载；私有地址与保留地址会自动显示为「本地网络」或「保留地址」。</div>
         </div>
       </div>
 
@@ -2610,7 +2898,6 @@ function adminAdvancedHtml(cfg) {
             <div class="field"><label for="advanced-opacity">背景遮罩不透明度</label><input class="input" id="advanced-opacity" name="opacity" type="number" min="0.1" max="1" step="0.05" value="${v('opacity', 0.9)}"></div>
             <div class="field full"><label for="advanced-robots_text">robots.txt</label><textarea class="textarea" id="advanced-robots_text" name="robots_text" rows="3">${v('robots_text')}</textarea></div>
           </div>
-          ${switchRow('show_admin_addr', '公开页右上角显示控制台入口', '关闭后访客需直接访问 /console/ 登录；管理员与普通用户共用控制台入口', Number(values.show_admin_addr) === 1)}
         </div>
       </div>
 
@@ -2758,19 +3045,29 @@ function adminSystemHtml(overview, ip) {
   return `
     <div class="grid-2">
       <div class="card">
-        <div class="card-head"><div><h2>ip2region IP 库</h2><p>用于上传/下载来源地溯源</p></div>${ip.exists ? badge('已就绪', 'success') : badge('缺失', 'warning')}</div>
+        <div class="card-head"><div><h2>ip2region IP 库</h2><p>IPv4 / IPv6 双库随构建内置，用于来源地溯源</p></div>${ip.ready ? badge('双库已就绪', 'success') : (ip.exists ? badge('部分就绪', 'warning') : badge('缺失', 'warning'))}</div>
         <div class="card-body">
-          <dl class="kv">
-            <dt>状态</dt><dd>${ip.exists ? '已加载' : '未下载或文件过小'}</dd>
-            <dt>文件大小</dt><dd>${fmtBytes(ip.size)}</dd>
-            <dt>路径</dt><dd class="mono" style="word-break:break-all">${e(ip.path)}</dd>
-            <dt>自动下载</dt><dd>${ip.auto_download ? '开启' : '关闭'}</dd>
+          <div class="ipdb-grid">
+            <div class="ipdb-item ${ip.ipv4 && ip.ipv4.ready ? 'is-ready' : ''}">
+              <span class="tag tag-ip mono">IPv4</span>
+              <strong>${ip.ipv4 && ip.ipv4.ready ? '已内置' : '未就绪'}</strong>
+              <small>${fmtBytes(ip.ipv4 && ip.ipv4.size)} · ${e((ip.ipv4 && ip.ipv4.source) || '内置 IPv4')}</small>
+            </div>
+            <div class="ipdb-item ${ip.ipv6 && ip.ipv6.ready ? 'is-ready' : ''}">
+              <span class="tag tag-ip mono">IPv6</span>
+              <strong>${ip.ipv6 && ip.ipv6.ready ? '已内置' : '未就绪'}</strong>
+              <small>${fmtBytes(ip.ipv6 && ip.ipv6.size)} · ${e((ip.ipv6 && ip.ipv6.source) || '内置 IPv6')}</small>
+            </div>
+          </div>
+          <dl class="kv" style="margin-top:14px">
+            <dt>数据来源</dt><dd>${e(ip.path || '内置 ip2region（IPv4 + IPv6）')}</dd>
+            <dt>更新方式</dt><dd>每次构建自动下载最新 XDB 并嵌入程序</dd>
+            <dt>总大小</dt><dd>${fmtBytes(ip.size)}</dd>
           </dl>
-          <div class="toolbar" style="margin-top:16px">
-            <button class="btn btn-primary" type="button" data-action="ip2region-update">${icon('download')}下载 / 更新 IP 库</button>
+          <div class="toolbar" style="margin-top:14px">
             <button class="btn" type="button" data-action="reload">${icon('refresh')}刷新状态</button>
           </div>
-          <p class="field-hint" style="margin-top:10px">IP 库约 11 MB，首次下载需要服务器能访问 GitHub / jsDelivr。下载失败不影响上传下载，只影响归属地显示。</p>
+          <p class="field-hint" style="margin-top:10px">私有地址与保留地址会自动归类为「本地网络」或「保留地址」，不会再把原始英文保留字段直接显示给用户。</p>
         </div>
       </div>
       <div class="card">
@@ -3166,8 +3463,22 @@ async function sendEmailCode(button) {
   }
 }
 
+function syncCaptchaProviderPanels(form) {
+  if (!form) return;
+  const select = form.querySelector('select[name="captcha_provider"]');
+  if (!select) return;
+  const provider = select.value === 'geetest' ? 'geetest' : 'cap';
+  form.querySelectorAll('[data-captcha-panel]').forEach((panel) => {
+    panel.hidden = panel.dataset.captchaPanel !== provider;
+  });
+}
+
 async function onChange(event) {
   const input = event.target;
+  if (input.name === 'captcha_provider') {
+    syncCaptchaProviderPanels(input.closest('form'));
+    return;
+  }
   // 次数式过期时把输入框上限切成管理员配置的 max_expire_count。
   if (input.name === 'expire_style') {
     const form = input.closest('form');
@@ -3273,7 +3584,7 @@ async function handleForm(kind, form) {
     state.me = { user: detail.user, is_admin: false };
     state.authChecked = true;
     toast('密码已重置', 'success');
-    navigate(consumeNextRoute(state.me));
+    finishAuthNavigation(state.me);
     return;
   }
   if (kind === 'upload-file' || kind === 'upload-text') {
@@ -3297,7 +3608,7 @@ async function handleForm(kind, form) {
     state.me = { user: result.user || (state.me && state.me.user), is_admin: !!(result.is_admin || (state.me && state.me.is_admin)) };
     state.authChecked = true;
     toast(wasChanging ? '密码已修改，现在可以使用控制台' : '密码已设置，现在可以使用用户名或邮箱登录', 'success');
-    navigate(consumeNextRoute(state.me));
+    finishAuthNavigation(state.me);
     return;
   }
   if (kind === 'password') {
@@ -3368,6 +3679,16 @@ async function handleForm(kind, form) {
   }
   if (kind === 'advanced-settings') {
     await saveAdvancedSettings(form);
+    return;
+  }
+  if (kind === 'avatar') {
+    const result = await api('/user/avatar', {
+      method: 'PATCH',
+      body: { avatar: String(data.avatar || '').trim() },
+    });
+    if (state.me && result && result.user) state.me.user = result.user;
+    toast('头像已更新', 'success');
+    renderRoute();
     return;
   }
   if (kind === 'renew-account') {
@@ -3453,6 +3774,11 @@ function acceptLogin(detail) {
       'success',
     );
     navigate('setup-password');
+    return;
+  }
+  const externalNext = consumeExternalNext();
+  if (externalNext) {
+    window.location.href = externalNext;
     return;
   }
   toast('登录成功', 'success');
@@ -3820,7 +4146,9 @@ async function saveAuthSettings(form) {
   });
   // 一个都不勾时 FormData 里没有该字段；显式传空数组让后端拒绝并提示。
   if (!values.expire_style) values.expire_style = [];
-  if (!values.smtp_password) delete values.smtp_password;
+  for (const secretKey of ['smtp_password', 'cap_secret', 'geetest_captcha_key']) {
+    if (!values[secretKey]) delete values[secretKey];
+  }
   await api('/admin/auth-settings', { method: 'PATCH', body: { values } });
   state.shareConfig = null;
   try {

@@ -49,6 +49,7 @@ On first startup, the system uses default configuration from `core/settings.py`.
 | `max_concurrent_chunk_uploads` | int | `4` | Global concurrent chunk request limit; 0 means no limit |
 | `mcp_max_body_size` | int | `16777216` | MCP request body cap (bytes, default 16MB); 0 means no extra cap beyond the `upload_size`-derived value and 64MB hard ceiling |
 | `allowed_file_types` | list | `["*"]` | Allowed extensions; `*` allows every file type |
+| `code_generate_type` | string | `"secret"` | Retrieval code style: `secret` generates 5 uppercase letters/digits; `number` generates 5 digits. Also drives retrieval-page validation and whether the keypad shows the letter toggle |
 
 ::: warning Note
 `upload_size` is in bytes. 10MB = 10 * 1024 * 1024 = 10485760 bytes
@@ -94,15 +95,10 @@ Expiration methods explained:
 | `themes_select` | string | `themes/2024` | Currently active theme |
 | `themes_choices` | list | See below | Available themes list |
 
-Default available themes:
+Only the bundled 2024 paper-journal theme is included; legacy themes were removed:
+
 ```json
 [
-  {
-    "name": "2023",
-    "key": "themes/2023",
-    "author": "Lan",
-    "version": "1.0"
-  },
   {
     "name": "2024",
     "key": "themes/2024",

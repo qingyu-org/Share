@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -17,6 +18,10 @@ func LogItem(l *repo.AccessLog) map[string]any {
 	if l == nil {
 		return nil
 	}
+	region := nullableString(l.Region)
+	if s, ok := region.(string); ok && s != "" {
+		region = normalizeStoredRegion(s)
+	}
 	return map[string]any{
 		"id":         l.ID,
 		"kind":       l.Kind,
@@ -27,7 +32,7 @@ func LogItem(l *repo.AccessLog) map[string]any {
 		"file_size":  l.FileSize,
 		"file_type":  nullableString(l.FileType),
 		"ip":         nullableString(l.IP),
-		"region":     nullableString(l.Region),
+		"region":     region,
 		"user_agent": nullableString(l.UserAgent),
 		"status":     l.Status,
 		"detail":     nullableString(l.Detail),
@@ -38,6 +43,7 @@ func LogItem(l *repo.AccessLog) map[string]any {
 func (a *App) ConsoleOverview() map[string]any {
 	now := repo.Now()
 	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, repo.CST)
+	trendStart := start.AddDate(0, 0, -6)
 	total, active, disabled, expired, _ := a.Store.CountUsers()
 	files, _ := a.Store.ListAllFiles()
 	storageUsed, _ := a.Store.SumOwnedStorage(nil, nil, nil)
@@ -52,11 +58,77 @@ func (a *App) ConsoleOverview() map[string]any {
 	for _, l := range recent {
 		recentLogs = append(recentLogs, LogItem(l))
 	}
-	regions, _ := a.Store.TopRegionsSince(start, 8)
-	topRegions := make([]map[string]any, 0, len(regions))
+	// Rank regions over the same 7-day window as the trend chart so the card
+	// reflects recent origin distribution instead of only today's logs.
+	regions, _ := a.Store.TopRegionsSince(trendStart, 64)
+	regionCounts := map[string]int64{}
 	for _, r := range regions {
-		topRegions = append(topRegions, map[string]any{"region": r.Region, "count": r.Count})
+		label := normalizeStoredRegion(r.Region)
+		if label == "保留地址" && r.IP != "" {
+			if looked := a.IP.Lookup(r.IP); looked != "" {
+				label = looked
+			}
+		}
+		if label == "" {
+			continue
+		}
+		regionCounts[label] += r.Count
 	}
+	regionLabels := make([]string, 0, len(regionCounts))
+	for label := range regionCounts {
+		regionLabels = append(regionLabels, label)
+	}
+	sort.Slice(regionLabels, func(i, j int) bool {
+		if regionCounts[regionLabels[i]] != regionCounts[regionLabels[j]] {
+			return regionCounts[regionLabels[i]] > regionCounts[regionLabels[j]]
+		}
+		return regionLabels[i] < regionLabels[j]
+	})
+	if len(regionLabels) > 8 {
+		regionLabels = regionLabels[:8]
+	}
+	topRegions := make([]map[string]any, 0, len(regionLabels))
+	for _, label := range regionLabels {
+		topRegions = append(topRegions, map[string]any{"region": label, "count": regionCounts[label]})
+	}
+
+	activities, _ := a.Store.DailyActivitySince(trendStart)
+	type trendPoint struct {
+		uploads, downloads         int64
+		uploadBytes, downloadBytes int64
+	}
+	byDay := map[string]*trendPoint{}
+	for _, act := range activities {
+		point := byDay[act.Day]
+		if point == nil {
+			point = &trendPoint{}
+			byDay[act.Day] = point
+		}
+		switch act.Kind {
+		case "upload":
+			point.uploads += act.Count
+			point.uploadBytes += act.Bytes
+		case "download":
+			point.downloads += act.Count
+			point.downloadBytes += act.Bytes
+		}
+	}
+	weekdays := []string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
+	trend := make([]map[string]any, 0, 7)
+	for i := 0; i < 7; i++ {
+		day := trendStart.AddDate(0, 0, i)
+		key := day.Format("2006-01-02")
+		point := byDay[key]
+		if point == nil {
+			point = &trendPoint{}
+		}
+		trend = append(trend, map[string]any{
+			"date": key, "label": day.Format("01-02"), "weekday": weekdays[int(day.Weekday())],
+			"uploads": point.uploads, "downloads": point.downloads,
+			"upload_bytes": point.uploadBytes, "download_bytes": point.downloadBytes,
+		})
+	}
+	blacklistActive, _ := a.Store.CountActiveIPBlacklist(now)
 	return map[string]any{
 		"users": map[string]any{"total": total, "active": active, "disabled": disabled, "expired": expired},
 		"files": map[string]any{
@@ -68,9 +140,18 @@ func (a *App) ConsoleOverview() map[string]any {
 			"guest_uploads": guestUploads, "guest_downloads": guestDownloads,
 			"upload_bytes": uploadBytes, "download_bytes": downloadBytes,
 		},
-		"recent_logs": recentLogs,
-		"top_regions": topRegions,
-		"ip2region":   a.IP.Status(),
+		"trend":              trend,
+		"recent_logs":        recentLogs,
+		"top_regions":        topRegions,
+		"ip2region":          a.IP.Status(),
+		"captcha":            a.CaptchaStatus(),
+		"blacklist":          map[string]any{"active": blacklistActive, "enabled": a.Cfg.Bool("ip_blacklist_enabled")},
+		"log_retention_days": a.Cfg.Int("log_retention_days"),
+		"limits": map[string]any{
+			"login_count": a.Cfg.Int("login_count"), "login_minute": a.Cfg.Int("login_minute"),
+			"upload_count": a.Cfg.Int("upload_count"), "upload_minute": a.Cfg.Int("upload_minute"),
+			"error_count": a.Cfg.Int("error_count"), "error_minute": a.Cfg.Int("error_minute"),
+		},
 		"auth": map[string]any{
 			"register_enabled":       a.Cfg.Bool("register_enabled"),
 			"open_upload":            a.Cfg.Bool("open_upload"),

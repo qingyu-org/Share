@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.17.0 (2026-12-25)
+
+### Features
+
+* Embedded official ip2region IPv4/IPv6 databases: every build downloads the latest XDB files and embeds them, so no runtime download is needed; added local-network/reserved classification and region tags, fixing Reserved and IPv6 region display.
+* Human verification after rate limits: configure self-hosted Cap or GeeTest v4; a successful verification resets only the triggering rate-limit bucket. Added admin settings and CSP handling, with a matching paper-style verification card.
+* Upgraded the public 2024 theme with a hand-drawn paper journal style: unified light/neutral-black dark modes, shared theme preference with the console, equal-height top-right controls, fixed rounded borders and corner backgrounds, compact right-aligned retrieval keypad, and send/retrieve micro-interactions.
+* Retrieval code type is configurable as letters+digits or digits only: generation, retrieval input validation, and screen-keypad letter switching follow the setting, and the backend validates code format accordingly.
+* Registration is off by default with clear prerequisites: master switch, email-code registration, OAuth auto-registration, and configurable registration rate limits.
+* Redesigned console overview: 7-day activity trend, 7-day top regions, access/protection status, rate-limit/IP blacklist/log retention info, and storage overview; added IP/region tags to log and file lists.
+* Editable WeAvatar avatar with initial-letter fallback; only the 2024 theme remains, removing the 2023 theme build and selection.
+
+### Bug Fixes
+
+* Fixed the light theme background staying dark on dark systems, the console turning dark after clicking login, and the theme toggle requiring a second click.
+* Fixed rounded card corner background bleed and the retrieval keypad toggle's stray arrow and alignment offset.
+* Fixed missing registration availability notices and CSP blocking avatar image error fallback.
+
 ## 2.16.0 (2026-12-23)
 
 ### Features
@@ -62,7 +80,7 @@
 
 ## [Unreleased]
 
-<!-- Current release: 2.16.0 x-release-please-version -->
+<!-- Current release: 2.17.0 x-release-please-version -->
 
 ### Added
 

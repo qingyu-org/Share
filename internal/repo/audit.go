@@ -228,11 +228,12 @@ func (s *Store) SumLogFileSize(kind string, since *time.Time) (int64, error) {
 
 type RegionCount struct {
 	Region string
+	IP     string
 	Count  int64
 }
 
 func (s *Store) TopRegionsSince(since time.Time, limit int) ([]RegionCount, error) {
-	rows, err := s.DB.Query(`SELECT region, COUNT(1) AS c FROM access_logs
+	rows, err := s.DB.Query(`SELECT region, COALESCE(MIN(ip), ''), COUNT(1) AS c FROM access_logs
 		WHERE created_at >= ? AND region IS NOT NULL AND region != ''
 		GROUP BY region ORDER BY c DESC LIMIT ?`, FormatDB(since), limit)
 	if err != nil {
@@ -242,12 +243,45 @@ func (s *Store) TopRegionsSince(since time.Time, limit int) ([]RegionCount, erro
 	var out []RegionCount
 	for rows.Next() {
 		var r RegionCount
-		if err := rows.Scan(&r.Region, &r.Count); err != nil {
+		if err := rows.Scan(&r.Region, &r.IP, &r.Count); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+type DailyActivity struct {
+	Day   string
+	Kind  string
+	Count int64
+	Bytes int64
+}
+
+func (s *Store) DailyActivitySince(since time.Time) ([]DailyActivity, error) {
+	rows, err := s.DB.Query(`SELECT SUBSTR(created_at, 1, 10) AS day, kind, COUNT(1), COALESCE(SUM(file_size), 0)
+		FROM access_logs
+		WHERE created_at >= ? AND kind IN ('upload', 'download')
+		GROUP BY day, kind ORDER BY day`, FormatDB(since))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DailyActivity
+	for rows.Next() {
+		var a DailyActivity
+		if err := rows.Scan(&a.Day, &a.Kind, &a.Count, &a.Bytes); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) CountActiveIPBlacklist(now time.Time) (int, error) {
+	var n int
+	err := s.DB.QueryRow(`SELECT COUNT(1) FROM ip_blacklist WHERE expires_at IS NULL OR expires_at > ?`, FormatDB(now)).Scan(&n)
+	return n, err
 }
 
 func (s *Store) DeleteLogsBefore(cutoff time.Time) error {

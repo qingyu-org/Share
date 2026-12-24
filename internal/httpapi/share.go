@@ -41,8 +41,8 @@ func isLocalRefFC(fc *repo.FileCode) bool {
 }
 
 func (s *Server) lookupShareCode(code string, checkExpired bool) (*repo.FileCode, string) {
-	normalized := strings.TrimSpace(code)
-	if normalized == "" {
+	normalized, valid := s.App.NormalizeShareCode(code)
+	if !valid {
 		return nil, "文件不存在"
 	}
 	fc, err := s.App.Store.GetFileByCode(normalized)

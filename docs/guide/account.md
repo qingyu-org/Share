@@ -144,9 +144,17 @@ OAuth 回调使用一次性票据换取会话，长期令牌不会出现在地�
 
 上传、下载、登录、注册、续期、管理员操作都会写入 `access_logs`。日志默认保留 30 天，由 `log_retention_days` 控制。每条记录包含用户、文件、大小、IP、User-Agent 与归属地。
 
-IP 归属地使用 ip2region v4 xdb：
+IP 归属地使用内置的 ip2region xdb（IPv4 + IPv6）：
 
-- 默认从 jsDelivr 下载到 `data/ip2region.xdb`，启动时缺失会自动尝试下载。
-- 也可在「系统与 IP 库」手动更新，或配置 `ip2region_download_url` 指向内网镜像。
-- 下载失败不影响上传下载，只是归属地显示为空。
-- 当前读取器支持 IPv4；IPv6 地址返回空归属地。
+- 每次构建镜像或发布包时自动下载最新的 `ip2region_v4.xdb` 与 `ip2region_v6.xdb` 并嵌入程序，运行时无需联网下载。
+- 私有地址与保留地址会自动归类为「本地网络」或「保留地址」，不会把原始 Reserved 字段直接展示给用户。
+- 可在「系统与 IP 库」查看 IPv4 / IPv6 数据库是否就绪；高级用户仍可通过 `ip2region_xdb_path` 覆盖 IPv4 文件路径。
+- 关闭「记录 IP 归属地」后，日志只记录 IP，不再解析地区。
+
+## 人机验证
+
+限频窗口内超过配置次数后，若已启用并完整配置人机验证，前端会弹出安全验证卡片：
+
+- 支持自托管 [Cap](https://github.com/tiagozip/cap)：填写包含站点 Key 的 API 端点与 Secret Key，可选自定义 Widget / WASM 地址。
+- 支持极验 GeeTest v4：填写 Captcha ID 与 Captcha Key，服务端校验后放行。
+- 验证成功后仅重置当前触发的频控计数；未启用人机验证时仍直接返回限流提示。

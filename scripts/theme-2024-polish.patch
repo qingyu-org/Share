@@ -1,0 +1,373 @@
+diff --git a/src/components/common/PageHeader.vue b/src/components/common/PageHeader.vue
+index 4911f12..b35f8e6 100644
+--- a/src/components/common/PageHeader.vue
++++ b/src/components/common/PageHeader.vue
+@@ -3,7 +3,7 @@
+     <button
+       type="button"
+       @click="$emit('title-click')"
+-      class="group relative mb-4 flex h-14 w-14 items-center justify-center rounded-[1rem] border transition-transform duration-300 hover:scale-105 sm:mb-6 sm:h-16 sm:w-16 sm:rounded-[1.25rem]"
++      class="journal-header-mark group relative mb-4 flex h-14 w-14 items-center justify-center rounded-[1rem] border transition-transform duration-300 hover:scale-105 sm:mb-6 sm:h-16 sm:w-16 sm:rounded-[1.25rem]"
+       :class="
+         isDarkMode
+           ? 'border-white/10 bg-white/10 text-zinc-100 shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)]'
+diff --git a/src/components/common/RetrieveForm.vue b/src/components/common/RetrieveForm.vue
+index 177b1a8..2c29c95 100644
+--- a/src/components/common/RetrieveForm.vue
++++ b/src/components/common/RetrieveForm.vue
+@@ -1,81 +1,101 @@
+ <template>
+-  <form class="space-y-6 sm:space-y-8" @submit.prevent="$emit('submit')">
+-    <div class="flex justify-between gap-2 px-1 sm:gap-4 sm:px-2">
+-      <input
+-        v-for="(_, index) in codeSlots"
+-        :key="index"
+-        :ref="(el) => setInputRef(el, index)"
+-        :value="codeSlots[index]"
+-        type="text"
+-        inputmode="text"
+-        maxlength="1"
+-        autocomplete="one-time-code"
+-        :readonly="inputStatus.readonly"
+-        :aria-label="`${t('retrieve.codeInput.label')} ${index + 1}`"
+-        class="h-14 w-12 rounded-xl border text-center text-2xl font-semibold outline-none transition-all duration-300 sm:h-20 sm:w-16 sm:rounded-2xl sm:text-3xl"
+-        :class="inputClass"
+-        @input="handleInput($event, index)"
+-        @keydown="handleKeyDown($event, index)"
+-        @paste="handlePaste($event, index)"
+-      />
+-    </div>
+-
+-    <div class="space-y-3">
+-      <button
+-        type="button"
+-        class="theme-icon-button min-h-11 rounded-xl px-3 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+-        :aria-expanded="keypadOpen"
+-        :aria-controls="keypadId"
+-        @click="keypadOpen = !keypadOpen"
+-      >
+-        {{ t(keypadOpen ? 'retrieve.keypad.hide' : 'retrieve.keypad.show') }}
+-      </button>
+-
+-      <fieldset
+-        v-show="keypadOpen"
+-        :id="keypadId"
+-        class="theme-divider min-w-0 space-y-3 rounded-xl border p-3"
+-        :disabled="inputStatusLocked"
+-      >
+-        <legend class="theme-text-muted px-1 text-sm">{{ t('retrieve.keypad.label') }}</legend>
++  <form
++    class="retrieve-form space-y-6 sm:space-y-8"
++    :class="{ 'is-error': error }"
++    @submit.prevent="$emit('submit')"
++  >
++    <div class="retrieve-code-block">
++      <div class="retrieve-toolbar">
++        <span class="retrieve-caption">{{ t('retrieve.codeInput.label') }}</span>
+         <button
+           type="button"
+-          class="theme-icon-button min-h-11 rounded-lg px-2 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+-          @click="keypadMode = keypadMode === 'digits' ? 'letters' : 'digits'"
++          class="retrieve-keypad-toggle"
++          :class="{ 'is-open': keypadOpen }"
++          :aria-expanded="keypadOpen"
++          :aria-controls="keypadId"
++          :aria-label="t(keypadOpen ? 'retrieve.keypad.hide' : 'retrieve.keypad.show')"
++          @click="keypadOpen = !keypadOpen"
+         >
+-          {{ t(keypadMode === 'digits' ? 'retrieve.keypad.toLetters' : 'retrieve.keypad.toDigits') }}
++          <KeyboardIcon class="h-4 w-4" :stroke-width="1.8" />
++          <span>{{ t('retrieve.keypad.label') }}</span>
+         </button>
+-        <div
+-          class="grid gap-1.5"
+-          :class="keypadMode === 'digits' ? 'grid-cols-3' : 'grid-cols-6'"
++      </div>
++
++      <div class="retrieve-code-row flex justify-between gap-2 px-1 sm:gap-4 sm:px-2">
++        <input
++          v-for="(_, index) in codeSlots"
++          :key="index"
++          :ref="(el) => setInputRef(el, index)"
++          :value="codeSlots[index]"
++          type="text"
++          :inputmode="allowsLetters ? 'text' : 'numeric'"
++          :pattern="allowsLetters ? '[A-Za-z0-9]*' : '[0-9]*'"
++          :autocapitalize="allowsLetters ? 'characters' : 'off'"
++          maxlength="1"
++          autocomplete="one-time-code"
++          :readonly="inputStatus.readonly"
++          :aria-label="`${t('retrieve.codeInput.label')} ${index + 1}`"
++          class="retrieve-slot h-14 w-12 rounded-xl border text-center text-2xl font-semibold outline-none transition-all duration-300 sm:h-20 sm:w-16 sm:rounded-2xl sm:text-3xl"
++          :class="[inputClass, { 'is-filled': !!codeSlots[index] }]"
++          @input="handleInput($event, index)"
++          @keydown="handleKeyDown($event, index)"
++          @paste="handlePaste($event, index)"
++        />
++      </div>
++
++      <transition name="keypad">
++        <fieldset
++          v-show="keypadOpen"
++          :id="keypadId"
++          class="retrieve-keypad min-w-0 rounded-xl border p-3"
++          :disabled="inputStatusLocked"
+         >
+-          <button
+-            v-for="key in keypadKeys"
+-            :key="key"
+-            type="button"
+-            class="theme-control min-h-11 rounded-lg border font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+-            :class="{ 'col-start-2': keypadMode === 'digits' && key === '0' }"
+-            :disabled="isComplete"
+-            @click="appendKeypadKey(key)"
++          <legend class="sr-only">{{ t('retrieve.keypad.label') }}</legend>
++          <div class="retrieve-keypad-head">
++            <span class="retrieve-keypad-title">{{ t('retrieve.keypad.label') }}</span>
++            <div class="retrieve-keypad-actions">
++              <button
++                v-if="allowsLetters"
++                type="button"
++                class="retrieve-keypad-tool focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
++                @click="keypadMode = keypadMode === 'digits' ? 'letters' : 'digits'"
++              >
++                {{ t(keypadMode === 'digits' ? 'retrieve.keypad.toLetters' : 'retrieve.keypad.toDigits') }}
++              </button>
++              <button
++                type="button"
++                class="retrieve-keypad-tool focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
++                :disabled="!joinedCode"
++                @click="eraseKeypadKey"
++              >
++                {{ t('retrieve.keypad.delete') }}
++              </button>
++            </div>
++          </div>
++          <div
++            class="retrieve-keypad-grid grid gap-1.5"
++            :class="keypadMode === 'digits' ? 'grid-cols-3' : 'grid-cols-6'"
+           >
+-            {{ key }}
+-          </button>
+-        </div>
+-        <button
+-          type="button"
+-          class="theme-icon-button min-h-11 rounded-lg px-2 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+-          :disabled="!joinedCode"
+-          @click="eraseKeypadKey"
+-        >
+-          {{ t('retrieve.keypad.delete') }}
+-        </button>
+-      </fieldset>
++            <button
++              v-for="key in keypadKeys"
++              :key="key"
++              type="button"
++              class="retrieve-key min-h-11 rounded-lg border font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
++              :class="{ 'col-start-2': keypadMode === 'digits' && key === '0' }"
++              :disabled="isComplete"
++              @click="appendKeypadKey(key)"
++            >
++              {{ key }}
++            </button>
++          </div>
++        </fieldset>
++      </transition>
+     </div>
+ 
+     <button
+       type="submit"
+       :disabled="isSubmitDisabled"
+-      class="flex w-full items-center justify-center gap-2 rounded-xl py-3.5 text-sm font-semibold tracking-wide transition-all duration-300 sm:rounded-2xl sm:py-4 sm:text-base"
++      class="retrieve-submit flex w-full items-center justify-center gap-2 rounded-xl py-3.5 text-sm font-semibold tracking-wide transition-all duration-300 sm:rounded-2xl sm:py-4 sm:text-base"
+       :class="submitClass"
+     >
+       <LoaderCircleIcon
+@@ -91,9 +111,10 @@
+ 
+ <script setup lang="ts">
+ import { computed, nextTick, ref, useId, watch } from 'vue'
+-import { CloudDownloadIcon, LoaderCircleIcon } from 'lucide-vue-next'
++import { CloudDownloadIcon, KeyboardIcon, LoaderCircleIcon } from 'lucide-vue-next'
+ import { useI18n } from 'vue-i18n'
+ import { useInjectedDarkMode } from '@/composables'
++import { useConfigStore } from '@/stores/configStore'
+ 
+ const { t } = useI18n()
+ 
+@@ -117,6 +138,15 @@ const props = defineProps<Props>()
+ const emit = defineEmits<Emits>()
+ 
+ const isDarkMode = useInjectedDarkMode()
++const configStore = useConfigStore()
++const codeType = computed(() =>
++  configStore.config.code_generate_type === 'number' ? 'number' : 'secret'
++)
++const allowsLetters = computed(() => codeType.value === 'secret')
++const normalizeInput = (raw: string) => {
++  const cleaned = raw.toUpperCase().replace(/\s/g, '')
++  return allowsLetters.value ? cleaned.replace(/[^A-Z0-9]/g, '') : cleaned.replace(/[^0-9]/g, '')
++}
+ const codeSlots = ref<string[]>(Array(5).fill(''))
+ const inputRefs = ref<HTMLInputElement[]>([])
+ const keypadId = useId()
+@@ -162,7 +192,7 @@ const submitClass = computed(() => {
+ })
+ 
+ const syncFromModel = (value: string) => {
+-  const chars = value.slice(0, 5).split('')
++  const chars = normalizeInput(value).slice(0, 5).split('')
+   codeSlots.value = Array.from({ length: 5 }, (_, index) => chars[index] ?? '')
+ }
+ 
+@@ -200,8 +230,7 @@ const setInputRef = (el: unknown, index: number) => {
+ }
+ 
+ const fillFrom = (value: string, startIndex: number) => {
+-  const chars = value
+-    .replace(/\s/g, '')
++  const chars = normalizeInput(value)
+     .slice(0, 5 - startIndex)
+     .split('')
+   if (chars.length === 0) return
+@@ -219,13 +248,16 @@ const handleInput = (event: Event, index: number) => {
+ 
+   if (value.length > 1) {
+     fillFrom(value, index)
++    target.value = codeSlots.value[index] ?? ''
+     return
+   }
+ 
+-  codeSlots.value[index] = value.slice(-1)
++  const char = normalizeInput(value).slice(-1)
++  codeSlots.value[index] = char
++  target.value = char
+   emitCode()
+ 
+-  if (value && index < 4) {
++  if (char && index < 4) {
+     void focusInput(index + 1)
+   }
+ }
+@@ -245,13 +277,24 @@ const handlePaste = (event: ClipboardEvent, index: number) => {
+ watch(
+   () => props.modelValue,
+   (value) => {
+-    if (value !== joinedCode.value) {
++    if (normalizeInput(value).slice(0, 5) !== joinedCode.value) {
+       syncFromModel(value)
+     }
+   },
+   { immediate: true }
+ )
+ 
++watch(codeType, () => {
++  if (!allowsLetters.value) {
++    keypadMode.value = 'digits'
++  }
++  const cleaned = normalizeInput(joinedCode.value).slice(0, 5)
++  if (cleaned !== joinedCode.value) {
++    syncFromModel(cleaned)
++    emitCode()
++  }
++})
++
+ defineExpose({
+   focus: () => inputRefs.value[0]?.focus()
+ })
+diff --git a/src/components/common/SendTypeSelector.vue b/src/components/common/SendTypeSelector.vue
+index 634185b..59fe50f 100644
+--- a/src/components/common/SendTypeSelector.vue
++++ b/src/components/common/SendTypeSelector.vue
+@@ -1,24 +1,29 @@
+ <template>
+   <div
+-    class="mb-5 grid grid-cols-2 rounded-2xl border p-1 sm:mb-6"
++    class="journal-segment relative mb-5 grid grid-cols-2 rounded-2xl border p-1 sm:mb-6"
+     :class="isDarkMode ? 'border-zinc-800 bg-zinc-950/50' : 'border-slate-200/80 bg-slate-100/80'"
+   >
++    <span
++      class="journal-segment-thumb"
++      :class="{ 'is-right': selectedType === 'text' }"
++      aria-hidden="true"
++    ></span>
+     <button
+       type="button"
+       @click="selectType('file')"
+-      class="flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all duration-300 sm:py-2.5"
++      class="journal-segment-button relative z-10 flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all duration-300 sm:py-2.5"
+       :class="getButtonClass('file')"
+     >
+-      <FileIcon class="h-4 w-4" />
++      <FileIcon class="h-4 w-4 transition-transform duration-300" />
+       {{ t('nav.sendFile') }}
+     </button>
+     <button
+       type="button"
+       @click="selectType('text')"
+-      class="flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all duration-300 sm:py-2.5"
++      class="journal-segment-button relative z-10 flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all duration-300 sm:py-2.5"
+       :class="getButtonClass('text')"
+     >
+-      <FileTextIcon class="h-4 w-4" />
++      <FileTextIcon class="h-4 w-4 transition-transform duration-300" />
+       {{ t('send.sendText') }}
+     </button>
+   </div>
+diff --git a/src/components/common/SentRecordDetailModal.vue b/src/components/common/SentRecordDetailModal.vue
+index 459aee8..f823f5b 100644
+--- a/src/components/common/SentRecordDetailModal.vue
++++ b/src/components/common/SentRecordDetailModal.vue
+@@ -107,7 +107,7 @@
+                     <ClipboardCopyIcon class="w-4 h-4 sm:w-5 sm:h-5" />
+                   </button>
+                 </div>
+-                <p class="text-2xl sm:text-3xl font-bold tracking-wider text-center break-all">
++                <p class="sent-code-value text-2xl sm:text-3xl font-bold tracking-wider text-center break-all">
+                   {{ record.retrieveCode }}
+                 </p>
+               </div>
+diff --git a/src/composables/useRetrieveFlow.ts b/src/composables/useRetrieveFlow.ts
+index 827a07f..7aaeb87 100644
+--- a/src/composables/useRetrieveFlow.ts
++++ b/src/composables/useRetrieveFlow.ts
+@@ -3,6 +3,7 @@ import { useI18n } from 'vue-i18n'
+ import { storeToRefs } from 'pinia'
+ import { FileService } from '@/services'
+ import { useAlertStore } from '@/stores/alertStore'
++import { useConfigStore } from '@/stores/configStore'
+ import { useFileDataStore } from '@/stores/fileData'
+ import type { ReceivedFileRecord, ShareMetadataResponse, ShareSelectResponse } from '@/types'
+ import { copyToClipboard } from '@/utils/clipboard'
+@@ -18,6 +19,7 @@ type InputStatus = {
+ export function useRetrieveFlow() {
+   const { t } = useI18n()
+   const alertStore = useAlertStore()
++  const configStore = useConfigStore()
+   const fileStore = useFileDataStore()
+   const { receiveData: records } = storeToRefs(fileStore)
+ 
+@@ -36,9 +38,21 @@ export function useRetrieveFlow() {
+   const showPreview = ref(false)
+   const showMediaPreview = ref(false)
+   const renderedContent = ref('')
+-  const normalizedCode = computed(() => code.value.trim())
++  const codeType = computed(() =>
++    configStore.config.code_generate_type === 'number' ? 'number' : 'secret'
++  )
++  const normalizedCode = computed(() => {
++    const cleaned = code.value.trim().toUpperCase().replace(/\s/g, '')
++    return codeType.value === 'number'
++      ? cleaned.replace(/[^0-9]/g, '')
++      : cleaned.replace(/[^A-Z0-9]/g, '')
++  })
+   const isWorking = computed(() => isInspecting.value || isRetrieving.value)
+-  const hasValidCode = computed(() => normalizedCode.value.length === 5)
++  const hasValidCode = computed(() =>
++    codeType.value === 'number'
++      ? /^\d{5}$/.test(normalizedCode.value)
++      : /^[A-Z0-9]{5}$/.test(normalizedCode.value)
++  )
+ 
+   const formatFileSize = (bytes: number) => {
+     if (bytes === 0) return '0 ' + t('fileSize.bytes')

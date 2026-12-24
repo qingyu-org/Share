@@ -127,16 +127,6 @@ jobs:
             exit 1
           fi
 
-      # 2024 主题由 Dockerfile 固定到已验证的提交（含多用户登录补丁），
-      # 避免上游 HEAD 变动导致补丁失效；2023 主题仍解析当前提交。
-      - name: Resolve frontend revisions
-        id: frontend
-        shell: bash
-        run: |
-          frontend_2023_ref="$(git ls-remote https://github.com/vastsa/FileCodeBoxFronted2023.git HEAD | cut -f1)"
-          test -n "$frontend_2023_ref"
-          echo "frontend_2023=$frontend_2023_ref" >> "$GITHUB_OUTPUT"
-
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
 
@@ -176,7 +166,7 @@ jobs:
             VERSION=${{ needs.validate.outputs.version }}
             APP_VERSION=${{ needs.validate.outputs.version }}
             VCS_REF=${{ github.sha }}
-            FRONTEND_2023_REF=${{ steps.frontend.outputs.frontend_2023 }}
+            IP2REGION_CACHE_BUST=${{ github.run_id }}-${{ github.run_attempt }}
           cache-from: type=gha,scope=qingyu-share-release
           cache-to: type=gha,mode=max,scope=qingyu-share-release
           provenance: false

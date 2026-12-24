@@ -17,4 +17,4 @@
    - 正式版本发布 `X.Y.Z` 与 `latest`，预发布版本只发布 `X.Y.Z`。
 5. 创建 GitHub Release，上传全部压缩包、校验和及双语发布说明。
 
-镜像构建参数 `VERSION` 与 `APP_VERSION` 来自发布版本；前端 2024/2023 主题会从各自仓库的默认分支解析精确提交并写入 OCI 标签，便于追溯构建内容。发布只需要 `GITHUB_TOKEN` 默认权限中的 `contents: write` 与 `packages: write`，无需额外 Registry Secret。
+镜像构建参数 `VERSION` 与 `APP_VERSION` 来自发布版本；唯一的 2024 主题固定在 Dockerfile 中已验证的上游提交（含全部补丁），并写入 OCI 标签以便追溯构建内容。发布只需要 `GITHUB_TOKEN` 默认权限中的 `contents: write` 与 `packages: write`，无需额外 Registry Secret。

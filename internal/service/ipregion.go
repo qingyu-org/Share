@@ -2,293 +2,380 @@ package service
 
 import (
 	"context"
-	"encoding/binary"
-	"encoding/json"
 	"fmt"
-	"io"
-	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/lionsoul2014/ip2region/binding/golang/xdb"
 	"github.com/qingyu-org/Share/internal/config"
+	"github.com/qingyu-org/Share/internal/ipdata"
 	"github.com/qingyu-org/Share/internal/logger"
 )
 
 const (
-	xdbHeaderInfoLength = 256
-	xdbVectorIndexCols  = 256
-	xdbVectorIndexRows  = 256
-	xdbVectorIndexSize  = 8
-	xdbSegmentIndexSize = 14
-	xdbMinSize          = xdbHeaderInfoLength + xdbVectorIndexCols*xdbVectorIndexRows*xdbVectorIndexSize
+	ip2regionV4File = "ip2region_v4.xdb"
+	ip2regionV6File = "ip2region_v6.xdb"
 )
 
-var defaultXDBMirrors = []string{
-	"https://cdn.jsdelivr.net/gh/lionsoul2014/ip2region@master/data/ip2region_v4.xdb",
-	"https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data/ip2region_v4.xdb",
+var countryCodeRe = regexp.MustCompile(`^[A-Z]{2}$`)
+
+type regionDB struct {
+	mu       sync.Mutex
+	searcher *xdb.Searcher
+	size     int
+	source   string
+	err      error
+}
+
+func newRegionDB(version *xdb.Version, data []byte, source string) *regionDB {
+	if len(data) <= xdb.XdbBufferMinBytes {
+		return &regionDB{source: source, err: fmt.Errorf("文件过小")}
+	}
+	header, err := xdb.LoadHeaderFromBuff(data)
+	if err != nil {
+		return &regionDB{source: source, err: err}
+	}
+	ver, err := xdb.VersionFromHeader(header)
+	if err != nil {
+		return &regionDB{source: source, err: err}
+	}
+	if ver.Id != version.Id {
+		return &regionDB{source: source, err: fmt.Errorf("IP 版本不匹配")}
+	}
+	searcher, err := xdb.NewWithBuffer(ver, data)
+	if err != nil {
+		return &regionDB{source: source, err: err}
+	}
+	return &regionDB{searcher: searcher, size: len(data), source: source}
+}
+
+func (db *regionDB) ready() bool {
+	return db != nil && db.searcher != nil
+}
+
+func (db *regionDB) search(ip string) string {
+	if !db.ready() {
+		return ""
+	}
+	// The upstream Searcher keeps an io counter on the instance, so guard the
+	// shared buffer-backed searcher. Lookups are sub-microsecond in practice.
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	region, err := db.searcher.Search(ip)
+	if err != nil {
+		return ""
+	}
+	return region
+}
+
+var embeddedRegions struct {
+	once sync.Once
+	v4   *regionDB
+	v6   *regionDB
+}
+
+func embeddedRegionDBs() (v4, v6 *regionDB) {
+	embeddedRegions.once.Do(func() {
+		if data, ok := ipdata.Read(ip2regionV4File); ok {
+			embeddedRegions.v4 = newRegionDB(xdb.IPv4, data, "内置 IPv4")
+		} else {
+			embeddedRegions.v4 = &regionDB{source: "内置 IPv4", err: fmt.Errorf("未随构建打包")}
+		}
+		if data, ok := ipdata.Read(ip2regionV6File); ok {
+			embeddedRegions.v6 = newRegionDB(xdb.IPv6, data, "内置 IPv6")
+		} else {
+			embeddedRegions.v6 = &regionDB{source: "内置 IPv6", err: fmt.Errorf("未随构建打包")}
+		}
+	})
+	return embeddedRegions.v4, embeddedRegions.v6
 }
 
 type IPRegion struct {
-	mu       sync.RWMutex
 	cfg      *config.Settings
 	dataRoot string
-	http     *http.Client
-	content  []byte
-	mtime    time.Time
-	loaded   bool
-	dlMu     sync.Mutex
+
+	fileMu    sync.Mutex
+	fileCache map[string]cachedFileDB
 }
 
-func NewIPRegion(cfg *config.Settings, dataRoot string, client *http.Client) *IPRegion {
-	return &IPRegion{cfg: cfg, dataRoot: dataRoot, http: client}
+type cachedFileDB struct {
+	modTime time.Time
+	db      *regionDB
 }
 
-func (r *IPRegion) Path() string {
+func NewIPRegion(cfg *config.Settings, dataRoot string, _ *http.Client) *IPRegion {
+	return &IPRegion{cfg: cfg, dataRoot: dataRoot, fileCache: map[string]cachedFileDB{}}
+}
+
+func (r *IPRegion) customPath() string {
 	configured := strings.TrimSpace(r.cfg.String("ip2region_xdb_path"))
-	if configured != "" {
-		if filepath.IsAbs(configured) {
-			return configured
-		}
-		return filepath.Join(r.dataRoot, configured)
+	if configured == "" {
+		return ""
 	}
-	return filepath.Join(r.dataRoot, "ip2region.xdb")
+	if filepath.IsAbs(configured) {
+		return configured
+	}
+	return filepath.Join(r.dataRoot, configured)
 }
 
-func (r *IPRegion) load() []byte {
-	path := r.Path()
+// Path returns the legacy configurable IPv4 database path.
+func (r *IPRegion) Path() string {
+	if p := r.customPath(); p != "" {
+		return p
+	}
+	return filepath.Join(r.dataRoot, "ip2region_v4.xdb")
+}
+
+func (r *IPRegion) loadFileDB(path string, version *xdb.Version) *regionDB {
+	if path == "" {
+		return nil
+	}
 	st, err := os.Stat(path)
 	if err != nil {
-		r.mu.Lock()
-		r.content = nil
-		r.loaded = false
-		r.mu.Unlock()
-		return nil
-	}
-	r.mu.RLock()
-	if r.loaded && r.mtime.Equal(st.ModTime()) {
-		content := r.content
-		r.mu.RUnlock()
-		return content
-	}
-	r.mu.RUnlock()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.loaded && r.mtime.Equal(st.ModTime()) {
-		return r.content
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || len(data) < xdbMinSize {
-		if err != nil {
+		if !os.IsNotExist(err) {
 			logger.Warnf("读取 ip2region 数据库失败: %v", err)
-		} else {
-			logger.Warnf("ip2region 数据库文件过小，已忽略: %s", path)
 		}
-		r.content = nil
-		r.loaded = false
 		return nil
 	}
-	r.content = data
-	r.mtime = st.ModTime()
-	r.loaded = true
-	return data
+	r.fileMu.Lock()
+	if cached, ok := r.fileCache[path]; ok && cached.modTime.Equal(st.ModTime()) {
+		r.fileMu.Unlock()
+		return cached.db
+	}
+	r.fileMu.Unlock()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		logger.Warnf("读取 ip2region 数据库失败: %v", err)
+		return nil
+	}
+	db := newRegionDB(version, data, path)
+	if db.err != nil {
+		logger.Warnf("ip2region 数据库无效 %s: %v", path, db.err)
+		return nil
+	}
+	r.fileMu.Lock()
+	if r.fileCache == nil {
+		r.fileCache = map[string]cachedFileDB{}
+	}
+	r.fileCache[path] = cachedFileDB{modTime: st.ModTime(), db: db}
+	r.fileMu.Unlock()
+	return db
 }
 
-func (r *IPRegion) search(ipStr string) string {
-	parsed := net.ParseIP(strings.TrimSpace(ipStr))
-	if parsed == nil {
-		return ""
-	}
-	v4 := parsed.To4()
-	if v4 == nil {
-		return ""
-	}
-	ipInt := uint32(v4[0])<<24 | uint32(v4[1])<<16 | uint32(v4[2])<<8 | uint32(v4[3])
-	content := r.load()
-	if content == nil {
-		return ""
-	}
-	il0 := (ipInt >> 24) & 0xFF
-	il1 := (ipInt >> 16) & 0xFF
-	vectorOffset := xdbHeaderInfoLength + int(il0*xdbVectorIndexCols+il1)*xdbVectorIndexSize
-	if vectorOffset+8 > len(content) {
-		return ""
-	}
-	startPtr := binary.LittleEndian.Uint32(content[vectorOffset : vectorOffset+4])
-	endPtr := binary.LittleEndian.Uint32(content[vectorOffset+4 : vectorOffset+8])
-	if startPtr == 0 || endPtr < startPtr {
-		return ""
-	}
-	low, high := 0, int((endPtr-startPtr)/xdbSegmentIndexSize)
-	for low <= high {
-		mid := (low + high) >> 1
-		pos := int(startPtr) + mid*xdbSegmentIndexSize
-		if pos+14 > len(content) {
-			return ""
+func (r *IPRegion) databases() (v4, v6 *regionDB) {
+	ev4, ev6 := embeddedRegionDBs()
+	v4, v6 = ev4, ev6
+	if custom := r.customPath(); custom != "" {
+		if db := r.loadFileDB(custom, xdb.IPv4); db != nil {
+			v4 = db
 		}
-		segStart := binary.LittleEndian.Uint32(content[pos : pos+4])
-		segEnd := binary.LittleEndian.Uint32(content[pos+4 : pos+8])
-		if ipInt < segStart {
-			high = mid - 1
-		} else if ipInt > segEnd {
-			low = mid + 1
-		} else {
-			dataLen := int(binary.LittleEndian.Uint16(content[pos+8 : pos+10]))
-			dataPtr := int(binary.LittleEndian.Uint32(content[pos+10 : pos+14]))
-			if dataPtr+dataLen > len(content) || dataLen < 0 {
-				return ""
+	}
+	// Optional runtime drops under data/ allow a self-hosted override without
+	// rebuilding; the embedded copies remain the default.
+	if dataRoot := strings.TrimSpace(r.dataRoot); dataRoot != "" {
+		if v4 == nil || !v4.ready() {
+			if db := r.loadFileDB(filepath.Join(dataRoot, ip2regionV4File), xdb.IPv4); db != nil {
+				v4 = db
 			}
-			return string(content[dataPtr : dataPtr+dataLen])
+		}
+		if v6 == nil || !v6.ready() {
+			if db := r.loadFileDB(filepath.Join(dataRoot, ip2regionV6File), xdb.IPv6); db != nil {
+				v6 = db
+			}
 		}
 	}
-	return ""
+	return v4, v6
 }
 
-func normalizeRegion(raw string) string {
+func isLocalIP(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast()
+}
+
+func cleanRegionParts(raw string) (parts []string, hadReserved bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || raw == "0" || raw == "|||" {
-		return ""
+		return nil, false
 	}
-	parts := strings.Split(raw, "|")
-	cleaned := make([]string, 0, len(parts))
-	for _, p := range parts {
+	rawParts := strings.Split(raw, "|")
+	cleaned := make([]string, 0, len(rawParts))
+	for _, p := range rawParts {
 		p = strings.TrimSpace(p)
-		if p != "" && p != "0" {
-			cleaned = append(cleaned, p)
+		if p == "" || p == "0" {
+			continue
+		}
+		lower := strings.ToLower(p)
+		if lower == "reserved" || strings.HasPrefix(lower, "reserved") || lower == "unknown" || p == "-" {
+			hadReserved = true
+			continue
+		}
+		cleaned = append(cleaned, p)
+	}
+	if len(cleaned) >= 2 && countryCodeRe.MatchString(cleaned[len(cleaned)-1]) {
+		cleaned = cleaned[:len(cleaned)-1]
+	}
+	// Collapse duplicate adjacent admin divisions such as 北京市 / 北京市.
+	out := make([]string, 0, len(cleaned))
+	for _, p := range cleaned {
+		if len(out) > 0 && out[len(out)-1] == p {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out, hadReserved
+}
+
+func formatRegionForIP(ip, raw string) string {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err == nil {
+		addr = addr.Unmap()
+		if isLocalIP(addr) {
+			return "本地网络"
 		}
 	}
-	if len(cleaned) > 5 {
-		cleaned = cleaned[:5]
+	parts, hadReserved := cleanRegionParts(raw)
+	if len(parts) == 0 {
+		if hadReserved {
+			if err == nil && addr.IsUnspecified() {
+				return "保留地址"
+			}
+			return "保留地址"
+		}
+		return ""
 	}
-	return strings.Join(cleaned, " ")
+	return strings.Join(parts, " ")
+}
+
+// normalizeStoredRegion cleans region labels that were already persisted by
+// older versions (for example the raw "Reserved Reserved Reserved" text).
+func normalizeStoredRegion(raw string) string {
+	fields := strings.Fields(strings.ReplaceAll(strings.TrimSpace(raw), "|", " "))
+	if len(fields) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(fields))
+	for _, p := range fields {
+		p = strings.TrimSpace(p)
+		if p == "" || p == "0" {
+			continue
+		}
+		lower := strings.ToLower(p)
+		if lower == "reserved" || strings.HasPrefix(lower, "reserved") || lower == "unknown" || p == "-" {
+			continue
+		}
+		if len(parts) > 0 && parts[len(parts)-1] == p {
+			continue
+		}
+		parts = append(parts, p)
+	}
+	if len(parts) >= 2 && countryCodeRe.MatchString(parts[len(parts)-1]) {
+		parts = parts[:len(parts)-1]
+	}
+	if len(parts) == 0 {
+		return "保留地址"
+	}
+	return strings.Join(parts, " ")
+}
+
+func (r *IPRegion) lookup(ip string) string {
+	if !r.cfg.Bool("ip2region_enabled") {
+		return ""
+	}
+	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err != nil {
+		return ""
+	}
+	addr = addr.Unmap()
+	if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() {
+		return "本地网络"
+	}
+	v4, v6 := r.databases()
+	var raw string
+	if addr.Is4() {
+		if v4 != nil {
+			raw = v4.search(addr.String())
+		}
+	} else if v6 != nil {
+		raw = v6.search(addr.String())
+	}
+	return formatRegionForIP(addr.String(), raw)
 }
 
 func (r *IPRegion) Lookup(ip string) string {
-	if !r.cfg.Bool("ip2region_enabled") {
-		return ""
-	}
-	return normalizeRegion(r.search(ip))
+	return r.lookup(ip)
+}
+
+type regionStatus struct {
+	Ready  bool   `json:"ready"`
+	Size   int64  `json:"size"`
+	Source string `json:"source"`
+	Path   string `json:"path"`
 }
 
 func (r *IPRegion) Status() map[string]any {
-	path := r.Path()
-	st, err := os.Stat(path)
-	size := int64(0)
-	exists := false
-	if err == nil {
-		size = st.Size()
-		exists = size >= xdbMinSize
-	}
-	return map[string]any{
-		"enabled":       r.cfg.Bool("ip2region_enabled"),
-		"auto_download": r.cfg.Bool("ip2region_auto_download"),
-		"path":          path,
-		"exists":        exists,
-		"size":          size,
-		"download_url":  r.cfg.String("ip2region_download_url"),
-	}
-}
-
-func (r *IPRegion) Download(ctx context.Context, customURL string) map[string]any {
-	configured := strings.TrimSpace(r.cfg.String("ip2region_download_url"))
-	candidates := []string{}
-	if customURL != "" {
-		candidates = append(candidates, customURL)
+	v4, v6 := r.databases()
+	v4Status := regionStatus{Ready: v4 != nil && v4.ready(), Size: int64(dbSize(v4)), Source: "内置 IPv4"}
+	v6Status := regionStatus{Ready: v6 != nil && v6.ready(), Size: int64(dbSize(v6)), Source: "内置 IPv6"}
+	if custom := r.customPath(); custom != "" && v4 != nil && v4.source == custom {
+		v4Status.Source = "自定义 IPv4"
+		v4Status.Path = custom
 	} else {
-		if configured != "" {
-			candidates = append(candidates, configured)
-		}
-		candidates = append(candidates, defaultXDBMirrors...)
+		v4Status.Path = "embedded://" + ip2regionV4File
 	}
-	seen := map[string]bool{}
-	var unique []string
-	for _, c := range candidates {
-		if c != "" && !seen[c] {
-			seen[c] = true
-			unique = append(unique, c)
-		}
+	if v6 != nil && filepath.IsAbs(v6.source) {
+		v6Status.Source = "自定义 IPv6"
+		v6Status.Path = v6.source
+	} else {
+		v6Status.Path = "embedded://" + ip2regionV6File
 	}
-	path := r.Path()
-	_ = os.MkdirAll(filepath.Dir(path), 0o755)
-	r.dlMu.Lock()
-	defer r.dlMu.Unlock()
-	var errs []string
-	for _, candidate := range unique {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, candidate, nil)
-		if err != nil {
-			errs = append(errs, candidate+" -> "+err.Error())
-			continue
-		}
-		req.Header.Set("User-Agent", "QingyuShare/ip2region")
-		client := r.http
-		if client == nil {
-			client = &http.Client{Timeout: 60 * time.Second}
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			errs = append(errs, candidate+" -> "+err.Error())
-			continue
-		}
-		if resp.StatusCode != 200 {
-			_, _ = io.Copy(io.Discard, resp.Body)
-			_ = resp.Body.Close()
-			errs = append(errs, fmt.Sprintf("%s -> HTTP %d", candidate, resp.StatusCode))
-			continue
-		}
-		tmp, err := os.CreateTemp(filepath.Dir(path), "ip2region-*.xdb.tmp")
-		if err != nil {
-			_ = resp.Body.Close()
-			errs = append(errs, candidate+" -> "+err.Error())
-			continue
-		}
-		tmpName := tmp.Name()
-		total, copyErr := io.Copy(tmp, resp.Body)
-		_ = resp.Body.Close()
-		_ = tmp.Close()
-		if copyErr != nil {
-			_ = os.Remove(tmpName)
-			errs = append(errs, candidate+" -> "+copyErr.Error())
-			continue
-		}
-		if total < xdbMinSize {
-			_ = os.Remove(tmpName)
-			errs = append(errs, fmt.Sprintf("%s -> 文件过小 (%d 字节)", candidate, total))
-			continue
-		}
-		if err := os.Rename(tmpName, path); err != nil {
-			_ = os.Remove(tmpName)
-			errs = append(errs, candidate+" -> "+err.Error())
-			continue
-		}
-		r.mu.Lock()
-		r.loaded = false
-		r.content = nil
-		r.mu.Unlock()
-		logger.Infof("ip2region 数据库已更新: %s (%d 字节)", path, total)
-		return map[string]any{"ok": true, "path": path, "size": total}
+	readyV4, readyV6 := v4Status.Ready, v6Status.Ready
+	exists := readyV4 || readyV6
+	return map[string]any{
+		"enabled":    r.cfg.Bool("ip2region_enabled"),
+		"exists":     exists,
+		"ready":      readyV4 && readyV6,
+		"builtin":    true,
+		"path":       "内置 ip2region（IPv4 + IPv6）",
+		"size":       v4Status.Size + v6Status.Size,
+		"ipv4":       v4Status,
+		"ipv6":       v6Status,
+		"updated_at": "构建时下载",
 	}
-	return map[string]any{"ok": false, "path": path, "errors": errs}
 }
 
-func (r *IPRegion) EnsureXDB(ctx context.Context) {
-	if !r.cfg.Bool("ip2region_enabled") {
+func dbSize(db *regionDB) int {
+	if db == nil {
+		return 0
+	}
+	return db.size
+}
+
+// Download is kept for API compatibility. The databases are embedded at build
+// time, so this only re-checks the configured/embedded files.
+func (r *IPRegion) Download(_ context.Context, _ string) map[string]any {
+	status := r.Status()
+	ready, _ := status["ready"].(bool)
+	status["ok"] = ready
+	if !ready {
+		status["errors"] = []string{"内置 ip2region 数据库未随本次构建打包；请重新构建镜像以下载最新 XDB"}
+	}
+	return status
+}
+
+func (r *IPRegion) EnsureXDB(_ context.Context) {
+	v4, v6 := r.databases()
+	if v4 != nil && v4.ready() && v6 != nil && v6.ready() {
+		logger.Infof("ip2region 内置数据库已就绪: IPv4 %d 字节, IPv6 %d 字节", dbSize(v4), dbSize(v6))
 		return
 	}
-	path := r.Path()
-	if st, err := os.Stat(path); err == nil && st.Size() >= xdbMinSize {
-		return
-	}
-	if !r.cfg.Bool("ip2region_auto_download") {
-		logger.Infof("ip2region 数据库不存在，且未开启自动下载，IP 归属地将显示为空")
-		return
-	}
-	logger.Infof("ip2region 数据库不存在，开始自动下载...")
-	result := r.Download(ctx, "")
-	if ok, _ := result["ok"].(bool); !ok {
-		payload, _ := json.Marshal(result["errors"])
-		logger.Warnf("ip2region 数据库自动下载失败: %s", string(payload))
-	}
+	logger.Warnf("ip2region 内置数据库不完整: IPv4=%v IPv6=%v（详情见系统与 IP 库页面）", v4 != nil && v4.ready(), v6 != nil && v6.ready())
 }

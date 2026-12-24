@@ -90,6 +90,15 @@ def rebrand_dir(root: Path, version: str | None = None, commit: str | None = Non
         except UnicodeDecodeError:
             continue
         updated = rebrand_text(original, version, commit)
+        if path.name.lower() in ("index.html", "index.htm") and "</head>" in updated.lower():
+            injection = ""
+            if "paper-theme.css" not in updated:
+                injection += '  <link rel="stylesheet" href="/console/paper-theme.css" />\n'
+            if "/console/captcha.js" not in updated:
+                injection += '  <script src="/console/captcha.js" defer></script>\n'
+            if injection:
+                idx = updated.lower().index("</head>")
+                updated = updated[:idx] + injection + updated[idx:]
         if updated != original:
             path.write_text(updated, encoding="utf-8")
             changed += 1

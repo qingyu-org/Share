@@ -4,14 +4,12 @@ ARG VERSION=dev
 ARG APP_VERSION=
 ARG VCS_REF=unknown
 ARG FRONTEND_2024_REF=3dbc857b43d6b43d7a5d57a6e4dfed45ae310bb2
-ARG FRONTEND_2023_REF=main
 
 # 第一阶段：构建前端主题
 # 前端产物与 CPU 架构无关，使用原生构建平台避免在 QEMU 中运行 Node/pnpm。
 FROM --platform=$BUILDPLATFORM node:24-alpine AS frontend-builder
 
 ARG FRONTEND_2024_REF
-ARG FRONTEND_2023_REF
 ARG VERSION=dev
 ARG VCS_REF=unknown
 
@@ -25,6 +23,10 @@ WORKDIR /build
 # 克隆并构建固定版本的 2024 主题；应用多用户登录补丁（用户名 + 密码）。
 COPY scripts/theme-2024-login.patch /build/theme-2024-login.patch
 COPY scripts/theme-2024-console.patch /build/theme-2024-console.patch
+COPY scripts/theme-2024-home.patch /build/theme-2024-home.patch
+COPY scripts/theme-2024-captcha.patch /build/theme-2024-captcha.patch
+COPY scripts/theme-2024-theme-toggle.patch /build/theme-2024-theme-toggle.patch
+COPY scripts/theme-2024-polish.patch /build/theme-2024-polish.patch
 COPY scripts/rebrand-theme.py /build/rebrand-theme.py
 COPY console/favicon.png /build/theme-logo.png
 RUN git clone --filter=blob:none --no-checkout https://github.com/vastsa/FileCodeBoxFronted.git /build/fronted-2024 && \
@@ -35,18 +37,19 @@ RUN git clone --filter=blob:none --no-checkout https://github.com/vastsa/FileCod
     git apply /build/theme-2024-login.patch && \
     git apply --check /build/theme-2024-console.patch && \
     git apply /build/theme-2024-console.patch && \
+    git apply --check /build/theme-2024-home.patch && \
+    git apply /build/theme-2024-home.patch && \
+    git apply --check /build/theme-2024-captcha.patch && \
+    git apply /build/theme-2024-captcha.patch && \
+    git apply --check /build/theme-2024-theme-toggle.patch && \
+    git apply /build/theme-2024-theme-toggle.patch && \
+    git apply --check /build/theme-2024-polish.patch && \
+    git apply /build/theme-2024-polish.patch && \
     pnpm install --frozen-lockfile --prod=false && \
     VITE_GIT_COMMIT="$(git rev-parse HEAD)" pnpm run build && \
     cp /build/theme-logo.png /build/FileCodeBox/themes/2024/assets/logo_small.png
 
-# 克隆并构建固定版本的 2023 主题
-RUN git clone --filter=blob:none --no-checkout https://github.com/vastsa/FileCodeBoxFronted2023.git /build/fronted-2023 && \
-    cd /build/fronted-2023 && \
-    git fetch --depth 1 origin "${FRONTEND_2023_REF}" && \
-    git checkout --detach FETCH_HEAD && \
-    npm install --legacy-peer-deps && \
-    npm run build && \
-    python3 /build/rebrand-theme.py --version "${VERSION}" --commit "${VCS_REF}" /build/FileCodeBox/themes/2024 /build/fronted-2023/dist
+RUN python3 /build/rebrand-theme.py --version "${VERSION}" --commit "${VCS_REF}" /build/FileCodeBox/themes/2024
 
 # 第二阶段：编译 Go 后端
 FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm AS backend-builder
@@ -54,12 +57,20 @@ FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm AS backend-builder
 ARG VERSION
 ARG TARGETOS=linux
 ARG TARGETARCH
+ARG IP2REGION_CACHE_BUST=0
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
+COPY scripts/fetch-ip2region.sh /tmp/fetch-ip2region.sh
+RUN echo "ip2region build ${IP2REGION_CACHE_BUST}" && \
+    bash /tmp/fetch-ip2region.sh internal/ipdata/data
 
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
     -trimpath \
@@ -73,14 +84,12 @@ ARG VERSION=dev
 ARG APP_VERSION=
 ARG VCS_REF=unknown
 ARG FRONTEND_2024_REF=3dbc857b43d6b43d7a5d57a6e4dfed45ae310bb2
-ARG FRONTEND_2023_REF=main
 
 LABEL org.opencontainers.image.title="QingyuShare" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.source="https://github.com/qingyu-org/Share" \
-      org.opencontainers.image.qingyushare.frontend-2024-revision="${FRONTEND_2024_REF}" \
-      org.opencontainers.image.qingyushare.frontend-2023-revision="${FRONTEND_2023_REF}"
+      org.opencontainers.image.qingyushare.frontend-2024-revision="${FRONTEND_2024_REF}"
 
 # 时区、健康检查与 glibc（OpenDAL 预编译原生库依赖）运行时；
 # 保留 root 运行以兼容存量数据卷与只读 NAS 挂载。
@@ -94,7 +103,6 @@ WORKDIR /app
 
 COPY --from=backend-builder /out/qingyu-share /app/qingyu-share
 COPY --from=frontend-builder /build/FileCodeBox/themes/2024 ./themes/2024
-COPY --from=frontend-builder /build/fronted-2023/dist ./themes/2023
 COPY console ./console
 COPY VERSION ./VERSION
 

@@ -4,6 +4,8 @@ package httpapi
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -142,7 +144,12 @@ func (s *Server) commonMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		start := time.Now()
-		applySecurityHeaders(rec.Header(), r)
+		nonce := ""
+		if r.URL.Path == "/console" || r.URL.Path == "/console/" {
+			nonce = newCSPNonce()
+			r = r.WithContext(context.WithValue(r.Context(), cspNonceKey{}, nonce))
+		}
+		applySecurityHeaders(rec.Header(), r, s.consoleCSP(nonce))
 		defer func() {
 			if logger.AccessLogEnabled() {
 				status := rec.status
@@ -164,9 +171,82 @@ func applyCORSHeaders(h http.Header, r *http.Request) {
 	h.Set("Access-Control-Expose-Headers", "Content-Disposition, Content-Length, MCP-Protocol-Version")
 }
 
-const consoleCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+type cspNonceKey struct{}
 
-func applySecurityHeaders(h http.Header, r *http.Request) {
+func newCSPNonce() string {
+	buf := make([]byte, 18)
+	if _, err := rand.Read(buf); err != nil {
+		return ""
+	}
+	return base64.RawURLEncoding.EncodeToString(buf)
+}
+
+func urlOrigin(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+func addUnique(list []string, values ...string) []string {
+	seen := map[string]bool{}
+	for _, item := range list {
+		seen[item] = true
+	}
+	for _, value := range values {
+		if value != "" && !seen[value] {
+			seen[value] = true
+			list = append(list, value)
+		}
+	}
+	return list
+}
+
+func (s *Server) consoleCSP(nonce string) string {
+	script := []string{"'self'"}
+	if nonce != "" {
+		script = append(script, "'nonce-"+nonce+"'")
+	}
+	connect := []string{"'self'"}
+	frame := []string{"'self'", "blob:"}
+	if s.App.CaptchaEnabled() {
+		cfg := s.App.CaptchaPublicConfig()
+		if provider, _ := cfg["provider"].(string); provider == "cap" {
+			script = addUnique(script, "'wasm-unsafe-eval'")
+			capCfg, _ := cfg["cap"].(map[string]any)
+			widgetScript, _ := capCfg["widget_script"].(string)
+			endpoint, _ := capCfg["endpoint"].(string)
+			wasmURL, _ := capCfg["wasm_url"].(string)
+			hashwxURL, _ := capCfg["hashwx_url"].(string)
+			if origin := urlOrigin(widgetScript); origin != "" {
+				script = addUnique(script, origin)
+				connect = addUnique(connect, origin)
+			}
+			if origin := urlOrigin(endpoint); origin != "" {
+				connect = addUnique(connect, origin)
+			}
+			if origin := urlOrigin(wasmURL); origin != "" {
+				connect = addUnique(connect, origin)
+			}
+			if origin := urlOrigin(hashwxURL); origin != "" {
+				connect = addUnique(connect, origin)
+			}
+			if wasmURL == "" || hashwxURL == "" {
+				script = addUnique(script, "https://cdn.jsdelivr.net")
+				connect = addUnique(connect, "https://cdn.jsdelivr.net")
+			}
+		} else if provider == "geetest" {
+			script = addUnique(script, "https://*.geetest.com")
+			connect = addUnique(connect, "https://*.geetest.com")
+			frame = addUnique(frame, "https://*.geetest.com")
+		}
+	}
+	return fmt.Sprintf("default-src 'self'; script-src %s; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src %s; frame-src %s; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+		strings.Join(script, " "), strings.Join(connect, " "), strings.Join(frame, " "))
+}
+
+func applySecurityHeaders(h http.Header, r *http.Request, csp string) {
 	if h.Get("X-Content-Type-Options") == "" {
 		h.Set("X-Content-Type-Options", "nosniff")
 	}
@@ -178,8 +258,8 @@ func applySecurityHeaders(h http.Header, r *http.Request) {
 	}
 	path := r.URL.Path
 	if path == "/console" || strings.HasPrefix(path, "/console/") {
-		if h.Get("Content-Security-Policy") == "" {
-			h.Set("Content-Security-Policy", consoleCSP)
+		if h.Get("Content-Security-Policy") == "" && csp != "" {
+			h.Set("Content-Security-Policy", csp)
 		}
 		if h.Get("X-Frame-Options") == "" {
 			h.Set("X-Frame-Options", "DENY")
@@ -402,6 +482,13 @@ func (s *Server) recordIPFailure(r *http.Request, kind, detail string) {
 func (s *Server) checkLimit(r *http.Request, name string) (string, error) {
 	ip := s.clientIP(r)
 	if !s.App.Limiter(name).Check(ip) {
+		if s.App.CaptchaEnabled() {
+			return ip, apperr.New(423, apperr.DetailMap(
+				"CAPTCHA_REQUIRED",
+				"操作过于频繁，请完成一次人机验证后继续",
+				map[string]any{"provider": s.App.CaptchaProvider(), "scope": name},
+			))
+		}
 		return ip, apperr.New(423, "请求次数过多，请稍后再试")
 	}
 	return ip, nil

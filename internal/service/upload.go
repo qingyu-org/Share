@@ -76,14 +76,34 @@ func maxSaveTimesDesc(seconds int64) string {
 	return desc
 }
 
+// CodeGenerateType returns the normalized configured share-code style.
+func (a *App) CodeGenerateType() string {
+	return config.NormalizeCodeGenerateType(a.Cfg.String("code_generate_type"))
+}
+
+// NormalizeShareCode trims, uppercases and validates a retrieval code against the
+// configured code style. Number mode accepts five digits; secret mode accepts
+// five uppercase letters or digits.
+func (a *App) NormalizeShareCode(raw string) (string, bool) {
+	code := strings.ToUpper(strings.TrimSpace(raw))
+	if len(code) != 5 {
+		return "", false
+	}
+	allowLetters := a.CodeGenerateType() == "secret"
+	for _, r := range code {
+		if r >= '0' && r <= '9' {
+			continue
+		}
+		if allowLetters && r >= 'A' && r <= 'Z' {
+			continue
+		}
+		return "", false
+	}
+	return code, true
+}
+
 func (a *App) GenerateCode() (string, error) {
-	style := strings.ToLower(a.Cfg.String("code_generate_type"))
-	if style == "num" {
-		style = "number"
-	}
-	if style == "string" {
-		style = "secret"
-	}
+	style := a.CodeGenerateType()
 	for attempt := 0; attempt < 100; attempt++ {
 		var code string
 		if style == "number" {

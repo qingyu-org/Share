@@ -5,6 +5,7 @@ go 1.26.0
 require (
 	github.com/apache/opendal/bindings/go v0.2.0
 	github.com/go-chi/chi/v5 v5.5.0
+	github.com/lionsoul2014/ip2region/binding/golang v0.0.0-20261223054302-6a53f6acfca7
 	golang.org/x/crypto v0.62.0
 	golang.org/x/term v0.49.0
 	modernc.org/sqlite v1.64.0

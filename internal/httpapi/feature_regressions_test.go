@@ -185,3 +185,61 @@ func TestPublicAuthConfigRequiresVerifiedSMTPForEmailFlows(t *testing.T) {
 		t.Fatalf("overview SMTP status = %v", overviewAuth)
 	}
 }
+
+func TestUserAvatarUpdateValidationAndClear(t *testing.T) {
+	env := newEnv(t)
+	env.setup()
+	adminToken := env.loginAdmin()
+	adminAuth := map[string]string{"Authorization": "Bearer " + adminToken}
+	resp, out := env.jsonReq(http.MethodPost, "/admin/users", map[string]any{
+		"username": "avataruser", "email": "avataruser@example.com",
+		"password": "{{SECRET_avatarpw1}}", "expire_days": 30,
+	}, adminAuth)
+	if resp.StatusCode != 200 {
+		t.Fatalf("create user: %d %v", resp.StatusCode, out)
+	}
+	_, loginOut := env.jsonReq(http.MethodPost, "/auth/login", map[string]any{
+		"account": "avataruser", "password": "{{SECRET_avatarpw1}}",
+	}, nil)
+	auth := map[string]string{"Authorization": "Bearer " + loginOut["detail"].(map[string]any)["token"].(string)}
+
+	// Root admin can also edit their personal avatar (stored separately).
+	rootResp, rootOut := env.jsonReq(http.MethodPatch, "/user/avatar", map[string]any{
+		"avatar": "admin@example.com",
+	}, adminAuth)
+	if rootResp.StatusCode != 200 {
+		t.Fatalf("root avatar update: %d %v", rootResp.StatusCode, rootOut)
+	}
+	if got := rootOut["detail"].(map[string]any)["user"].(map[string]any)["avatar"]; got != "admin@example.com" {
+		t.Fatalf("root avatar = %v", got)
+	}
+	_, meOut := env.jsonReq(http.MethodGet, "/auth/me", nil, adminAuth)
+	if got := meOut["detail"].(map[string]any)["user"].(map[string]any)["avatar"]; got != "admin@example.com" {
+		t.Fatalf("auth/me root avatar = %v", got)
+	}
+
+	// Regular user: email/hash, URL and clearing back to initial fallback.
+	for _, value := range []string{"avatar@example.com", "weavatar.com/avatar/avatar@example.com", "https://weavatar.com/avatar/demo"} {
+		r, o := env.jsonReq(http.MethodPatch, "/user/avatar", map[string]any{"avatar": value}, auth)
+		if r.StatusCode != 200 {
+			t.Fatalf("set avatar %q: %d %v", value, r.StatusCode, o)
+		}
+	}
+	_, meOut = env.jsonReq(http.MethodGet, "/auth/me", nil, auth)
+	if got := meOut["detail"].(map[string]any)["user"].(map[string]any)["avatar"]; got != "https://weavatar.com/avatar/demo" {
+		t.Fatalf("auth/me avatar = %v", got)
+	}
+	for _, bad := range []string{"has space", "ftp://example.com/a.png", "bad/path", "javascript:alert(1)"} {
+		r, _ := env.jsonReq(http.MethodPatch, "/user/avatar", map[string]any{"avatar": bad}, auth)
+		if r.StatusCode != 400 {
+			t.Fatalf("invalid avatar %q status = %d, want 400", bad, r.StatusCode)
+		}
+	}
+	clearResp, clearOut := env.jsonReq(http.MethodPatch, "/user/avatar", map[string]any{"avatar": ""}, auth)
+	if clearResp.StatusCode != 200 {
+		t.Fatalf("clear avatar: %d %v", clearResp.StatusCode, clearOut)
+	}
+	if got := clearOut["detail"].(map[string]any)["user"].(map[string]any)["avatar"]; got != nil {
+		t.Fatalf("cleared avatar = %v, want nil", got)
+	}
+}

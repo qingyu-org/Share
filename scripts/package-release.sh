@@ -15,6 +15,9 @@ if [[ "$source_version" != "$binary_version" ]]; then
   exit 1
 fi
 
+# Refresh the embedded ip2region IPv4/IPv6 databases for every release build.
+bash "$script_dir/fetch-ip2region.sh" "$script_dir/../internal/ipdata/data"
+
 output_dir="dist/release"
 rm -rf "$output_dir"
 mkdir -p "$output_dir"

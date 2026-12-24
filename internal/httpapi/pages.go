@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"html"
 	"io"
 	"net/http"
@@ -43,12 +44,28 @@ func (s *Server) registerPages(r chi.Router) {
 
 func (s *Server) handleConsoleIndex(w http.ResponseWriter, r *http.Request) error {
 	indexFile := filepath.Join(s.ConsoleDir, "index.html")
-	if st, err := os.Stat(indexFile); err != nil || st.IsDir() {
+	raw, err := os.ReadFile(indexFile)
+	if err != nil {
 		return apperr.NotFound("控制台资源不存在")
+	}
+	content := string(raw)
+	if nonce, _ := r.Context().Value(cspNonceKey{}).(string); nonce != "" {
+		themeBoot := `(function(){try{var m=localStorage.getItem('colorMode')||'system';var d=m==='dark'||(m!=='light'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.toggle('dark',d);document.documentElement.classList.toggle('light',!d);}catch(e){}})();`
+		injection := fmt.Sprintf(
+			"  <script nonce=\"%s\">%swindow.CAP_SCRIPT_NONCE=%q;window.CAP_CSS_NONCE=%q;</script>\n",
+			nonce, themeBoot, nonce, nonce,
+		)
+		if idx := strings.Index(strings.ToLower(content), "</head>"); idx >= 0 {
+			content = content[:idx] + injection + content[idx:]
+		}
 	}
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	http.ServeFile(w, r, indexFile)
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		//nolint:gosec // content is the static console HTML plus a generated CSP nonce.
+		_, _ = io.WriteString(w, content)
+	}
 	return nil
 }
 

@@ -47,7 +47,7 @@ docker run -d --restart unless-stopped \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
   --name qingyu-share \
-  ghcr.io/qingyu-org/share:2.16.0 # x-release-please-version
+  ghcr.io/qingyu-org/share:2.17.0 # x-release-please-version
 ```
 
 Open `http://localhost:12345` to run the first-time setup. Pin a version in production; `latest` tracks the newest stable release.
@@ -80,8 +80,8 @@ docker compose run --rm --no-deps qingyu-share reset-admin-password
 
 ## 🐳 Docker and deployment
 
-- **Multi-stage build**: a Node stage pulls and builds the 2023/2024 themes (including the multi-user login patch and Qingyu brand icon); a Go stage compiles a single binary; the Debian slim runtime keeps only the binary, static assets, and the glibc required by OpenDAL's native library.
-- **Data directory**: `/app/data` stores `filecodebox.db`, uploaded files, `ip2region.xdb`, and more. Upgrading only requires swapping the image and keeping the volume.
+- **Multi-stage build**: a Node stage pulls and builds the single 2024 theme (including the multi-user login, CAPTCHA, and paper-journal patches plus the Qingyu brand icon); a Go stage compiles a single binary; the Debian slim runtime keeps only the binary, static assets, and the glibc required by OpenDAL's native library.
+- **Data directory**: `/app/data` stores `filecodebox.db`, uploaded files, and more (the ip2region IPv4/IPv6 databases are embedded in the binary). Upgrading only requires swapping the image and keeping the volume.
 - **Single process**: keep `WORKERS=1`; in-process rate limiters and the config write lock are not shared across processes.
 - **Reverse proxy**: set `FORWARDED_ALLOW_IPS` to the proxy network and fill in **Public site URL** under **Auth & site** in the console so logs show the right client IP and OAuth callbacks are correct.
 - **Health check**: both the image and Compose define a `GET /health` health check that also responds 200 before setup.

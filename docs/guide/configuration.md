@@ -49,6 +49,7 @@
 | `max_concurrent_chunk_uploads` | int | `4` | 全局活跃分片请求并发上限；0 表示不限制 |
 | `mcp_max_body_size` | int | `16777216` | MCP 请求体上限（字节，默认 16MB）；0 表示不额外限制（仍受 `upload_size` 推导值与 64MB 硬上限约束） |
 | `allowed_file_types` | list | `["*"]` | 允许上传的扩展名；`*` 表示不限制 |
+| `code_generate_type` | string | `"secret"` | 取件码类型：`secret` 为 5 位数字 + 大写字母，`number` 为 5 位纯数字；同时决定取件页输入校验与键盘是否提供字母切换 |
 
 ::: warning 注意
 `upload_size` 的单位是字节。10MB = 10 * 1024 * 1024 = 10485760 字节
@@ -93,15 +94,10 @@
 | `themes_select` | string | `themes/2024` | 当前使用的主题 |
 | `themes_choices` | list | 见下方 | 可用主题列表 |
 
-默认可用主题：
+仅内置并支持 2024 纸质手绘主题，其他旧主题已移除：
+
 ```json
 [
-  {
-    "name": "2023",
-    "key": "themes/2023",
-    "author": "Lan",
-    "version": "1.0"
-  },
   {
     "name": "2024",
     "key": "themes/2024",

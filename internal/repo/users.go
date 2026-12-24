@@ -13,6 +13,7 @@ type User struct {
 	ID                 int64
 	Username           string
 	Email              *string
+	Avatar             *string
 	PasswordHash       *string
 	Role               string
 	Status             string
@@ -42,7 +43,7 @@ type User struct {
 	RegisterRegion     *string
 }
 
-const userColumns = `id, username, email, password_hash, role, status, must_change_password, expire_at,
+const userColumns = `id, username, email, avatar, password_hash, role, status, must_change_password, expire_at,
 	daily_upload_bytes, daily_download_bytes, daily_upload_count, daily_download_count,
 	download_bytes_limit, storage_bytes_limit,
 	upload_bytes_total, download_bytes_total, upload_count_total, download_count_total,
@@ -51,11 +52,11 @@ const userColumns = `id, username, email, password_hash, role, status, must_chan
 
 func scanUser(sc interface{ Scan(...any) error }) (*User, error) {
 	var u User
-	var email, hash, remark, lastIP, lastRegion, regIP, regRegion sql.NullString
+	var email, avatar, hash, remark, lastIP, lastRegion, regIP, regRegion sql.NullString
 	var expire, locked, lastRenew, lastAt, created, updated sql.NullString
 	var dub, ddb, duc, ddc, dbl, sbl sql.NullInt64
 	var mustChange int
-	err := sc.Scan(&u.ID, &u.Username, &email, &hash, &u.Role, &u.Status, &mustChange, &expire,
+	err := sc.Scan(&u.ID, &u.Username, &email, &avatar, &hash, &u.Role, &u.Status, &mustChange, &expire,
 		&dub, &ddb, &duc, &ddc, &dbl, &sbl,
 		&u.UploadBytesTotal, &u.DownloadBytesTotal, &u.UploadCountTotal, &u.DownloadCountTotal,
 		&u.TokenVersion, &u.FailedLoginCount, &locked, &lastRenew, &remark, &created, &updated,
@@ -64,6 +65,7 @@ func scanUser(sc interface{ Scan(...any) error }) (*User, error) {
 		return nil, err
 	}
 	u.Email = NullStringPtr(email)
+	u.Avatar = NullStringPtr(avatar)
 	u.PasswordHash = NullStringPtr(hash)
 	u.MustChangepassword = mustChange != 0
 	u.ExpireAt = NullTimePtr(expire)
@@ -153,14 +155,14 @@ func (s *Store) CreateUser(u *User) error {
 		u.Status = "active"
 	}
 	res, err := s.DB.Exec(`INSERT INTO app_users
-		(username, email, password_hash, role, status, must_change_password, expire_at,
+		(username, email, avatar, password_hash, role, status, must_change_password, expire_at,
 		 daily_upload_bytes, daily_download_bytes, daily_upload_count, daily_download_count,
 		 download_bytes_limit, storage_bytes_limit,
 		 upload_bytes_total, download_bytes_total, upload_count_total, download_count_total,
 		 token_version, failed_login_count, locked_until, remark, created_at, updated_at,
 		 last_login_at, last_login_ip, last_login_region, register_ip, register_region)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		u.Username, PtrString(u.Email), PtrString(u.PasswordHash), u.Role, u.Status, boolInt(u.MustChangepassword), FormatDBPtr(u.ExpireAt),
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.Username, PtrString(u.Email), PtrString(u.Avatar), PtrString(u.PasswordHash), u.Role, u.Status, boolInt(u.MustChangepassword), FormatDBPtr(u.ExpireAt),
 		PtrInt(u.DailyUploadBytes), PtrInt(u.DailyDownloadBytes), PtrInt(u.DailyUploadCount), PtrInt(u.DailyDownloadCount),
 		PtrInt(u.DownloadBytesLimit), PtrInt(u.StorageBytesLimit),
 		u.UploadBytesTotal, u.DownloadBytesTotal, u.UploadCountTotal, u.DownloadCountTotal,
@@ -174,7 +176,7 @@ func (s *Store) CreateUser(u *User) error {
 }
 
 var userUpdatableColumns = map[string]bool{
-	"username": true, "email": true, "password_hash": true, "role": true, "status": true, "must_change_password": true,
+	"username": true, "email": true, "avatar": true, "password_hash": true, "role": true, "status": true, "must_change_password": true,
 	"expire_at": true, "daily_upload_bytes": true, "daily_download_bytes": true,
 	"daily_upload_count": true, "daily_download_count": true, "download_bytes_limit": true, "storage_bytes_limit": true,
 	"token_version": true, "failed_login_count": true, "locked_until": true, "last_renew_at": true, "remark": true,

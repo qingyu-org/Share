@@ -1,9 +1,12 @@
 package service
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/qingyu-org/Share/internal/apperr"
 	"github.com/qingyu-org/Share/internal/repo"
@@ -40,6 +43,7 @@ func (a *App) AuthPublicConfig() map[string]any {
 			"email_login_enabled":      a.Cfg.Bool("email_login_enabled"),
 			"email_code_login_enabled": a.Cfg.Bool("email_code_login_enabled"),
 			"email_register_verify":    emailVerify,
+			"email_register_enabled":   emailVerify,
 			"email_register_available": emailVerify && a.SMTPVerified(),
 			"oauth_login_enabled":      a.Cfg.Bool("oauth_login_enabled"),
 			"oauth_register_enabled":   a.Cfg.Bool("oauth_register_enabled"),
@@ -91,11 +95,15 @@ func (a *App) userFileItem(fc *repo.FileCode, now time.Time) map[string]any {
 }
 
 func userLogItem(l *repo.AccessLog) map[string]any {
+	region := nullableString(l.Region)
+	if s, ok := region.(string); ok && s != "" {
+		region = normalizeStoredRegion(s)
+	}
 	return map[string]any{
 		"id": l.ID, "kind": l.Kind, "file_code": nullableString(l.FileCode),
 		"file_name": nullableString(l.FileName), "file_size": l.FileSize,
 		"file_type": nullableString(l.FileType), "ip": nullableString(l.IP),
-		"region": nullableString(l.Region), "status": l.Status,
+		"region": region, "status": l.Status,
 		"detail": nullableString(l.Detail), "created_at": repo.FormatISOValue(l.CreatedAt),
 	}
 }
@@ -334,6 +342,61 @@ func (a *App) RenewUserFile(actor *Actor, fileID int64, days *int, currentPasswo
 		"max_expire_at":  repo.FormatISO(&maxExpire),
 		"cooldown_hours": cooldownHours,
 	}, nil
+}
+
+// UpdateUserAvatar stores the signed-in user's editable avatar identifier or URL.
+// Empty input clears the avatar so the UI falls back to the username initial.
+func (a *App) UpdateUserAvatar(actor *Actor, avatar string) (map[string]any, error) {
+	if actor == nil || actor.IsGuest {
+		return nil, apperr.Unauthorized("请先登录")
+	}
+	value := strings.TrimSpace(avatar)
+	if len([]rune(value)) > 500 {
+		return nil, apperr.BadRequest("头像地址过长")
+	}
+	if strings.IndexFunc(value, unicode.IsSpace) >= 0 || strings.IndexFunc(value, unicode.IsControl) >= 0 {
+		return nil, apperr.BadRequest("头像内容不能包含空白或控制字符")
+	}
+	if strings.HasPrefix(strings.ToLower(value), "weavatar.com/") {
+		value = "https://" + value
+	}
+	if value != "" && strings.Contains(value, "://") {
+		u, err := url.Parse(value)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return nil, apperr.BadRequest("头像地址必须是 http(s) 链接")
+		}
+	} else if strings.ContainsAny(value, "/?#:") {
+		return nil, apperr.BadRequest("头像仅支持邮箱、WeAvatar 哈希或完整图片地址")
+	}
+	var stored any
+	if value != "" {
+		stored = value
+	}
+	var result map[string]any
+	if actor.User == nil {
+		payload, err := json.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		if err := a.Store.SetKV("admin_avatar", json.RawMessage(payload)); err != nil {
+			return nil, err
+		}
+		result = a.AdminPublicAccount()
+	} else {
+		if _, err := a.Store.UpdateUserFields(actor.User.ID, map[string]any{"avatar": stored}); err != nil {
+			return nil, err
+		}
+		updated, err := a.Store.GetUserByID(actor.User.ID)
+		if err != nil {
+			return nil, err
+		}
+		if updated == nil {
+			return nil, apperr.NotFound("用户不存在")
+		}
+		result = a.SerializeUser(updated, false)
+	}
+	a.WriteLog("profile_update", LogInput{Actor: actor, Detail: "更新个人头像"})
+	return map[string]any{"user": result}, nil
 }
 
 // RenameUserFile updates the display name of a file owned by the signed-in user.

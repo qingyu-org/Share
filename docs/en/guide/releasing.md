@@ -17,4 +17,4 @@ The workflow then:
    - Stable releases publish `X.Y.Z` and `latest`; prereleases publish only `X.Y.Z`.
 5. Creates a GitHub Release with all archives, checksums, and the bilingual release notes.
 
-The image build receives `VERSION` and `APP_VERSION` from the release version. The 2024/2023 frontend themes are resolved to exact commits from their default branches and recorded in OCI labels for traceability. Publishing only needs the default `GITHUB_TOKEN` permissions `contents: write` and `packages: write`; no extra registry secret is required.
+The image build receives `VERSION` and `APP_VERSION` from the release version. The single bundled 2024 theme is pinned in the Dockerfile to a verified upstream commit (with all patches applied) and recorded in OCI labels for traceability. Publishing only needs the default `GITHUB_TOKEN` permissions `contents: write` and `packages: write`; no extra registry secret is required.

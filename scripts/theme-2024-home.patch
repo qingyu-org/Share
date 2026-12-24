@@ -1,0 +1,218 @@
+diff --git a/src/App.vue b/src/App.vue
+index 40c378a..351a381 100644
+--- a/src/App.vue
++++ b/src/App.vue
+@@ -1,15 +1,12 @@
+ <script setup lang="ts">
+-import { computed, onMounted } from 'vue'
+-import { storeToRefs } from 'pinia'
++import { computed, onBeforeUnmount, onMounted } from 'vue'
+ import { RouterView } from 'vue-router'
+-import { LogInIcon, ShieldCheckIcon } from 'lucide-vue-next'
++import { LayoutDashboardIcon, LogInIcon } from 'lucide-vue-next'
+ import { useI18n } from 'vue-i18n'
+ import ThemeToggle from './components/common/ThemeToggle.vue'
+ import LanguageSwitcher from './components/common/LanguageSwitcher.vue'
+ import AlertComponent from '@/components/common/AlertComponent.vue'
+-import { useAdminSession, useAppShell } from '@/composables'
+-import { ROUTES } from '@/constants'
+-import { useConfigStore } from '@/stores/configStore'
++import { useAppShell } from '@/composables'
+ import { useAdminStore } from '@/stores/adminStore'
+ 
+ const {
+@@ -21,22 +18,44 @@ const {
+   showGlobalControls
+ } = useAppShell()
+ 
+-const configStore = useConfigStore()
+-const { config } = storeToRefs(configStore)
+ const adminStore = useAdminStore()
+ const { t } = useI18n()
+-const { verifySession } = useAdminSession()
+-const showAdminAddress = computed(() => config.value.show_admin_addr === 1)
++const effectiveIsAdmin = computed(() =>
++  adminStore.cookieSession ? adminStore.cookieIsAdmin : adminStore.isAdmin
++)
+ const adminEntryHref = computed(() => {
+-  if (!adminStore.isAuthenticated) return '/console/#/login'
+-  return adminStore.isAdmin ? '/console/#/admin/overview' : '/console/#/user/overview'
++  let href = '/console/#/login'
++  if (adminStore.isAuthenticated) {
++    href = effectiveIsAdmin.value
++      ? '/console/#/admin/overview'
++      : '/console/#/user/overview'
++  }
++  if (
++    typeof window !== 'undefined' &&
++    !adminStore.isAuthenticated &&
++    window.location.hash.startsWith('#/send')
++  ) {
++    href += '?next=send'
++  }
++  return href
+ })
+ const adminEntryLabel = computed(() =>
+   t(adminStore.isAuthenticated ? 'admin.session.loggedIn' : 'admin.session.loggedOut')
+ )
+ 
++const refreshSession = () => {
++  void adminStore.refreshSession()
++}
++
+ onMounted(() => {
+-  if (adminStore.hasToken) void verifySession()
++  refreshSession()
++  window.addEventListener('pageshow', refreshSession)
++  window.addEventListener('focus', refreshSession)
++})
++
++onBeforeUnmount(() => {
++  window.removeEventListener('pageshow', refreshSession)
++  window.removeEventListener('focus', refreshSession)
+ })
+ </script>
+ 
+@@ -47,7 +66,6 @@ onMounted(() => {
+       class="fixed top-4 right-4 z-50 flex items-center gap-2 sm:top-6 sm:right-6 sm:gap-3"
+     >
+       <a
+-        v-if="showAdminAddress"
+         :href="adminEntryHref"
+         class="rounded-full border p-2.5 shadow-sm backdrop-blur-xl transition-all duration-300 hover:scale-105 active:scale-95 sm:p-3"
+         :class="
+@@ -62,7 +80,7 @@ onMounted(() => {
+         :aria-label="adminEntryLabel"
+         :title="adminEntryLabel"
+       >
+-        <ShieldCheckIcon v-if="adminStore.isAuthenticated" class="h-5 w-5" />
++        <LayoutDashboardIcon v-if="adminStore.isAuthenticated" class="h-5 w-5" />
+         <LogInIcon v-else class="h-5 w-5" />
+       </a>
+       <LanguageSwitcher />
+diff --git a/src/composables/useSendFlow.ts b/src/composables/useSendFlow.ts
+index 40fd24b..893e6e5 100644
+--- a/src/composables/useSendFlow.ts
++++ b/src/composables/useSendFlow.ts
+@@ -17,6 +17,7 @@ export function useSendFlow() {
+   const { t } = useI18n()
+   const alertStore = useAlertStore()
+   const adminStore = useAdminStore()
++  if (!adminStore.sessionChecked) void adminStore.refreshSession()
+   const configStore = useConfigStore()
+   const fileDataStore = useFileDataStore()
+   const config = computed(() => configStore.config)
+@@ -104,11 +105,18 @@ export function useSendFlow() {
+   // 游客上传关闭且未登录：整页引导登录（发送页在选文件前就展示状态，
+   // 避免用户选完文件点上传才收到 403 提示）。后端 403 兜底始终保留。
+   const guestUploadBlocked = computed(
+-    () => config.value.open_upload === 0 && !adminStore.hasToken
++    () =>
++      config.value.open_upload === 0 &&
++      adminStore.sessionChecked &&
++      !adminStore.hasToken
+   )
+ 
+   const checkOpenUpload = () => {
+-    if (config.value.open_upload === 0 && !adminStore.hasToken) {
++    if (
++      config.value.open_upload === 0 &&
++      adminStore.sessionChecked &&
++      !adminStore.hasToken
++    ) {
+       alertStore.showAlert(t('send.messages.guestUploadDisabled'), 'error')
+       return false
+     }
+diff --git a/src/stores/adminStore.ts b/src/stores/adminStore.ts
+index f789541..c015244 100644
+--- a/src/stores/adminStore.ts
++++ b/src/stores/adminStore.ts
+@@ -26,13 +26,44 @@ export const useAdminStore = defineStore('admin', () => {
+   const expiresAt = ref(storedSessionIsValid ? readStoredTokenExpiresAt() : null)
+   const isLoggedIn = ref(!!token.value)
+   const isAdmin = ref(storedSessionIsValid ? readStoredIsAdmin() : false)
++  const cookieSession = ref(false)
++  const cookieIsAdmin = ref(false)
++  const sessionChecked = ref(false)
+   const userInfo = ref<AdminUser | null>(null)
+ 
+   // 计算属性
+   const isAuthenticated = computed(() => {
+-    return isLoggedIn.value && !!token.value
++    return (isLoggedIn.value && !!token.value) || cookieSession.value
+   })
+-  const hasToken = computed(() => !!token.value)
++  const hasToken = computed(() => !!token.value || cookieSession.value)
++
++  const refreshSession = async () => {
++    try {
++      const response = await fetch('/auth/me', {
++        credentials: 'same-origin',
++        headers: { Accept: 'application/json' }
++      })
++      if (!response.ok) {
++        cookieSession.value = false
++        cookieIsAdmin.value = false
++        sessionChecked.value = true
++        return false
++      }
++      const payload = (await response.json()) as {
++        detail?: { user?: unknown; is_admin?: boolean }
++      }
++      const detail = payload && payload.detail
++      cookieSession.value = !!(detail && detail.user)
++      cookieIsAdmin.value = cookieSession.value && detail?.is_admin === true
++      sessionChecked.value = true
++      return cookieSession.value
++    } catch {
++      cookieSession.value = false
++      cookieIsAdmin.value = false
++      sessionChecked.value = true
++      return false
++    }
++  }
+ 
+   const clearExpirationTimer = () => {
+     if (expirationTimer) clearTimeout(expirationTimer)
+@@ -88,6 +119,9 @@ export const useAdminStore = defineStore('admin', () => {
+     expiresAt.value = null
+     isLoggedIn.value = false
+     isAdmin.value = false
++    cookieSession.value = false
++    cookieIsAdmin.value = false
++    sessionChecked.value = true
+     userInfo.value = null
+ 
+     clearStoredAuth()
+@@ -115,6 +149,9 @@ export const useAdminStore = defineStore('admin', () => {
+     expiresAt,
+     isLoggedIn,
+     isAdmin,
++    cookieSession,
++    cookieIsAdmin,
++    sessionChecked,
+     userInfo,
+ 
+     // 计算属性
+@@ -127,6 +164,7 @@ export const useAdminStore = defineStore('admin', () => {
+     setUserInfo,
+     login,
+     logout,
+-    initAuth
++    initAuth,
++    refreshSession
+   }
+ })
+diff --git a/src/views/SendFileView.vue b/src/views/SendFileView.vue
+index c2ed801..325c455 100644
+--- a/src/views/SendFileView.vue
++++ b/src/views/SendFileView.vue
+@@ -242,7 +242,7 @@ const {
+ } = useSendFlow()
+ 
+ const goLoginForUpload = () => {
+-  window.location.href = '/console/#/login'
++  window.location.href = '/console/#/login?next=send'
+ }
+ 
+ const toRetrieve = () => {

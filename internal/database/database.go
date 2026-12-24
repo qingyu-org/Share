@@ -144,6 +144,7 @@ CREATE TABLE IF NOT EXISTS app_users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username VARCHAR(64) NOT NULL UNIQUE,
     email VARCHAR(255),
+    avatar VARCHAR(500),
     password_hash VARCHAR(255),
     role VARCHAR(16) NOT NULL DEFAULT 'user',
     status VARCHAR(16) NOT NULL DEFAULT 'active',
@@ -346,6 +347,7 @@ var columnUpgrades = []struct{ table, column, ddl string }{
 	{"app_users", "download_bytes_limit", "ALTER TABLE app_users ADD COLUMN download_bytes_limit BIGINT"},
 	{"app_users", "storage_bytes_limit", "ALTER TABLE app_users ADD COLUMN storage_bytes_limit BIGINT"},
 	{"app_users", "last_renew_at", "ALTER TABLE app_users ADD COLUMN last_renew_at DATETIME"},
+	{"app_users", "avatar", "ALTER TABLE app_users ADD COLUMN avatar VARCHAR(500)"},
 }
 
 var legacyMigrations = []string{
@@ -754,6 +756,8 @@ func readPolicySettingsUpdates(tx *sql.Tx) ([]policySettingsUpdate, error) {
 		intClamp("error_minute", 1, config.RateLimitWindowMax, 1)
 		intClamp("login_count", 1, config.RateLimitCountMax, 5)
 		intClamp("login_minute", 1, config.RateLimitWindowMax, 15)
+		intClamp("register_count", 1, config.RateLimitCountMax, 5)
+		intClamp("register_minute", 1, config.RateLimitWindowMax, 60)
 		intClamp("upload_count", 1, config.RateLimitCountMax, 10)
 		intClamp("upload_minute", 1, config.RateLimitWindowMax, 1)
 		intClamp("max_user_valid_days", 1, config.MaxUserValidDaysHard, config.DefaultMaxUserValidDays)

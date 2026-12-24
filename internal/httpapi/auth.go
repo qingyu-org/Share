@@ -17,6 +17,8 @@ import (
 
 func (s *Server) registerAuth(r chi.Router) {
 	r.Get("/auth/config", s.wrap(s.handleAuthConfig))
+	r.Get("/captcha/config", s.wrap(s.handleCaptchaConfig))
+	r.Post("/captcha/verify", s.wrap(s.handleCaptchaVerify))
 	r.Post("/auth/login", s.wrap(s.handleAuthLogin))
 	r.Post("/auth/register", s.wrap(s.handleAuthRegister))
 	r.Post("/auth/email-code", s.wrap(s.handleAuthEmailCode))
@@ -37,6 +39,7 @@ func (s *Server) registerUser(r chi.Router) {
 	r.Patch("/user/files/{file_id}", s.wrap(s.handleUserFileRename))
 	r.Post("/user/files/{file_id}/renew", s.wrap(s.handleUserFileRenew))
 	r.Post("/user/logout-all", s.wrap(s.handleUserLogoutAll))
+	r.Patch("/user/avatar", s.wrap(s.handleUserAvatar))
 	r.Get("/user/records", s.wrap(s.handleUserRecords))
 	r.Post("/user/renew", s.wrap(s.handleUserRenew))
 	r.Get("/user/oauth-accounts", s.wrap(s.handleUserOAuthAccounts))
@@ -814,6 +817,26 @@ func (s *Server) handleUserLogoutAll(w http.ResponseWriter, r *http.Request) err
 	}
 	clearSessionCookie(w, r)
 	return ok(w, map[string]any{"ok": true})
+}
+
+func (s *Server) handleUserAvatar(w http.ResponseWriter, r *http.Request) error {
+	actor, err := s.requiredActor(r)
+	if err != nil {
+		return err
+	}
+	body, err := parseBodyModel(r)
+	if err != nil {
+		return err
+	}
+	avatar, err := requireString(body, "avatar")
+	if err != nil {
+		return err
+	}
+	result, err := s.App.UpdateUserAvatar(actor, avatar)
+	if err != nil {
+		return err
+	}
+	return ok(w, result)
 }
 
 func (s *Server) handleUserOAuthAccounts(w http.ResponseWriter, r *http.Request) error {

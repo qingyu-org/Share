@@ -85,6 +85,41 @@ func databasePath(baseDir string) string {
 	return filepath.Join(baseDir, "data", "filecodebox.db")
 }
 
+func redisEnvOverrides() map[string]any {
+	overrides := map[string]any{}
+	if raw, ok := os.LookupEnv("REDIS_URL"); ok {
+		value := strings.TrimSpace(raw)
+		if value != "" {
+			overrides["redis_url"] = value
+			if _, enabledSet := os.LookupEnv("REDIS_ENABLED"); !enabledSet {
+				overrides["redis_enabled"] = 1
+			}
+		}
+	}
+	if raw, ok := os.LookupEnv("REDIS_ENABLED"); ok {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case "1", "true", "yes", "on":
+			overrides["redis_enabled"] = 1
+		case "0", "false", "no", "off", "":
+			overrides["redis_enabled"] = 0
+		}
+	}
+	if raw, ok := os.LookupEnv("REDIS_PREFIX"); ok {
+		if value := strings.TrimSpace(raw); value != "" {
+			overrides["redis_prefix"] = value
+		}
+	}
+	if raw, ok := os.LookupEnv("REDIS_TIMEOUT_SECONDS"); ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && n > 0 {
+			if n > 30 {
+				n = 30
+			}
+			overrides["redis_timeout_seconds"] = n
+		}
+	}
+	return overrides
+}
+
 func envInt(name string, def int) int {
 	raw := strings.TrimSpace(os.Getenv(name))
 	if raw == "" {
@@ -119,6 +154,9 @@ func serve() error {
 	}
 
 	cfg := config.NewSettings(nil)
+	if overrides := redisEnvOverrides(); len(overrides) > 0 {
+		cfg.SetEnvOverrides(overrides)
+	}
 	app := service.NewApp(db, cfg, appVersion, baseDir, dataRoot)
 	logger.Infof("正在初始化应用...")
 	ctx := context.Background()

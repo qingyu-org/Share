@@ -15,6 +15,15 @@ type ipRecord struct {
 	lastSeen time.Time
 }
 
+// DistributedLimiter is implemented by the optional Redis cache. When a
+// backend is bound, limiters use it first and fall back to local memory on any
+// error or while Redis is disabled/degraded.
+type DistributedLimiter interface {
+	LimitCheck(bucket, identity string, limit int, window time.Duration) (bool, error)
+	LimitAdd(bucket, identity string, limit int, window time.Duration) (int, error)
+	LimitReset(bucket, identity string, window time.Duration)
+}
+
 // IPRateLimiter is a bounded in-process sliding-window failure/attempt limiter.
 type IPRateLimiter struct {
 	mu      sync.Mutex
@@ -23,6 +32,10 @@ type IPRateLimiter struct {
 	count   int
 	minutes int
 	maxIPs  int
+
+	redisMu     sync.RWMutex
+	redis       DistributedLimiter
+	redisBucket string
 }
 
 func NewIPRateLimiter(count, minutes int) *IPRateLimiter {
@@ -63,12 +76,31 @@ func RateLimitKey(ip string) string {
 	return addr.String()
 }
 
-func (l *IPRateLimiter) window() time.Duration {
-	return time.Duration(l.minutes) * time.Minute
+// BindRedis attaches or detaches the distributed limiter backend for a bucket.
+func (l *IPRateLimiter) BindRedis(backend DistributedLimiter, bucket string) {
+	l.redisMu.Lock()
+	l.redis = backend
+	l.redisBucket = bucket
+	l.redisMu.Unlock()
+}
+
+func (l *IPRateLimiter) distributed() (DistributedLimiter, string) {
+	l.redisMu.RLock()
+	defer l.redisMu.RUnlock()
+	return l.redis, l.redisBucket
 }
 
 func (l *IPRateLimiter) Check(ip string) bool {
 	key := RateLimitKey(ip)
+	l.mu.Lock()
+	count := l.count
+	window := time.Duration(l.minutes) * time.Minute
+	l.mu.Unlock()
+	if backend, bucket := l.distributed(); backend != nil {
+		if ok, err := backend.LimitCheck(bucket, key, count, window); err == nil {
+			return ok
+		}
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	rec, ok := l.ips[key]
@@ -76,12 +108,16 @@ func (l *IPRateLimiter) Check(ip string) bool {
 		return true
 	}
 	if rec.count >= l.count {
-		if rec.lastSeen.Add(l.window()).After(time.Now()) {
+		if rec.lastSeen.Add(l.windowLocked()).After(time.Now()) {
 			return false
 		}
 		l.removeLocked(key)
 	}
 	return true
+}
+
+func (l *IPRateLimiter) windowLocked() time.Duration {
+	return time.Duration(l.minutes) * time.Minute
 }
 
 func (l *IPRateLimiter) removeLocked(key string) {
@@ -96,6 +132,15 @@ func (l *IPRateLimiter) removeLocked(key string) {
 
 func (l *IPRateLimiter) Add(ip string) int {
 	key := RateLimitKey(ip)
+	l.mu.Lock()
+	count := l.count
+	window := time.Duration(l.minutes) * time.Minute
+	l.mu.Unlock()
+	if backend, bucket := l.distributed(); backend != nil {
+		if n, err := backend.LimitAdd(bucket, key, count, window); err == nil {
+			return n
+		}
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
@@ -127,7 +172,7 @@ func (l *IPRateLimiter) RemoveExpired() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
-	cutoff := now.Add(-l.window())
+	cutoff := now.Add(-l.windowLocked())
 	for len(l.order) > 0 {
 		oldest := l.order[0]
 		rec, ok := l.ips[oldest]
@@ -142,6 +187,12 @@ func (l *IPRateLimiter) RemoveExpired() {
 
 func (l *IPRateLimiter) Reset(ip string) {
 	key := RateLimitKey(ip)
+	if backend, bucket := l.distributed(); backend != nil {
+		l.mu.Lock()
+		window := l.windowLocked()
+		l.mu.Unlock()
+		backend.LimitReset(bucket, key, window)
+	}
 	l.mu.Lock()
 	l.removeLocked(key)
 	l.mu.Unlock()

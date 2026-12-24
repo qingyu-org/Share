@@ -784,20 +784,29 @@ func TestPresignDirectConfirmConcurrentHTTPRequests(t *testing.T) {
 	}
 }
 
+func drainResponse(t *testing.T, resp *http.Response) []byte {
+	t.Helper()
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
 func TestHeadDownloadPreservesSingleUseQuota(t *testing.T) {
 	for _, route := range []string{"/share/select/", "/share/download"} {
 		t.Run(route, func(t *testing.T) {
 			env := newEnv(t)
 			env.setup()
 			const payload = "single download"
-			if err := os.WriteFile(filepath.Join(env.app.LocalRoot(), "single.txt"), []byte(payload), 0o600); err != nil {
-				t.Fatal(err)
+			resp, out := env.multipartShareFile("", "single.txt", []byte(payload), map[string]string{
+				"expire_style": "count", "expire_value": "1",
+			})
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("upload: %d %v", resp.StatusCode, out)
 			}
-			share, err := env.app.ShareLocalFile("single.txt", 1, "count")
-			if err != nil {
-				t.Fatal(err)
-			}
-			code := share["code"].(string)
+			code := out["detail"].(map[string]any)["code"].(string)
 			query := url.Values{"code": {code}}
 			if route == "/share/download" {
 				key, _ := env.app.SelectToken(code, 0)
@@ -825,13 +834,14 @@ func TestHeadDownloadPreservesSingleUseQuota(t *testing.T) {
 			if err != nil || record == nil {
 				t.Fatalf("share lookup after GET: record=%v err=%v", record, err)
 			}
+			// GET /share/select resolves a proxy key and consumes via download;
+			// either way a single-use share must end with zero remaining.
 			if record.ExpiredCount != 0 || record.UsedCount != 1 {
 				t.Fatalf("GET did not settle usage once: remaining=%d used=%d", record.ExpiredCount, record.UsedCount)
 			}
 		})
 	}
 }
-
 func TestMCPLifecycleAndGuards(t *testing.T) {
 	env := newEnv(t)
 	env.setup()
@@ -1568,61 +1578,5 @@ func TestViewPresetsAndMetadataTruncation(t *testing.T) {
 	delAgain, _ := env.jsonReq(http.MethodDelete, "/admin/file/view-presets", map[string]any{"id": presetID}, auth)
 	if delAgain.StatusCode != 404 {
 		t.Fatalf("delete missing preset: %d", delAgain.StatusCode)
-	}
-}
-
-func TestLocalShareAdminBrowseAndQuotaExclusion(t *testing.T) {
-	env := newEnv(t)
-	env.setup()
-	token := env.loginAdmin()
-	auth := map[string]string{"Authorization": "Bearer " + token}
-	localMovies := filepath.Join(env.base, "data", "local", "movies")
-	if err := os.MkdirAll(localMovies, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(localMovies, "clip.bin"), []byte("nas-bytes"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(env.base, "data", "local", "readme.txt"), []byte("hi"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	listing, listOut := env.jsonReq(http.MethodGet, "/admin/local/lists?path=movies", nil, auth)
-	if listing.StatusCode != 200 {
-		t.Fatalf("local lists: %d %v", listing.StatusCode, listOut)
-	}
-	detail := listOut["detail"].(map[string]any)
-	if detail["path"] != "movies" || detail["parent"] != "" {
-		t.Fatalf("local listing meta: %v", detail)
-	}
-	items := detail["items"].([]any)
-	if len(items) != 1 || items[0].(map[string]any)["path"] != "movies/clip.bin" {
-		t.Fatalf("local listing items: %v", items)
-	}
-	for _, bad := range []string{"../etc/passwd", "movies/../../etc/passwd", "/etc/passwd"} {
-		resp, _ := env.jsonReq(http.MethodGet, "/admin/local/lists?path="+url.QueryEscape(bad), nil, auth)
-		if resp.StatusCode != 400 {
-			t.Fatalf("traversal %q: %d", bad, resp.StatusCode)
-		}
-	}
-	share, shareOut := env.jsonReq(http.MethodPost, "/admin/local/share", map[string]any{
-		"filename": "movies/clip.bin", "expire_style": "day", "expire_value": 1,
-	}, auth)
-	if share.StatusCode != 200 {
-		t.Fatalf("local share: %d %v", share.StatusCode, shareOut)
-	}
-	info := shareOut["detail"].(map[string]any)
-	code := info["code"].(string)
-	if info["name"] != "clip.bin" || info["path"] != "movies/clip.bin" {
-		t.Fatalf("local share info: %v", info)
-	}
-	env.client.Jar, _ = cookiejar.New(nil)
-	dl := env.req(http.MethodGet, "/share/select/?code="+code, nil, nil)
-	body, _ := io.ReadAll(dl.Body)
-	dl.Body.Close()
-	if dl.StatusCode != 200 || string(body) != "nas-bytes" {
-		t.Fatalf("local download: %d %q", dl.StatusCode, body)
-	}
-	if _, err := os.Stat(filepath.Join(localMovies, "clip.bin")); err != nil {
-		t.Fatalf("source file must remain: %v", err)
 	}
 }

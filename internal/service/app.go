@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/qingyu-org/Share/internal/apperr"
+	"github.com/qingyu-org/Share/internal/cache"
 	"github.com/qingyu-org/Share/internal/config"
 	"github.com/qingyu-org/Share/internal/logger"
 	"github.com/qingyu-org/Share/internal/repo"
@@ -51,8 +52,14 @@ type App struct {
 	Limiters map[string]*security.IPRateLimiter
 	Upload   *UploadCoordinator
 	IP       *IPRegion
+	Cache    *cache.Redis
 	HTTP     *http.Client
 	Location *time.Location
+
+	logCleanupMu      sync.Mutex
+	logCleanupRunMu   sync.Mutex
+	lastLogCleanupAt  time.Time
+	lastLogCleanupDel int64
 
 	storageMu      sync.Mutex
 	storageCache   storage.Storage
@@ -91,12 +98,14 @@ func NewApp(db *sql.DB, cfg *config.Settings, version, baseDir, dataRoot string)
 			"captcha":        security.NewIPRateLimiter(30, 10),
 		},
 		Upload:        NewUploadCoordinator(),
+		Cache:         cache.NewRedis(),
 		HTTP:          &http.Client{Timeout: 120 * time.Second},
 		Location:      repo.CST,
 		presignClaims: map[string]int{},
 	}
 	app.IP = NewIPRegion(cfg, absData, app.HTTP)
 	app.syncRateLimits()
+	app.syncRedis()
 	return app
 }
 
@@ -110,6 +119,32 @@ func (a *App) syncRateLimits() {
 	a.Limiters["register"].SetLimit(a.Cfg.Int("register_count"), a.Cfg.Int("register_minute"))
 }
 
+func (a *App) syncRedis() {
+	timeout := time.Duration(a.Cfg.Int("redis_timeout_seconds")) * time.Second
+	if timeout <= 0 {
+		timeout = cache.DefaultTimeout
+	}
+	a.Cache.Configure(cache.Config{
+		Enabled: a.Cfg.Bool("redis_enabled"),
+		URL:     a.Cfg.String("redis_url"),
+		Prefix:  a.Cfg.String("redis_prefix"),
+		Timeout: timeout,
+	})
+	if a.Cache.Enabled() {
+		for name, limiter := range a.Limiters {
+			limiter.BindRedis(a.Cache, name)
+		}
+	} else {
+		for _, limiter := range a.Limiters {
+			limiter.BindRedis(nil, "")
+		}
+	}
+}
+
+func (a *App) InvalidatePublicConfigCache() {
+	a.Cache.Del("config:auth", "config:public")
+}
+
 // EnsureSettingsRow creates the settings row with secure defaults if missing.
 func (a *App) EnsureSettingsRow(ctx context.Context) error {
 	_, ok, err := a.Store.GetKV("settings")
@@ -119,7 +154,7 @@ func (a *App) EnsureSettingsRow(ctx context.Context) error {
 	if ok {
 		return nil
 	}
-	initial := a.prepareSecurityConfig(a.Cfg.All())
+	initial := a.prepareSecurityConfig(a.Cfg.StoredAll())
 	payload, err := json.Marshal(initial.Config)
 	if err != nil {
 		return err
@@ -176,7 +211,7 @@ func (a *App) EnsureSecuritySettings(ctx context.Context) error {
 	if err := json.Unmarshal(raw, &stored); err != nil {
 		return nil
 	}
-	merged := a.Cfg.All()
+	merged := a.Cfg.StoredAll()
 	for k, v := range stored {
 		merged[k] = v
 	}
@@ -248,6 +283,8 @@ func (a *App) RefreshSettings(ctx context.Context, force bool) error {
 		logger.Warnf("配置中存在未登记的键（将被忽略其类型语义，仅透传）: %v", unknown)
 	}
 	a.syncRateLimits()
+	a.syncRedis()
+	a.InvalidatePublicConfigCache()
 	return nil
 }
 
@@ -265,6 +302,7 @@ func (a *App) Startup(ctx context.Context) error {
 	if err := a.RefreshSettings(ctx, true); err != nil {
 		return err
 	}
+	a.loadLogCleanupState()
 	if err := a.EnsureSecuritySettings(ctx); err != nil {
 		return err
 	}
@@ -299,7 +337,7 @@ func (a *App) InitializeSystem(ctx context.Context, adminPassword, siteName stri
 	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &stored)
 	}
-	current := a.Cfg.All()
+	current := a.Cfg.StoredAll()
 	for k, v := range stored {
 		current[k] = v
 	}
@@ -348,6 +386,13 @@ func (a *App) InitializeSystem(ctx context.Context, adminPassword, siteName stri
 
 // WriteSettings replaces the persisted settings row (caller holds ConfigMu).
 func (a *App) WriteSettingsLocked(ctx context.Context, values map[string]any) error {
+	for key := range a.Cfg.EnvOverrides() {
+		if stored, ok := a.Cfg.StoredValue(key); ok {
+			values[key] = stored
+		} else {
+			delete(values, key)
+		}
+	}
 	payload, err := json.Marshal(values)
 	if err != nil {
 		return err
@@ -382,6 +427,9 @@ func (a *App) Storage() (storage.Storage, error) {
 // CloseStorage releases cached backend resources such as native OpenDAL
 // operators. In-flight requests finish before the caller stops the server.
 func (a *App) CloseStorage() {
+	if a.Cache != nil {
+		a.Cache.Close()
+	}
 	a.storageMu.Lock()
 	defer a.storageMu.Unlock()
 	closeStorage := func(s storage.Storage) {

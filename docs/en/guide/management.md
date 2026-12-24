@@ -166,53 +166,6 @@ New code: myfile2024
 When modifying extraction codes, the system checks if the new code is already in use. If an identical extraction code exists, the modification will fail.
 :::
 
-## Local File Management
-
-In addition to managing shared files, the admin panel has a Local Share page for browsing `data/local` (including subfolders) and minting extract codes.
-
-Mount a NAS share at `/app/data/local` to generate extract codes for files already on disk, without downloading and re-uploading them.
-
-```yaml
-volumes:
-  - fcb-data:/app/data:rw
-  # Read-only NAS share for admin browsing and extract-code generation
-  - /volume1/share:/app/data/local:ro
-```
-
-### View Local Files
-
-The Local Share page supports nested folders. List API:
-
-```
-GET /admin/local/lists?path=movies
-```
-
-`path` is relative to `data/local`; leave it empty for the root. Response:
-
-| Field | Description |
-|------|------|
-| `path` | Current directory |
-| `parent` | Parent directory |
-| `truncated` | Whether the listing was truncated |
-| `items[].type` | `dir` or `file` |
-| `items[].path` | Path relative to `data/local`, used as `filename` when sharing |
-
-### Share Local Files
-
-1. Open the target subfolder and pick a file
-2. Set expiration method and value
-3. Create an extract code
-
-Sharing is a **zero-copy reference**: the file is not copied into `data/share` and does not count against storage quota. Expiring or deleting the share record **does not delete the original NAS file**.
-
-**Share parameters:**
-
-| Parameter | Description |
-|-----------|-------------|
-| `filename` | Path relative to `data/local`, e.g. `movies/a.mp4` |
-| `expire_style` | Expiration method (day/hour/minute/count) |
-| `expire_value` | Expiration value (days/hours/minutes/download count) |
-
 ## System Settings
 
 <p align="center">
@@ -334,38 +287,6 @@ Content-Type: application/json
     "id": 123,
     "code": "newcode",
     "expired_at": "2024-12-31T23:59:59"
-}
-```
-
-### Local File Endpoints
-
-**Get Local File List**
-```
-GET /admin/local/lists?path=movies
-Authorization: Bearer <token>
-```
-
-**Delete Local File**
-```
-DELETE /admin/local/delete
-Authorization: Bearer <token>
-Content-Type: application/json
-
-{
-    "filename": "movies/example.txt"
-}
-```
-
-**Share Local File**
-```
-POST /admin/local/share
-Authorization: Bearer <token>
-Content-Type: application/json
-
-{
-    "filename": "movies/example.txt",
-    "expire_style": "day",
-    "expire_value": 7
 }
 ```
 

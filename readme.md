@@ -31,7 +31,7 @@
 </tr>
 <tr>
 <td width="33%" valign="top"><b>按需失效</b><br /><sub>按天、小时、分钟或取件次数保存，限时模式默认有限取件次数；禁止永久分享，到期与次数耗尽自动清理，后台任务支持失败重试。</sub></td>
-<td width="33%" valign="top"><b>数据自主</b><br /><sub>本地磁盘、S3、WebDAV、OneDrive 与 OpenDAL 多后端；NAS 本地文件可直接生成取件口令，无需重复复制。</sub></td>
+<td width="33%" valign="top"><b>数据自主</b><br /><sub>本地磁盘、S3、WebDAV、OneDrive 与 OpenDAL 多后端；可选接入 Redis 加速限流与公开配置缓存，故障时自动回落单机内存。</sub></td>
 <td width="33%" valign="top"><b>安全可控</b><br /><sub>scrypt 密码哈希、JWT 会话轮换、CSRF 同源校验、逐用户权限隔离、防越权校验、限流与完整审计日志。</sub></td>
 </tr>
 </table>
@@ -47,7 +47,7 @@ docker run -d --restart unless-stopped \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
   --name qingyu-share \
-  ghcr.io/qingyu-org/share:2.17.0 # x-release-please-version
+  ghcr.io/qingyu-org/share:2.18.0 # x-release-please-version
 ```
 
 打开 `http://localhost:12345` 完成首次初始化。生产环境建议固定版本号；`latest` 始终指向最新正式版。
@@ -83,7 +83,7 @@ docker compose run --rm --no-deps qingyu-share reset-admin-password
 - **多阶段构建**：Node 阶段拉取并编译唯一的 2024 主题（含多用户登录、CAPTCHA 与纸质手绘风格补丁及清羽分享品牌图标）；Go 阶段编译单二进制；运行时基于 Debian slim，仅保留二进制、静态资源与 OpenDAL 原生库所需的 glibc。
 - **数据目录**：`/app/data` 保存 `filecodebox.db`、上传文件等（ip2region IPv4/IPv6 数据库已内置于二进制）；升级时只替换镜像并保留数据卷。
 - **单进程运行**：请保持 `WORKERS=1`，进程内限流与配置写锁不跨进程共享。
-- **反向代理**：设置 `FORWARDED_ALLOW_IPS` 为代理网段，并在后台「认证与站点 → 站点公开地址」填写外部域名，确保日志归属地与 OAuth 回调地址正确。
+- **反向代理**：设置 `FORWARDED_ALLOW_IPS` 为代理网段，并在后台「站点配置 → 站点外观 → 站点公开地址」填写外部域名，确保日志归属地与 OAuth 回调地址正确。
 - **健康检查**：镜像与 Compose 均内置 `GET /health` 健康检查，初始化前也返回 200。
 - **自建镜像**：`docker build -t qingyu-share:local .`，然后把 `docker-compose.yml` 的 `image` 改为 `qingyu-share:local` 或直接使用 `build: .`。
 
@@ -101,6 +101,10 @@ docker compose run --rm --no-deps qingyu-share reset-admin-password
 | `APP_BASE_DIR` | 自动探测 | 静态资源与数据根目录 |
 | `DB_PATH` | `<数据目录>/filecodebox.db` | SQLite 数据库路径 |
 | `OPENDAL_CACHE_DIR` | `/tmp/opendal-go` | OpenDAL 原生库缓存目录 |
+| `REDIS_URL` | 空 | 可选 Redis 地址（`redis://` 或 `rediss://`）；填写后默认启用，也可在「系统概览」配置 |
+| `REDIS_ENABLED` | 跟随 `REDIS_URL` | 显式开启 / 关闭 Redis（`1/0`） |
+| `REDIS_PREFIX` | `qingyu:share:` | 限流与缓存键统一前缀 |
+| `REDIS_TIMEOUT_SECONDS` | `2` | Redis 连接与健康检查超时（1-30 秒）；业务调用最多等待 1 秒即回落单机内存 |
 
 ## 💻 本地预览与开发
 
@@ -130,7 +134,7 @@ go build -o qingyu-share ./cmd/qingyu-share
 
 - 用户名 / 邮箱 + 密码登录、邮箱验证码、OAuth2 第三方登录与账号绑定
 - 个人空间（普通用户与管理员均可使用）：仅展示当前账号负责的上传、下载、持有文件与操作记录；支持每日 / 累计流量与次数、专项配额、到期时间、文件续期（密码复验 + 窗口 / 冷却 / 持有上限）、带密码复验与冷却 / 上限的账号续期
-- 管理后台：用户与配额、全站文件与责任人检索、本地文件分享、访问日志、认证与站点设置、OAuth 服务商、ip2region IP 库、IP 黑名单
+- 管理后台：管理概览、用户与配额、全站文件与责任人检索、站点外观与公告、存储介质、登录策略、邮件服务、三方接入、人机验证、访问控制、地理解析、系统概览与日志审计
 - 管理员可配置默认过期方式 / 数值、文件续期默认天数、未完成上传保留时长、请求频率限制、Cookie 有效期、续期窗口与 IP 自动拉黑阈值等默认策略
 - 管理员可开启或关闭游客上传、取件登录验证与用户注册，兼容单管理员到多用户的平滑过渡
 - 所有管理接口均要求管理员身份；用户侧接口按登录身份隔离数据，防止水平与垂直越权
@@ -138,9 +142,9 @@ go build -o qingyu-share ./cmd/qingyu-share
 ### 存储与 AI
 
 - **存储后端**：本地目录、S3、WebDAV、OneDrive、OpenDAL（S3 / GCS / Azure Blob 等）
-- **NAS 本地分享**：将已有目录挂载到 `/app/data/local` 后，可直接为文件生成取件口令
+- **可选 Redis**：可通过部署环境变量或后台「系统概览」开启，用于分布式限流与公开配置缓存；未启用或连接失败时自动回落单机内存，不阻塞登录、上传、下载与取件
 - **MCP**：支持 Streamable HTTP，提供 `share_text` 与 `share_file` 工具；默认无需 Token，也可要求管理员 Token
-- **审计与防护**：上传、下载、登录、续期、IP 拉黑等操作记录 IP、归属地、文件名称与大小，默认保留 30 天；重复失败自动临时拉黑对应 IP，可在后台维护黑名单
+- **审计与防护**：上传、下载、登录、续期、IP 拉黑等操作记录 IP、归属地、文件名称与大小，默认保留 90 天（可在「日志审计」调整，超出自动分批清理）；重复失败自动临时拉黑对应 IP，可在后台维护黑名单
 
 ## 📦 从旧版 清羽分享 迁移
 

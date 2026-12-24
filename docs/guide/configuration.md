@@ -6,7 +6,7 @@
 
 清羽分享 支持两种配置方式：
 
-1. **控制台配置**（推荐）：访问 `/console/`，在管理后台「认证与站点」「系统与 IP 库」中修改配置
+1. **控制台配置**（推荐）：访问 `/console/`，在管理后台「站点配置」「登录验证」「安全防护」「系统信息」中修改配置（可选的 Redis 缓存也在「系统信息 → 系统概览」配置，或通过部署环境变量设置）
 2. **数据库配置**：配置存储在 `data/filecodebox.db` 数据库中
 
 ::: tip 提示
@@ -137,6 +137,27 @@
 | `trusted_proxies` | list | `[]` | 可信反向代理 IP；用于安全解析客户端地址 |
 
 此外还可在控制台配置 `login_count` / `login_minute`、`upload_count` / `upload_minute`，以及 IP 自动拉黑阈值 `ip_blacklist_enabled`、`ip_blacklist_threshold`、`ip_blacklist_window_minutes`、`ip_blacklist_duration_minutes`。
+
+## 日志与可选 Redis
+
+### 日志保留
+
+| 配置项 | 类型 | 默认值 | 说明 |
+|--------|------|--------|------|
+| `log_retention_days` | int | `90` | 审计日志保留天数（1-3650）；超出保留期的日志由后台任务每小时自动分批清理，可在「系统信息 → 日志审计」调整并立即触发一次清理 |
+
+### Redis 缓存（可选）
+
+Redis 默认关闭，单机部署无需配置。启用后用于分布式限流与公开配置缓存；连接失败或超时会在短时间内自动降级为进程内限流与无缓存模式，不会阻塞登录、上传、下载、取件与配置保存。
+
+| 配置项 | 环境变量 | 默认值 | 说明 |
+|--------|----------|--------|------|
+| `redis_enabled` | `REDIS_ENABLED` | `0` | 是否启用 Redis；只设置 `REDIS_URL` 时自动启用 |
+| `redis_url` | `REDIS_URL` | 空 | `redis://` 或 `rediss://` 连接地址，可含用户名、密码与数据库编号；后台不回显明文 |
+| `redis_prefix` | `REDIS_PREFIX` | `qingyu:share:` | 限流与缓存键统一前缀 |
+| `redis_timeout_seconds` | `REDIS_TIMEOUT_SECONDS` | `2` | 连接与健康检查超时（1-30 秒；业务调用最多等待 1 秒即回落内存） |
+
+环境变量优先级高于数据库与后台设置；被环境变量接管的字段在「系统概览」中会禁用编辑并显示说明，后台保存不会覆盖环境变量。键名复用：`config:auth`、`config:public` 用于 30 秒公开配置缓存（保存配置或修改 OAuth 服务商后立即失效），`ratelimit:{bucket}:{identity}:{windowSeconds}` 用于限流计数。
 
 ## 存储设置
 

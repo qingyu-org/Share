@@ -167,7 +167,7 @@ func uniqueStoredSize(files []*repo.FileCode, include func(*repo.FileCode) bool)
 	seen := map[string]bool{}
 	var total int64
 	for _, fc := range files {
-		if fc == nil || isLocalRef(fc) || (include != nil && !include(fc)) {
+		if fc == nil || isRetiredLocalRef(fc) || (include != nil && !include(fc)) {
 			continue
 		}
 		key := fmt.Sprintf("row:%d", fc.ID)
@@ -770,7 +770,7 @@ func parseDayRange(value string) (*time.Time, error) {
 	return &t, nil
 }
 
-func (a *App) AdminLogs(page, size int, kind, userIDRaw, keyword, ip, region, dateFrom, dateTo string) (map[string]any, error) {
+func (a *App) AdminLogs(page, size int, kind, status, userIDRaw, keyword, ip, region, dateFrom, dateTo string) (map[string]any, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -780,7 +780,7 @@ func (a *App) AdminLogs(page, size int, kind, userIDRaw, keyword, ip, region, da
 	if size > 100 {
 		size = 100
 	}
-	filter := repo.LogFilter{Keyword: keyword, IP: ip, Region: region, Page: page, Size: size}
+	filter := repo.LogFilter{Keyword: keyword, IP: ip, Region: region, Status: status, Page: page, Size: size}
 	if kind == "admin" {
 		filter.AdminOnly = true
 	} else {

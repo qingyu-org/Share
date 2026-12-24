@@ -71,6 +71,7 @@ func (s *Store) InsertLog(l *AccessLog) error {
 
 type LogFilter struct {
 	Kind      string
+	Status    string
 	AdminOnly bool
 	UserID    *int64
 	Keyword   string
@@ -90,6 +91,10 @@ func (s *Store) ListLogs(f LogFilter) ([]*AccessLog, int, error) {
 	} else if f.Kind != "" {
 		where = append(where, "kind = ?")
 		args = append(args, f.Kind)
+	}
+	if st := strings.TrimSpace(f.Status); st != "" {
+		where = append(where, "status = ?")
+		args = append(args, st)
 	}
 	if f.UserID != nil {
 		where = append(where, "user_id = ?")
@@ -284,9 +289,28 @@ func (s *Store) CountActiveIPBlacklist(now time.Time) (int, error) {
 	return n, err
 }
 
-func (s *Store) DeleteLogsBefore(cutoff time.Time) error {
-	_, err := s.DB.Exec(`DELETE FROM access_logs WHERE created_at < ?`, FormatDB(cutoff))
-	return err
+// DeleteLogsBefore removes audit rows older than cutoff in bounded batches so
+// large retained tables do not build one huge SQLite transaction.
+func (s *Store) DeleteLogsBefore(cutoff time.Time) (int64, error) {
+	const batch = 5000
+	cutoffDB := FormatDB(cutoff)
+	var total int64
+	for {
+		res, err := s.DB.Exec(`DELETE FROM access_logs WHERE id IN (
+			SELECT id FROM access_logs WHERE created_at < ? ORDER BY id LIMIT ?
+		)`, cutoffDB, batch)
+		if err != nil {
+			return total, err
+		}
+		n, _ := res.RowsAffected()
+		if n <= 0 {
+			return total, nil
+		}
+		total += n
+		if n < batch {
+			return total, nil
+		}
+	}
 }
 
 // Email verification codes ---------------------------------------------------

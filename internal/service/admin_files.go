@@ -1,20 +1,15 @@
 package service
 
 import (
-	"context"
 	"crypto/sha1" //nolint:gosec // used only for stable legacy view preset IDs.
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/qingyu-org/Share/internal/apperr"
-	"github.com/qingyu-org/Share/internal/logger"
 	"github.com/qingyu-org/Share/internal/repo"
 	"github.com/qingyu-org/Share/internal/storage"
 )
@@ -200,7 +195,6 @@ func (a *App) BuildAdminFileItem(fc *repo.FileCode, now time.Time) map[string]an
 		"used_count":          fc.UsedCount,
 		"created_at":          repo.FormatISOValue(fc.CreatedAt),
 		"is_chunked":          fc.IsChunked,
-		"is_local_ref":        isLocalRef(fc),
 		"name":                name,
 		"type":                typ,
 		"status":              status,
@@ -490,7 +484,7 @@ func (a *App) ListAdminFiles(page, size int, keyword, status, fileType, health, 
 			summary["chunked_count"] = summary["chunked_count"].(int) + 1
 		}
 		accumulateHealthSummary(summary, item)
-		if !isLocalRef(fc) {
+		if !isRetiredLocalRef(fc) {
 			storageUsed += fc.Size
 		}
 		usedCount += int64(fc.UsedCount)
@@ -1464,145 +1458,3 @@ func (a *App) PreviewFile(id int64, maxChars int) (map[string]any, error) {
 		"created_at": repo.FormatISOValue(fc.CreatedAt), "expired_at": repo.FormatISO(fc.ExpiredAt),
 	}, nil
 }
-
-// Local files ----------------------------------------------------------------
-
-func formatLocalCtime(info os.FileInfo) any {
-	if info == nil {
-		return nil
-	}
-	return info.ModTime().Format("2006-01-02 15:04:05")
-}
-
-func (a *App) ListLocalFiles(path string) (map[string]any, error) {
-	rel, err := normalizeLocalRelpath(path, true)
-	if err != nil {
-		return nil, err
-	}
-	root, err := a.openLocalRoot()
-	if err != nil {
-		return nil, apperr.NotFound("目录不存在")
-	}
-	defer root.Close()
-	dir, err := root.Open(localRootName(rel))
-	if err != nil {
-		return nil, apperr.NotFound("目录不存在")
-	}
-	defer dir.Close()
-	if st, err := dir.Stat(); err != nil || !st.IsDir() {
-		return nil, apperr.NotFound("目录不存在")
-	}
-	entries, err := dir.ReadDir(-1)
-	if err != nil {
-		return nil, apperr.Internal("无法读取目录")
-	}
-	sort.SliceStable(entries, func(i, j int) bool {
-		di, dj := entries[i].IsDir(), entries[j].IsDir()
-		if di != dj {
-			return di
-		}
-		return strings.ToLower(entries[i].Name()) < strings.ToLower(entries[j].Name())
-	})
-	items := []map[string]any{}
-	truncated := false
-	for _, entry := range entries {
-		if len(items) >= 500 {
-			truncated = true
-			break
-		}
-		childRel := entry.Name()
-		if rel != "" {
-			childRel = rel + "/" + entry.Name()
-		}
-		info, err := root.Stat(localRootName(childRel))
-		if err != nil {
-			continue
-		}
-		if !info.Mode().IsRegular() && !info.IsDir() {
-			continue
-		}
-		isDir := info.IsDir()
-		var size any = nil
-		if !isDir {
-			size = info.Size()
-		}
-		typ := "file"
-		if isDir {
-			typ = "dir"
-		}
-		items = append(items, map[string]any{
-			"file": entry.Name(), "name": entry.Name(), "path": childRel, "type": typ,
-			"ctime": formatLocalCtime(info), "size": size,
-		})
-	}
-	parent := ""
-	if rel != "" {
-		parent = parentDirPosix(rel)
-	}
-	return map[string]any{"path": rel, "parent": parent, "truncated": truncated, "items": items}, nil
-}
-
-func (a *App) DeleteLocalFile(filename string) (string, error) {
-	rel, err := normalizeLocalRelpath(filename, false)
-	if err != nil {
-		return "", err
-	}
-	root, err := a.openLocalRoot()
-	if err != nil {
-		return "", apperr.NotFound("文件不存在")
-	}
-	defer root.Close()
-	name := localRootName(rel)
-	f, err := root.Open(name)
-	if err != nil {
-		return "", apperr.NotFound("文件不存在")
-	}
-	st, err := f.Stat()
-	_ = f.Close()
-	if err != nil || !st.Mode().IsRegular() {
-		return "", apperr.NotFound("文件不存在")
-	}
-	if err := root.Remove(name); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", apperr.NotFound("文件不存在")
-		}
-		return "", apperr.Internal("删除失败")
-	}
-	return "删除成功", nil
-}
-
-func (a *App) ShareLocalFile(filename string, expireValue int64, expireStyle string) (map[string]any, error) {
-	return a.ShareLocalFileOwned(filename, expireValue, expireStyle, nil)
-}
-
-func (a *App) ShareLocalFileOwned(filename string, expireValue int64, expireStyle string, ownerID *int64) (map[string]any, error) {
-	rel, err := normalizeLocalRelpath(filename, false)
-	if err != nil {
-		return nil, err
-	}
-	f, st, err := a.openLocalRegular(rel, "文件不存在")
-	if err != nil {
-		return nil, err
-	}
-	_ = f.Close()
-	expiredAt, expiredCount, usedCount, code, err := a.GetExpireInfo(expireValue, expireStyle)
-	if err != nil {
-		return nil, err
-	}
-	name := filepath.Base(rel)
-	prefix, suffix := splitExt(name)
-	marker := "local-ref"
-	relPtr := rel
-	record := &repo.FileCode{
-		Code: code, Prefix: prefix, Suffix: suffix, UUIDFileName: &relPtr, FilePath: &marker,
-		Size: st.Size(), ExpiredAt: expiredAt, ExpiredCount: expiredCount, UsedCount: usedCount,
-		OwnerID: ownerID,
-	}
-	if err := a.Store.CreateFileCode(record); err != nil {
-		return nil, err
-	}
-	return map[string]any{"code": code, "name": name, "path": rel, "id": record.ID}, nil
-}
-
-var _ = context.Background
-var _ = logger.Infof

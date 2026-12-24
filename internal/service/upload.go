@@ -11,7 +11,6 @@ import (
 	"hash"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -221,12 +220,14 @@ func storedFileOf(fc *repo.FileCode) storage.FileRef {
 	return ref
 }
 
-func isLocalRef(fc *repo.FileCode) bool {
+// isRetiredLocalRef identifies historical local-file-reference rows retained
+// only for audit after the local-file sharing feature was removed.
+func isRetiredLocalRef(fc *repo.FileCode) bool {
 	return fc != nil && fc.FilePath != nil && *fc.FilePath == "local-ref"
 }
 
 func shouldSkipStorageDelete(fc *repo.FileCode) bool {
-	return fc != nil && (isLocalRef(fc) || fc.Text != nil)
+	return fc != nil && (isRetiredLocalRef(fc) || fc.Text != nil)
 }
 
 func isUploadPlaceholder(fc *repo.FileCode, now time.Time) bool {
@@ -683,9 +684,6 @@ func pathBasePosix(p string) string {
 
 // GetStoredDownload returns the download descriptor for a share record.
 func (a *App) GetStoredDownload(fc *repo.FileCode, st storage.Storage) (*storage.Download, error) {
-	if isLocalRef(fc) {
-		return a.buildLocalRefDownload(fc)
-	}
 	if st == nil {
 		var err error
 		st, err = a.Storage()
@@ -694,119 +692,6 @@ func (a *App) GetStoredDownload(fc *repo.FileCode, st storage.Storage) (*storage
 		}
 	}
 	return st.GetFileResponse(context.Background(), storedFileOf(fc))
-}
-
-// Local NAS refs -------------------------------------------------------------
-
-func normalizeLocalRelpath(raw string, allowEmpty bool) (string, error) {
-	text := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
-	if text == "" {
-		if allowEmpty {
-			return "", nil
-		}
-		return "", apperr.BadRequest("非法文件名")
-	}
-	if text == "." || text == ".." || strings.HasPrefix(text, "/") || strings.HasPrefix(text, "~") || strings.ContainsRune(text, 0) {
-		return "", apperr.BadRequest("非法文件名")
-	}
-	if first := strings.SplitN(text, "/", 2)[0]; strings.Contains(first, ":") {
-		return "", apperr.BadRequest("非法文件名")
-	}
-	parts := []string{}
-	for _, p := range strings.Split(text, "/") {
-		if p == "" || p == "." {
-			continue
-		}
-		if p == ".." {
-			return "", apperr.BadRequest("非法文件名")
-		}
-		parts = append(parts, p)
-	}
-	if len(parts) == 0 {
-		return "", apperr.BadRequest("非法文件名")
-	}
-	rel := strings.Join(parts, "/")
-	if len(rel) > 255 {
-		return "", apperr.BadRequest("路径过长")
-	}
-	return rel, nil
-}
-
-func (a *App) LocalRoot() string {
-	root := filepath.Join(a.DataRoot, "local")
-	_ = os.MkdirAll(root, 0o755)
-	abs, err := filepath.Abs(root)
-	if err != nil {
-		abs = root
-	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		return resolved
-	}
-	return abs
-}
-
-// openLocalRoot returns a handle-confined view of data/local. Every local
-// share operation resolves paths relative to this directory handle, so a
-// concurrent symlink/reparent swap cannot redirect opens or deletes outside
-// the root between validation and the actual filesystem operation.
-func (a *App) openLocalRoot() (*os.Root, error) {
-	root, err := os.OpenRoot(a.LocalRoot())
-	if err != nil {
-		return nil, apperr.NotFound("目录不存在")
-	}
-	return root, nil
-}
-
-func localRootName(rel string) string {
-	if rel == "" {
-		return "."
-	}
-	return filepath.FromSlash(rel)
-}
-
-// openLocalRegular opens rel through the confined root and verifies it is a
-// regular file. The caller owns the returned file handle.
-func (a *App) openLocalRegular(rel, notFound string) (*os.File, os.FileInfo, error) {
-	root, err := a.openLocalRoot()
-	if err != nil {
-		return nil, nil, apperr.NotFound(notFound)
-	}
-	defer root.Close()
-	f, err := root.Open(localRootName(rel))
-	if err != nil {
-		return nil, nil, apperr.NotFound(notFound)
-	}
-	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() {
-		_ = f.Close()
-		return nil, nil, apperr.NotFound(notFound)
-	}
-	return f, st, nil
-}
-
-func (a *App) buildLocalRefDownload(fc *repo.FileCode) (*storage.Download, error) {
-	relRaw := ""
-	if fc.UUIDFileName != nil {
-		relRaw = *fc.UUIDFileName
-	}
-	rel, err := normalizeLocalRelpath(relRaw, false)
-	if err != nil {
-		return nil, apperr.NotFound("文件已过期删除")
-	}
-	f, st, err := a.openLocalRegular(rel, "文件已过期删除")
-	if err != nil {
-		return nil, err
-	}
-	filename := fc.Prefix + fc.Suffix
-	if filename == "" {
-		filename = filepath.Base(rel)
-	}
-	size := st.Size()
-	dl := &storage.Download{Filename: filename, Headers: storage.BuildAttachmentHeaders(filename, &size), MediaType: "application/octet-stream", File: f}
-	if dl.Headers == nil {
-		dl.Headers = map[string]string{}
-	}
-	return dl, nil
 }
 
 // Presign uploads ------------------------------------------------------------

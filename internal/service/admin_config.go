@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/qingyu-org/Share/internal/apperr"
+	"github.com/qingyu-org/Share/internal/cache"
 	"github.com/qingyu-org/Share/internal/config"
 	"github.com/qingyu-org/Share/internal/repo"
 	"github.com/qingyu-org/Share/internal/security"
@@ -33,7 +34,8 @@ var configIntFields = map[string]bool{
 	"smtp_use_tls": true, "smtp_use_ssl": true, "email_code_ttl_seconds": true,
 	"email_code_cooldown_seconds": true, "email_code_daily_limit": true,
 	"ip2region_enabled": true, "ip2region_auto_download": true,
-	"captcha_enabled":   true,
+	"captcha_enabled": true,
+	"redis_enabled":   true, "redis_timeout_seconds": true,
 	"renew_window_days": true, "renew_cooldown_hours": true,
 	"ip_blacklist_enabled": true, "ip_blacklist_threshold": true,
 	"ip_blacklist_window_minutes": true, "ip_blacklist_duration_minutes": true,
@@ -55,7 +57,7 @@ func (a *App) GetAdminConfig() map[string]any {
 func (a *App) UpdateAdminConfig(ctx context.Context, data map[string]any) error {
 	a.ConfigMu.Lock()
 	defer a.ConfigMu.Unlock()
-	current := a.Cfg.All()
+	current := a.Cfg.StoredAll()
 	next := make(map[string]any, len(current))
 	for k, v := range current {
 		next[k] = v
@@ -130,6 +132,20 @@ func (a *App) UpdateAdminConfig(ctx context.Context, data map[string]any) error 
 		}
 		next["code_generate_type"] = codeType
 	}
+	if v, ok := updateData["redis_prefix"]; ok {
+		prefix, perr := normalizeRedisPrefix(fmt.Sprint(v))
+		if perr != nil {
+			return perr
+		}
+		next["redis_prefix"] = prefix
+	}
+	if v, ok := updateData["redis_timeout_seconds"]; ok {
+		n, _ := config.IntValue(v)
+		if n < 1 || n > 30 {
+			return apperr.BadRequest("redis_timeout_seconds 必须在 1-30 之间")
+		}
+		next["redis_timeout_seconds"] = n
+	}
 	// The bundled 2024 theme is the only supported public theme.
 	next["themes_select"] = "themes/2024"
 	next["themes_choices"] = config.DefaultConfig["themes_choices"]
@@ -199,6 +215,9 @@ func (a *App) UpdateAdminConfig(ctx context.Context, data map[string]any) error 
 	}
 	if n := intAt("chunk_expire_hours"); n < 1 || n > config.ChunkExpireHoursMax {
 		return apperr.BadRequest(fmt.Sprintf("chunk_expire_hours 必须在 1-%d 之间", config.ChunkExpireHoursMax))
+	}
+	if n := intAt("log_retention_days"); n < 1 || n > config.LogRetentionDaysMax {
+		return apperr.BadRequest(fmt.Sprintf("log_retention_days 必须在 1-%d 之间", config.LogRetentionDaysMax))
 	}
 	for _, key := range []string{"error_count", "error_minute", "login_count", "login_minute", "register_count", "register_minute", "upload_count", "upload_minute"} {
 		max := int64(config.RateLimitWindowMax)
@@ -354,6 +373,7 @@ var authSettingKeys = []string{
 	"captcha_enabled", "captcha_provider", "cap_api_endpoint", "cap_secret",
 	"cap_widget_script", "cap_wasm_url", "cap_hashwx_url",
 	"geetest_captcha_id", "geetest_captcha_key",
+	"redis_enabled", "redis_url", "redis_prefix", "redis_timeout_seconds",
 }
 
 var authIntKeys = map[string]bool{
@@ -376,7 +396,8 @@ var authIntKeys = map[string]bool{
 	"smtp_use_tls": true, "smtp_use_ssl": true, "email_code_ttl_seconds": true,
 	"email_code_cooldown_seconds": true, "email_code_daily_limit": true,
 	"ip2region_enabled": true, "ip2region_auto_download": true,
-	"captcha_enabled":   true,
+	"captcha_enabled": true,
+	"redis_enabled":   true, "redis_timeout_seconds": true,
 	"renew_window_days": true, "renew_cooldown_hours": true,
 	"ip_blacklist_enabled": true, "ip_blacklist_threshold": true,
 	"ip_blacklist_window_minutes": true, "ip_blacklist_duration_minutes": true,
@@ -395,12 +416,17 @@ func (a *App) GetAuthSettings() map[string]any {
 	for _, key := range authSettingKeys {
 		values[key] = a.Cfg.Get(key)
 	}
-	for _, key := range []string{"smtp_password", "cap_secret", "geetest_captcha_key"} {
+	for _, key := range []string{"smtp_password", "cap_secret", "geetest_captcha_key", "redis_url"} {
 		if v, _ := values[key].(string); v != "" {
 			values[key] = "••••••••"
 		}
 	}
 	oauthReady, _ := a.Store.HasEnabledOAuthProvider(0)
+	env := a.Cfg.EnvOverrides()
+	redisEnv := map[string]any{}
+	for _, key := range []string{"redis_enabled", "redis_url", "redis_prefix", "redis_timeout_seconds"} {
+		_, redisEnv[key] = env[key]
+	}
 	return map[string]any{
 		"values":             values,
 		"smtp_configured":    a.SMTPConfigured(),
@@ -408,6 +434,7 @@ func (a *App) GetAuthSettings() map[string]any {
 		"oauth_ready":        oauthReady,
 		"oauth_callback_url": "/auth/oauth/callback",
 		"captcha_ready":      a.CaptchaEnabled(),
+		"redis_env":          redisEnv,
 	}
 }
 
@@ -537,6 +564,22 @@ func coerceAuthSettings(values map[string]any) (map[string]any, error) {
 		}
 		next["code_generate_type"] = codeType
 	}
+	if v, ok := next["redis_prefix"]; ok {
+		prefix, err := normalizeRedisPrefix(fmt.Sprint(v))
+		if err != nil {
+			return nil, err
+		}
+		next["redis_prefix"] = prefix
+	}
+	if v, ok := next["redis_url"]; ok {
+		rawURL := strings.TrimSpace(fmt.Sprint(v))
+		if rawURL != "" && rawURL != "••••••••" {
+			if err := cache.ValidateURL(rawURL); err != nil {
+				return nil, apperr.BadRequest(err.Error())
+			}
+		}
+		next["redis_url"] = rawURL
+	}
 	if v, ok := next["expire_style"]; ok {
 		items := v.([]string)
 		if len(items) == 0 {
@@ -572,7 +615,8 @@ func coerceAuthSettings(values map[string]any) (map[string]any, error) {
 		"default_user_valid_days": {1, config.MaxUserValidDaysHard}, "renew_days": {1, config.MaxUserValidDaysHard},
 		"max_user_valid_days": {1, config.MaxUserValidDaysHard},
 		"renew_window_days":   {1, config.RenewWindowDaysMax}, "renew_cooldown_hours": {0, config.RenewCooldownHoursMax},
-		"log_retention_days": {1, 365}, "smtp_port": {1, 65535}, "email_code_ttl_seconds": {60, 3600},
+		"log_retention_days": {1, config.LogRetentionDaysMax}, "smtp_port": {1, 65535}, "email_code_ttl_seconds": {60, 3600},
+		"redis_timeout_seconds":       {1, 30},
 		"email_code_cooldown_seconds": {0, 3600}, "email_code_daily_limit": {1, 1000},
 		"max_expire_count": {1, config.MaxShareDownloads}, "default_download_limit": {1, config.MaxShareDownloads},
 		"default_expire_value": {1, config.DefaultExpireValueMax},
@@ -615,6 +659,26 @@ func coerceAuthSettings(values map[string]any) (map[string]any, error) {
 	return next, nil
 }
 
+func normalizeRedisPrefix(raw string) (string, error) {
+	prefix := strings.TrimSpace(raw)
+	if prefix == "" {
+		prefix = cache.DefaultPrefix
+	}
+	if len(prefix) > 64 {
+		return "", apperr.BadRequest("Redis 键前缀不能超过 64 个字符")
+	}
+	for _, r := range prefix {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == ':' || r == '_' || r == '-' || r == '.' {
+			continue
+		}
+		return "", apperr.BadRequest("Redis 键前缀只能包含字母、数字、冒号、下划线、连字符与点")
+	}
+	if !strings.HasSuffix(prefix, ":") {
+		prefix += ":"
+	}
+	return prefix, nil
+}
+
 func (a *App) UpdateAuthSettings(ctx context.Context, values map[string]any) error {
 	nextValues, err := coerceAuthSettings(values)
 	if err != nil {
@@ -634,8 +698,14 @@ func (a *App) UpdateAuthSettings(ctx context.Context, values map[string]any) err
 			merged[key] = a.Cfg.Get(key)
 		}
 	}
+	if v, _ := merged["redis_url"].(string); v == "" || v == "••••••••" {
+		merged["redis_url"] = a.Cfg.Get("redis_url")
+	}
 	if err := normalizeDefaultExpireInConfig(merged); err != nil {
 		return err
+	}
+	if config.BoolValue(merged["redis_enabled"]) && strings.TrimSpace(fmt.Sprint(merged["redis_url"])) == "" {
+		return apperr.BadRequest("开启 Redis 前必须填写连接地址")
 	}
 	defaultUserDays, _ := config.IntValue(merged["default_user_valid_days"])
 	maxUserDays, _ := config.IntValue(merged["max_user_valid_days"])
@@ -695,7 +765,7 @@ func (a *App) UpdateAuthSettings(ctx context.Context, values map[string]any) err
 		_ = json.Unmarshal(raw, &stored)
 	}
 	for key, value := range nextValues {
-		if key == "smtp_password" || key == "cap_secret" || key == "geetest_captcha_key" {
+		if key == "smtp_password" || key == "cap_secret" || key == "geetest_captcha_key" || key == "redis_url" {
 			if s, ok := value.(string); ok && (s == "" || s == "••••••••") {
 				continue
 			}
@@ -706,7 +776,11 @@ func (a *App) UpdateAuthSettings(ctx context.Context, values map[string]any) err
 		stored["smtp_verified_sig"] = ""
 	}
 	stored[config.AuthPolicySavedKey] = 1
-	return a.WriteSettingsLocked(ctx, stored)
+	if err := a.WriteSettingsLocked(ctx, stored); err != nil {
+		return err
+	}
+	a.RunLogCleanup()
+	return nil
 }
 
 // OAuth provider admin CRUD --------------------------------------------------
@@ -768,6 +842,7 @@ func (a *App) CreateOAuthProvider(ctx context.Context, in ProviderInput) (*repo.
 	if err := a.Store.CreateOAuthProvider(p); err != nil {
 		return nil, err
 	}
+	a.InvalidatePublicConfigCache()
 	return p, nil
 }
 
@@ -806,6 +881,7 @@ func (a *App) UpdateOAuthProvider(ctx context.Context, id int64, in ProviderInpu
 	if err := a.Store.UpdateOAuthProvider(p); err != nil {
 		return nil, err
 	}
+	a.InvalidatePublicConfigCache()
 	return a.Store.GetOAuthProviderByID(id)
 }
 
@@ -824,7 +900,11 @@ func (a *App) DeleteOAuthProvider(ctx context.Context, id int64) error {
 			return apperr.BadRequest("删除后注册将没有可用认证方式，请先关闭注册或配置 SMTP")
 		}
 	}
-	return a.Store.DeleteOAuthProvider(id)
+	if err := a.Store.DeleteOAuthProvider(id); err != nil {
+		return err
+	}
+	a.InvalidatePublicConfigCache()
+	return nil
 }
 
 func orDefault(v, def string) string {

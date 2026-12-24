@@ -88,6 +88,10 @@ volumes:
 | `ACCESS_LOG` | `false`（生产环境） | 是否启用 HTTP 访问日志；调试请求时可设为 `true` |
 | `FORWARDED_ALLOW_IPS` | 空 | 信任哪些代理的 `X-Forwarded-*`；反向代理部署时填代理网段，否则日志与限流只能看到代理 IP |
 | `TIMEOUT_KEEP_ALIVE` | `5` | HTTP Keep-Alive 空闲超时（秒）；前置反向代理后可调大以减少重复握手 |
+| `REDIS_URL` | 空 | 可选 Redis 地址（`redis://` / `rediss://`）；设置后默认启用 Redis |
+| `REDIS_ENABLED` | 跟随 `REDIS_URL` | 显式开启或关闭 Redis（`1/0`）；不配置则使用进程内限流缓存 |
+| `REDIS_PREFIX` | `qingyu:share:` | 限流与缓存键统一前缀 |
+| `REDIS_TIMEOUT_SECONDS` | `2` | Redis 连接与健康检查超时（1-30 秒）；业务调用最多等待 1 秒即回落单机内存 |
 
 生产环境默认只输出 warning、error 等关键日志，并限制 Docker 日志最多保留 3 个 10 MB 文件。
 
@@ -119,7 +123,7 @@ location / {
 ```
 
 ::: tip 真实 IP 与 Cookie
-- Docker 部署时把 `FORWARDED_ALLOW_IPS` 设为代理网段；非 Docker 部署可在后台「认证与站点」把代理地址加入 `trusted_proxies`。两者都用于让日志、限流和审计拿到真实客户端 IP。
+- Docker 部署时把 `FORWARDED_ALLOW_IPS` 设为代理网段；非 Docker 部署可在后台「登录验证 / 站点配置」把代理地址加入 `trusted_proxies`。两者都用于让日志、限流和审计拿到真实客户端 IP。
 - `X-Forwarded-Proto` 必须传递，HTTPS 下会话 Cookie 才会带上 `Secure`，OAuth 回调地址也依赖它（配置「站点公开地址」后以配置为准）。
 :::
 
@@ -165,7 +169,7 @@ go build -o qingyu-share ./cmd/qingyu-share
    - 首次访问 `http://localhost:12345/setup` 完成初始化（设置管理员密码）
    - 访问 `http://localhost:12345/console/`，账号用初始化时设置的（默认 `admin`）
    - 管理员可在左上角切换「管理 / 用户」；普通用户只能看到用户界面
-   - 在「用户管理」创建用户，在「认证与站点」调整注册、配额与上传/下载策略
+   - 在「用户管理」创建用户，在「登录验证 / 站点配置」调整注册、配额与上传/下载策略
 
 ## 下一步
 

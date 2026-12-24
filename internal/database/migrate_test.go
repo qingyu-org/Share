@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/qingyu-org/Share/internal/repo"
 )
 
 func TestMigrateLegacyDatabaseInPlaceAndIdempotent(t *testing.T) {
@@ -300,5 +302,55 @@ func TestMigrateNormalizesInconsistentDefaultSettings(t *testing.T) {
 	}
 	if settings["default_user_valid_days"] != float64(7) || settings["max_user_valid_days"] != float64(7) {
 		t.Fatalf("default user validity not clamped to max: %v", settings)
+	}
+}
+
+func TestMigrateRetiresLegacyLocalRefRowsIdempotently(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "localref.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(7 * 24 * time.Hour).In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05")
+	if _, err := db.Exec(`INSERT INTO filecodes (code, prefix, suffix, uuid_file_name, file_path, size, expired_at, expired_count, used_count, created_at)
+		VALUES ('OLDREF', 'old', '.txt', 'old.txt', 'local-ref', 12, ?, 5, 1, ?)`, future, future); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO filecodes (code, prefix, suffix, uuid_file_name, file_path, size, expired_at, expired_count, used_count, created_at)
+		VALUES ('NORMAL', 'keep', '.txt', 'keep.txt', 'share/data', 24, ?, 5, 0, ?)`, future, future); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := Migrate(db); err != nil {
+			t.Fatalf("Migrate pass %d: %v", i+1, err)
+		}
+	}
+	var expiredCount int
+	var expiredAt string
+	if err := db.QueryRow(`SELECT expired_count, expired_at FROM filecodes WHERE code = 'OLDREF'`).Scan(&expiredCount, &expiredAt); err != nil {
+		t.Fatal(err)
+	}
+	if expiredCount != 0 || expiredAt == future {
+		t.Fatalf("local-ref row not retired: expired_count=%d expired_at=%s", expiredCount, expiredAt)
+	}
+	var normalCount int
+	if err := db.QueryRow(`SELECT expired_count FROM filecodes WHERE code = 'NORMAL'`).Scan(&normalCount); err != nil {
+		t.Fatal(err)
+	}
+	if normalCount != 5 {
+		t.Fatalf("normal local upload was modified: expired_count=%d", normalCount)
+	}
+	rows, err := repo.New(db).ExpiredFiles(time.Now().Add(24 * time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.Code == "OLDREF" {
+			t.Fatal("retired local-ref row should not be selected by ExpiredFiles")
+		}
 	}
 }

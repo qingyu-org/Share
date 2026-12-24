@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/qingyu-org/Share/internal/config"
+	"github.com/qingyu-org/Share/internal/logger"
 
 	_ "modernc.org/sqlite"
 	_ "time/tzdata"
@@ -395,12 +396,15 @@ func Migrate(db *sql.DB) error {
 	if err := normalizeHardPolicyData(tx); err != nil {
 		return err
 	}
+	if err := expireLegacyLocalRefs(tx); err != nil {
+		return err
+	}
 	for _, name := range legacyMigrations {
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO migrates (migration_file) VALUES (?)`, name); err != nil {
 			return err
 		}
 	}
-	for _, name := range []string{"go_001_baseline_schema", "go_002_settings_snake_case", "go_003_hard_policy_and_ip_guard"} {
+	for _, name := range []string{"go_001_baseline_schema", "go_002_settings_snake_case", "go_003_hard_policy_and_ip_guard", "go_004_retire_local_file_sharing"} {
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO migrates (migration_file) VALUES (?)`, name); err != nil {
 			return err
 		}
@@ -560,6 +564,21 @@ func normalizeHardPolicyData(tx *sql.Tx) error {
 	}
 
 	return normalizePolicySettingsTx(tx)
+}
+
+// expireLegacyLocalRefs keeps historical local-file-reference rows for audit
+// but makes them immediately unusable after local-file sharing was removed.
+func expireLegacyLocalRefs(tx *sql.Tx) error {
+	now := time.Now().In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05.999999")
+	res, err := tx.Exec(`UPDATE filecodes SET expired_count = 0, expired_at = ?
+		WHERE file_path = 'local-ref' AND (expired_count != 0 OR expired_at IS NULL OR expired_at > ?)`, now, now)
+	if err != nil {
+		return fmt.Errorf("retire legacy local-ref shares: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		logger.Warnf("已将 %d 条旧版本地文件分享标记为过期并保留审计记录", n)
+	}
+	return nil
 }
 
 func clampLegacyShareExpiry(tx *sql.Tx) error {

@@ -21,8 +21,13 @@ func (a *App) PublicUser(actor *Actor) map[string]any {
 	return a.SerializeUser(actor.User, false)
 }
 
-// AuthPublicConfig mirrors GET /auth/config.
+// AuthPublicConfig mirrors GET /auth/config, with an optional short-lived
+// Redis cache that is invalidated whenever settings or OAuth providers change.
 func (a *App) AuthPublicConfig() map[string]any {
+	var cached map[string]any
+	if a.Cache != nil && a.Cache.GetJSON("config:auth", &cached) && len(cached) > 0 {
+		return cached
+	}
 	providers, _ := a.Store.ListEnabledOAuthProviders()
 	list := make([]map[string]any, 0, len(providers))
 	for _, p := range providers {
@@ -33,7 +38,7 @@ func (a *App) AuthPublicConfig() map[string]any {
 		minLen = 6
 	}
 	emailVerify := a.Cfg.Bool("email_register_verify")
-	return map[string]any{
+	out := map[string]any{
 		"site": map[string]any{
 			"name": a.Cfg.String("name"), "description": a.Cfg.String("description"), "icon": a.Cfg.String("site_icon"),
 		},
@@ -58,9 +63,30 @@ func (a *App) AuthPublicConfig() map[string]any {
 			"max_user_valid_days":      a.Cfg.MaxUserValidDays(),
 			"renew_window_days":        a.Cfg.RenewWindowDays(),
 			"renew_cooldown_hours":     a.Cfg.RenewCooldownHours(),
+			"log_retention_days":       a.Cfg.Int("log_retention_days"),
 		},
 		"oauth_providers": list,
 	}
+	if a.Cache != nil {
+		a.Cache.SetJSON("config:auth", out, 30*time.Second)
+	}
+	return out
+}
+
+// PublicConfigPayload is the /api/v1/config response body with optional caching.
+func (a *App) PublicConfigPayload() map[string]any {
+	var cached map[string]any
+	if a.Cache != nil && a.Cache.GetJSON("config:public", &cached) && len(cached) > 0 {
+		return cached
+	}
+	payload := map[string]any{
+		"config": a.Cfg.PublicConfig(),
+		"meta":   a.Cfg.PublicMeta(a.Version),
+	}
+	if a.Cache != nil {
+		a.Cache.SetJSON("config:public", payload, 30*time.Second)
+	}
+	return payload
 }
 
 func (a *App) userFileItem(fc *repo.FileCode, now time.Time) map[string]any {

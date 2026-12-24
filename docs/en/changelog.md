@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.18.0 (2026-12-25)
+
+### Features
+
+* Console layout and navigation restructure: unified 16px spacing and control heights; added a light/dark toggle beside Refresh and moved Site / Logout to the top-right; four-character menu labels grouped into Operations, Site configuration, Login verification, Security, System, and Personal, with ip2region renamed to Geo resolution.
+* Split settings into dedicated pages for site appearance, login policy, email service, OAuth providers, human verification, access control, and storage; legacy routes redirect; fixed sticky topbar/section navigation being obscured while scrolling.
+* Redesigned the profile page (account summary + 2×2 cards); admin account name and password management live in Personal → Profile while the admin identity stays bound to the built-in admin account.
+* Added System overview and Log audit pages: overview shows version, runtime, SQLite, storage, ip2region, CAPTCHA, log cleanup state and background tasks; audit filters by kind, status, keyword, IP, region, and date range.
+* Audit logs default to 90-day retention (1-3650 configurable), with hourly batched cleanup, immediate cleanup on policy save, and persisted cleanup state.
+* Optional Redis integration via `REDIS_URL` and related environment variables or the console, reusing `config:auth` / `config:public` / `ratelimit:*` keys; failures degrade to in-process rate limits and uncached reads, with status shown in System overview.
+* Removed local file sharing (admin UI, `/admin/local/*` endpoints, service code, tests, docs); legacy local-ref rows remain for audit but are immediately retired with a removal notice.
+* Removed Recent activity from the admin overview, matched the 7-day regions and storage overview card heights, and used more tags/cards for status information.
+* Updated docs for the new menu paths, Redis configuration, and 90-day log retention.
+
+### Bug Fixes
+
+* Fixed zero card spacing, upload page input/select height and baseline alignment, rounded styling, and sticky navigation overlap.
+* Fixed the hardcoded 30-day retention text on user records and partial settings forms potentially overwriting fields they did not submit.
+
 ## 2.17.0 (2026-12-25)
 
 ### Features

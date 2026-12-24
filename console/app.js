@@ -39,6 +39,14 @@ try {
 window.addEventListener('storage', (event) => {
   if (!event.key || event.key === THEME_MODE_KEY) applyConsoleTheme();
 });
+function toggleConsoleTheme() {
+  const dark = document.documentElement.classList.contains('dark');
+  const next = dark ? 'light' : 'dark';
+  try { localStorage.setItem(THEME_MODE_KEY, next); } catch (error) { /* ignore */ }
+  applyConsoleTheme();
+  const button = document.querySelector('[data-action="toggle-theme"]');
+  if (button) button.innerHTML = icon(next === 'dark' ? 'sun' : 'moon');
+}
 
 const state = {
   config: null,
@@ -51,7 +59,6 @@ const state = {
   uploadTab: 'file',
   shareConfig: null,
   uploadTask: null,
-  localPath: '',
   nextRoute: '',
   externalNext: '',
   loginNotice: '',
@@ -94,6 +101,8 @@ const ICONS = {
   drive: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 15h.01M11 15h6"/><path d="M7 9h10"/>',
   file: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6"/>',
   arrowUp: '<path d="m18 15-6-6-6 6"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+  moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/>',
 };
 
 function icon(name, size) {
@@ -447,9 +456,11 @@ function navViews(mode) {
 
 function isValidConsoleRoute(path, me) {
   if (!path || typeof path !== 'string') return false;
-  const parts = path.split('/');
-  if (parts.length !== 2) return false;
-  const [mode, view] = parts;
+  const canonical = ROUTE_ALIASES[path] || path;
+  const parts = canonical.split('/');
+  if (parts.length < 2) return false;
+  const mode = parts[0];
+  const view = parts.slice(1).join('/');
   if (!['user', 'admin'].includes(mode)) return false;
   if (mode === 'admin' && !(me && me.is_admin)) return false;
   return navViews(mode).includes(view);
@@ -806,56 +817,100 @@ async function renderOAuth(params) {
 const NAV = {
   user: [
     {
-      label: '用户',
+      label: '用户空间',
       items: [
-        ['overview', '概览', 'home'],
-        ['upload', '上传', 'upload'],
+        ['overview', '用户概览', 'home'],
+        ['upload', '文件上传', 'upload'],
         ['files', '我的文件', 'folder'],
-        ['records', '上传 / 下载记录', 'list'],
-        ['settings', '账户设置', 'user'],
+        ['records', '操作记录', 'list'],
+      ],
+    },
+    {
+      label: '个人中心',
+      items: [
+        ['profile', '个人信息', 'user'],
       ],
     },
   ],
   admin: [
     {
-      label: '运营',
+      label: '运营总览',
       items: [
-        ['overview', '概览', 'home'],
+        ['overview', '管理概览', 'home'],
         ['users', '用户管理', 'users'],
         ['files', '文件管理', 'folder'],
-        ['local', '本地文件', 'drive'],
-        ['logs', '访问日志', 'list'],
-        ['blacklist', 'IP 黑名单', 'shield'],
       ],
     },
     {
-      label: '配置',
+      label: '站点配置',
       items: [
-        ['settings', '认证与站点', 'shield'],
-        ['advanced', '公告与存储', 'drive'],
-        ['oauth', 'OAuth 服务商', 'globe'],
-        ['system', '系统与 IP 库', 'server'],
+        ['site', '站点外观', 'edit'],
+        ['notice', '站点公告', 'mail'],
+        ['storage', '存储介质', 'drive'],
+      ],
+    },
+    {
+      label: '登录验证',
+      items: [
+        ['auth', '登录策略', 'key'],
+        ['email', '邮件服务', 'mail'],
+        ['oauth', '三方接入', 'globe'],
+        ['captcha', '人机验证', 'shield'],
+      ],
+    },
+    {
+      label: '安全防护',
+      items: [
+        ['blacklist', '访问控制', 'shield'],
+        ['geo', '地理解析', 'globe'],
+      ],
+    },
+    {
+      label: '系统信息',
+      items: [
+        ['system/overview', '系统概览', 'server'],
+        ['system/audit', '日志审计', 'list'],
+      ],
+    },
+    {
+      label: '个人中心',
+      items: [
+        ['profile', '个人信息', 'user'],
       ],
     },
   ],
 };
 
 const TITLES = {
-  'user/overview': ['用户概览', '仅统计与展示当前账号自己的上传、下载与文件'],
-  'user/upload': ['上传文件', '上传后文件归属当前账号，仅你和管理员可见'],
-  'user/files': ['我的文件', '这里只列出归你负责的文件与文本分享'],
-  'user/records': ['上传 / 下载记录', '仅记录当前账号的操作（按系统保留期清理）'],
-  'user/settings': ['账户设置', '密码、登录状态与第三方账号绑定'],
-  'admin/overview': ['管理概览', '站点运行状态与今日数据'],
+  'user/overview': ['用户概览', '当前账号的用量、文件与最近动态'],
+  'user/upload': ['文件上传', '上传文件或文本并生成取件码'],
+  'user/files': ['我的文件', '查看并管理归你负责的文件与文本分享'],
+  'user/records': ['操作记录', '当前账号的上传、下载与账号操作记录'],
+  'user/profile': ['个人信息', '头像、账号资料、安全设置与登录会话'],
+  'admin/overview': ['管理概览', '站点运行状态、近 7 日趋势与防护状态'],
   'admin/users': ['用户管理', '账号、有效期与每日配额'],
   'admin/files': ['文件管理', '全站分享与归属追溯'],
-  'admin/local': ['本地文件', '浏览 data/local 目录并直接生成分享'],
-  'admin/logs': ['访问日志', '上传、下载与登录审计（按保留期自动清理）'],
-  'admin/blacklist': ['IP 黑名单', '自动失败封禁与手动维护的黑名单规则'],
-  'admin/settings': ['认证与站点', '登录方式、注册策略、SMTP 与配额默认值'],
-  'admin/advanced': ['公告、存储与 MCP', '站点公告、公开页外观、存储后端与 MCP 接入'],
-  'admin/oauth': ['OAuth 服务商', '对接自有 SSO / OIDC 应用'],
-  'admin/system': ['系统与 IP 库', '存储、ip2region 与管理员密码'],
+  'admin/site': ['站点外观', '站点名称、说明、公开地址与公开页外观'],
+  'admin/notice': ['站点公告', '公告内容、SEO 关键词与 robots.txt'],
+  'admin/storage': ['存储介质', '上传与取件策略、存储后端与 MCP 接入'],
+  'admin/auth': ['登录策略', '准入、注册、会话、配额与频率限制'],
+  'admin/email': ['邮件服务', 'SMTP 配置、验证码策略与测试邮件'],
+  'admin/oauth': ['三方接入', 'OAuth2 / OIDC 服务商与回调配置'],
+  'admin/captcha': ['人机验证', 'Cap 与极验 GeeTest v4 限频验证配置'],
+  'admin/blacklist': ['访问控制', '自动封禁策略与手动 IP / CIDR 黑名单'],
+  'admin/geo': ['地理解析', '内置 IPv4 / IPv6 归属地库与启用状态'],
+  'admin/system/overview': ['系统概览', '运行环境、组件状态与可选 Redis 缓存'],
+  'admin/system/audit': ['日志审计', '操作审计查询、保留策略与自动清理'],
+  'admin/profile': ['个人信息', '头像、账号资料、安全设置与登录会话'],
+};
+
+const ROUTE_ALIASES = {
+  'user/settings': 'user/profile',
+  'admin/settings': 'admin/auth',
+  'admin/advanced': 'admin/site',
+  'admin/logs': 'admin/system/audit',
+  'admin/system': 'admin/system/overview',
+  'admin/local': 'admin/overview',
 };
 
 function shell(mode, view, content) {
@@ -898,10 +953,6 @@ function shell(mode, view, content) {
             ${avatarMark(user, 36)}
             <div><strong>${e(user.username || '未登录')}</strong><span>${mode === 'admin' ? '管理员 · 管理界面' : (user.role === 'admin' ? '管理员 · 用户界面' : '普通用户')}</span></div>
           </div>
-          <div class="sidebar-actions">
-            <button class="btn btn-sm btn-ghost" type="button" data-action="back-site">${icon('home')}站点</button>
-            <button class="btn btn-sm btn-ghost" type="button" data-action="logout">${icon('logout')}退出</button>
-          </div>
         </div>
       </aside>
       <div class="main">
@@ -913,7 +964,10 @@ function shell(mode, view, content) {
             ${subtitle ? `<p>${e(subtitle)}</p>` : ''}
           </div>
           <div class="topbar-actions">
-            <button class="btn btn-sm hide-mobile" type="button" data-action="reload" aria-label="刷新当前页面">${icon('refresh')}刷新</button>
+            <button class="icon-btn theme-toggle" type="button" data-action="toggle-theme" aria-label="切换亮暗主题" title="切换亮暗主题">${icon(document.documentElement.classList.contains('dark') ? 'sun' : 'moon')}</button>
+            <button class="btn btn-sm" type="button" data-action="reload" aria-label="刷新当前页面">${icon('refresh')}<span class="action-label">刷新</span></button>
+            <button class="btn btn-sm" type="button" data-action="back-site" aria-label="返回站点">${icon('home')}<span class="action-label">站点</span></button>
+            <button class="btn btn-sm" type="button" data-action="logout" aria-label="退出登录">${icon('logout')}<span class="action-label">退出</span></button>
           </div>
         </header>
         <main class="content" id="view-root">${content}</main>
@@ -1102,7 +1156,8 @@ async function renderRoute() {
     return;
   }
   const parts = path.split('/');
-  let [mode, view] = parts;
+  const mode = parts[0];
+  const view = parts.slice(1).join('/');
   if (!['user', 'admin'].includes(mode)) {
     renderNotFound(state.me.is_admin ? 'admin' : 'user', path);
     return;
@@ -1112,11 +1167,17 @@ async function renderRoute() {
     navigate('user/overview', { replace: true });
     return;
   }
-  if (parts.length === 1 || !view) {
+  if (!view) {
     navigate(`${mode}/overview`, { replace: true });
     return;
   }
-  if (parts.length > 2 || !navViews(mode).includes(view)) {
+  const routeKeyName = `${mode}/${view}`;
+  if (ROUTE_ALIASES[routeKeyName]) {
+    if (routeKeyName === 'admin/local') toast('本地文件分享功能已移除', 'success');
+    navigate(ROUTE_ALIASES[routeKeyName], { replace: true });
+    return;
+  }
+  if (!navViews(mode).includes(view)) {
     renderNotFound(mode, path);
     return;
   }
@@ -1154,37 +1215,47 @@ async function buildView(mode, view, params) {
     if (view === 'upload') return userUploadHtml(await fetchShareConfig(true));
     if (view === 'files') return userFilesHtml(await fetchUserFiles());
     if (view === 'records') return userRecordsHtml(await fetchUserRecords());
-    if (view === 'settings') {
+    if (view === 'profile') {
       const [oauth, overview] = await Promise.all([api('/user/oauth-accounts'), api('/user/overview')]);
-      return userSettingsHtml(oauth, overview);
+      return userProfileHtml(oauth, overview);
     }
     throw new Error(`未知页面：${view}`);
   }
   if (view === 'overview') return adminOverviewHtml(await api('/admin/console/overview'));
   if (view === 'users') return adminUsersHtml(await fetchAdminUsers());
   if (view === 'files') return adminFilesHtml(await fetchAdminFiles());
-  if (view === 'local') {
-    try {
-      return adminLocalFilesHtml(await fetchLocalFiles());
-    } catch (error) {
-      if (error && error.status === 404 && state.localPath) {
-        state.localPath = '';
-        return adminLocalFilesHtml(await fetchLocalFiles());
-      }
-      throw error;
-    }
+  if (view === 'site') {
+    const [auth, cfg] = await Promise.all([api('/admin/auth-settings'), api('/admin/config/get')]);
+    return adminSiteHtml(auth, cfg);
   }
-  if (view === 'logs') return adminLogsHtml(await fetchAdminLogs());
-  if (view === 'blacklist') return adminBlacklistHtml(await fetchAdminBlacklist());
-  if (view === 'settings') return adminSettingsHtml(await api('/admin/auth-settings'));
-  if (view === 'advanced') return adminAdvancedHtml(await api('/admin/config/get'));
+  if (view === 'notice') return adminNoticeHtml(await api('/admin/config/get'));
+  if (view === 'storage') {
+    const [auth, cfg] = await Promise.all([api('/admin/auth-settings'), api('/admin/config/get')]);
+    return adminStorageHtml(auth, cfg);
+  }
+  if (view === 'auth') return adminAuthHtml(await api('/admin/auth-settings'));
+  if (view === 'email') return adminEmailHtml(await api('/admin/auth-settings'));
   if (view === 'oauth') return adminOAuthHtml(await api('/admin/oauth-providers'));
-  if (view === 'system') {
-    const [overview, ip2region] = await Promise.all([
-      api('/admin/console/overview'),
-      api('/admin/ip2region/status'),
-    ]);
-    return adminSystemHtml(overview, ip2region);
+  if (view === 'captcha') return adminCaptchaHtml(await api('/admin/auth-settings'));
+  if (view === 'blacklist') {
+    const [list, auth] = await Promise.all([fetchAdminBlacklist(), api('/admin/auth-settings')]);
+    return adminBlacklistHtml(list, auth);
+  }
+  if (view === 'geo') {
+    const [ip, auth] = await Promise.all([api('/admin/ip2region/status'), api('/admin/auth-settings')]);
+    return adminGeoHtml(ip, auth);
+  }
+  if (view === 'system/overview') {
+    const [status, auth] = await Promise.all([api('/admin/system/status'), api('/admin/auth-settings')]);
+    return adminSystemOverviewHtml(status, auth);
+  }
+  if (view === 'system/audit') {
+    const [status, logs] = await Promise.all([api('/admin/system/status'), fetchAdminLogs()]);
+    return adminAuditHtml(logs, status);
+  }
+  if (view === 'profile') {
+    const [oauth, overview] = await Promise.all([api('/user/oauth-accounts'), api('/user/overview')]);
+    return userProfileHtml(oauth, overview);
   }
   throw new Error(`未知页面：${view}`);
 }
@@ -1214,12 +1285,6 @@ async function fetchUserRecords() {
   return api(`/user/records?${queryString(list)}`);
 }
 
-async function fetchLocalFiles() {
-  const data = await api(`/admin/local/lists?${queryString({ path: state.localPath || '' })}`);
-  state.localPath = data.path || '';
-  return data;
-}
-
 async function fetchAdminBlacklist() {
   const list = listState('admin/blacklist', { page: 1, size: 20, keyword: '', source: '' });
   return api(`/admin/ip-blacklist?${queryString(list)}`);
@@ -1236,7 +1301,7 @@ async function fetchAdminFiles() {
 }
 
 async function fetchAdminLogs() {
-  const list = listState('admin/logs', { page: 1, size: 20, kind: '', keyword: '', ip: '', region: '', date_from: '', date_to: '' });
+  const list = listState('admin/logs', { page: 1, size: 20, kind: '', status: '', keyword: '', ip: '', region: '', date_from: '', date_to: '' });
   return api(`/admin/logs?${queryString(list)}`);
 }
 
@@ -1380,25 +1445,11 @@ function userOverviewHtml(data) {
   const personalAdmin = !!(data.personal_admin || (data.is_admin && Number(account.id) === 0));
   const expireText = account.expire_at ? expiryLabel(account.expire_at) : '未设置';
   const expired = expiry.is_expired || isExpired(account.expire_at);
-  const scopeBanner = personalAdmin ? `
-    <div class="card workspace-banner">
-      <div class="card-body">
-        <span class="workspace-banner-icon" aria-hidden="true">${icon('shield', 20)}</span>
-        <div class="workspace-banner-copy">
-          <h2>管理员 · 用户界面</h2>
-          <p>这里只统计和展示归你本人负责的上传、下载与文件。需要管理全站时，可从左上角「管理 / 用户」切换按钮进入管理界面，两边会记住各自停留的页面。</p>
-        </div>
-        <div class="workspace-banner-actions">
-          <button class="btn btn-sm" type="button" data-nav="user/upload">${icon('upload')}上传文件</button>
-          <button class="btn btn-sm btn-primary" type="button" data-mode="admin">${icon('shield')}切换到管理界面</button>
-        </div>
-      </div>
-    </div>` : '';
   const scopeCard = personalAdmin ? `
         <div class="card mini-stat"><div class="card-body">
-          <div class="stat-label">${icon('shield')} 当前界面</div>
-          <div class="stat-value" style="font-size:18px">用户界面</div>
-          <div class="stat-sub">管理员账号 · 文件归属本人</div>
+          <div class="stat-label">${icon('shield')} 账号类型</div>
+          <div class="stat-value" style="font-size:18px">管理员账户</div>
+          <div class="stat-sub">内置管理员 · 文件归属本人</div>
         </div></div>` : `
         <div class="card mini-stat"><div class="card-body">
           <div class="stat-label">${icon('clock')} 账号有效期</div>
@@ -1441,7 +1492,11 @@ function userOverviewHtml(data) {
         </div>`;
   return `
     <div class="stack">
-      ${scopeBanner}
+      <div class="page-tag-row">
+        <span class="tag ${personalAdmin ? 'tag-accent' : ''}">${personalAdmin ? '管理员账户' : '普通用户'}</span>
+        <span class="tag">仅展示本人数据</span>
+        <span class="tag">上传与下载记录保留 ${Number((state.config && state.config.log_retention_days) || 90)} 天</span>
+      </div>
       <div class="stat-grid">
         ${statCard('今日上传流量', fmtBytes(used.upload_bytes), limits.upload_bytes ? `上限 ${fmtBytes(limits.upload_bytes)}` : '不限流量', true, 'upload')}
         ${statCard('今日下载流量', fmtBytes(used.download_bytes), limits.download_bytes ? `上限 ${fmtBytes(limits.download_bytes)}` : '不限流量', false, 'download')}
@@ -2174,7 +2229,7 @@ function userRecordsHtml(data) {
   const list = listState('user/records', { kind: 'upload' });
   return `
     <div class="card">
-      <div class="card-head"><div><h2>操作记录</h2><p>仅保留最近 30 天（可由管理员调整）</p></div></div>
+      <div class="card-head"><div><h2>操作记录</h2><p>仅保留最近 ${Number((state.config && state.config.log_retention_days) || 90)} 天（可由管理员调整）</p></div></div>
       <div class="card-body" style="padding-bottom:0">
         <div class="toolbar">
           <button class="btn btn-sm ${list.kind === 'upload' ? 'btn-primary' : ''}" type="button" data-action="set-kind" data-kind="upload" data-list="user/records">上传</button>
@@ -2198,110 +2253,136 @@ function userRecordsHtml(data) {
     </div>`;
 }
 
-function userSettingsHtml(oauthData, overviewData = {}) {
+function userProfileHtml(oauthData, overviewData = {}) {
   const user = (state.me && state.me.user) || {};
   const isRootAdmin = Number(user.id) === 0;
   const providers = (state.config && state.config.oauth_providers) || [];
   const bound = (oauthData && oauthData.data) || [];
   const expiry = overviewData.expiry || {};
   const account = overviewData.user || user;
-  const expireText = account.expire_at ? expiryLabel(account.expire_at) : '未设置';
+  const expireText = account.expire_at ? expiryLabel(account.expire_at) : (isRootAdmin ? '管理员账号不适用' : '未设置');
   const renewHtml = expiry.self_renew_enabled
     ? (expiry.can_renew
       ? `<button class="btn btn-primary" type="button" data-action="renew">${icon('clock')}验证密码并续期</button>`
       : `<span class="inline-note">${expiry.renew_window_open ? (expiry.renew_available_at ? `下次可续期时间：${e(fmtDateTime(expiry.renew_available_at))}` : '已达到最大有效期，无法继续续期') : `尚未进入续期窗口（${e(fmtDate(expiry.renew_available_at))} 后可续期）`}</span>`)
     : `<span class="inline-note">管理员已关闭自助续期，请联系管理员。</span>`;
+  const roleTag = user.role === 'admin' ? `<span class="badge accent">管理员</span>` : `<span class="badge">普通用户</span>`;
+  const sessionLabel = state.mode === 'admin' ? '管理界面 · 个人中心' : '用户界面';
   return `
-    ${isRootAdmin ? `<div class="card workspace-banner">
-      <div class="card-body">
-        <span class="workspace-banner-icon" aria-hidden="true">${icon('shield', 20)}</span>
-        <div class="workspace-banner-copy">
-          <h2>管理员 · 用户界面</h2>
-          <p>这里修改的是管理员账号本身的登录/password；全站用户、文件与系统策略请从左上角切换到「管理」。</p>
-        </div>
-        <div class="workspace-banner-actions">
-          <button class="btn btn-sm btn-primary" type="button" data-mode="admin">${icon('shield')}切换到管理界面</button>
-        </div>
-      </div>
-    </div>` : ''}
-    <div class="grid-2">
-      <div class="card">
-        <div class="card-head"><div><h2>账号信息</h2><p>${isRootAdmin ? '管理员账号同时拥有用户界面与管理权限' : '如需修改用户名或邮箱请联系管理员'}</p></div></div>
-        <div class="card-body">
-          <dl class="kv">
-            <dt>用户名</dt><dd>${e(user.username || '—')}</dd>
-            <dt>邮箱</dt><dd>${e(user.email || '未设置')}</dd>
-            <dt>角色</dt><dd>${user.role === 'admin' ? '管理员' : '普通用户'}</dd>
-            <dt>当前界面</dt><dd>${isRootAdmin ? '管理 / 用户' : '用户'}</dd>
-            <dt>有效期</dt><dd>${isRootAdmin ? '管理员账号（不适用）' : e(expiryLabel(user.expire_at))}</dd>
-            <dt>注册时间</dt><dd>${fmtDateTime(user.created_at)}</dd>
-            <dt>最近登录</dt><dd>${user.last_login_at ? `${fmtDateTime(user.last_login_at)} · ${e(user.last_login_ip || '')}` : '—'}</dd>
-          </dl>
-          <div class="avatar-editor">
-            <div class="avatar-editor-preview">${avatarMark({ ...user, avatar: account.avatar ?? user.avatar }, 64)}</div>
-            <form data-form="avatar" class="avatar-form">
-              <div class="field">
-                <label for="avatar-value">个人头像</label>
-                <input class="input" id="avatar-value" name="avatar" value="${e(user.avatar || '')}" placeholder="WeAvatar 邮箱 / 哈希 或图片 URL" autocomplete="off">
-                <p class="field-hint">留空显示用户名首字母；填写邮箱或哈希时使用 weavatar.com 头像，也可直接填写 http(s) 图片地址</p>
-              </div>
-              <button class="btn btn-primary btn-sm" type="submit">保存头像</button>
-            </form>
+    <div class="stack profile-page">
+      <section class="card profile-hero">
+        <div class="card-body profile-hero-body">
+          <div class="profile-hero-avatar">${avatarMark({ ...user, avatar: account.avatar ?? user.avatar }, 68)}</div>
+          <div class="profile-hero-copy">
+            <div class="profile-hero-name">
+              <h2>${e(user.username || '未登录')}</h2>
+              ${roleTag}
+              ${isRootAdmin ? '<span class="tag">内置管理员</span>' : ''}
+            </div>
+            <p>${e(user.email || '未设置邮箱')} · ${e(sessionLabel)}</p>
+            <div class="tag-row">
+              <span class="tag">${icon('clock', 12)}最近登录 ${user.last_login_at ? e(fmtDateTime(user.last_login_at)) : '—'}</span>
+              <span class="tag">${isRootAdmin ? '账号永久绑定管理员' : `有效期 ${e(expireText)}`}</span>
+              <span class="tag">${isRootAdmin ? '改密 / 改名会轮换全部管理端会话' : '支持自助续期与第三方绑定'}</span>
+            </div>
           </div>
         </div>
-      </div>
-      <div class="card">
-        <div class="card-head"><div><h2>修改密码</h2><p>修改后其他设备需要重新登录</p></div></div>
-        <div class="card-body">
-          <form data-form="password">
-            <div class="field"><label for="pwd-current">当前密码</label><input class="input" id="pwd-current" name="current_password" type="password" ${user.has_password === false ? '' : 'required'} autocomplete="current-password"><p class="field-hint">${user.has_password === false ? '当前账号通过 OAuth 登录，可直接设置密码' : ''}</p></div>
-            <div class="field"><label for="pwd-new">新密码</label><input class="input" id="pwd-new" name="new_password" type="password" autocomplete="new-password" required><p class="field-hint">不能包含空格或其他空白字符</p></div>
-            <div class="field"><label for="pwd-confirm">确认新密码</label><input class="input" id="pwd-confirm" name="confirm" type="password" autocomplete="new-password" required></div>
-            <button class="btn btn-primary" type="submit">保存新密码</button>
-          </form>
-          ${!isRootAdmin && user.email && state.config && state.config.auth && state.config.auth.smtp_verified ? `<div class="auth-links" style="justify-content:flex-start"><a href="#/forgot">忘记当前密码？通过邮箱验证码重置</a></div>` : ''}
-        </div>
-      </div>
-    </div>
-    ${isRootAdmin ? `<div class="card">
-      <div class="card-head"><div><h2>管理员账号安全</h2><p>管理员账号不设有效期；修改密码会立即让全部管理端会话失效</p></div></div>
-      <div class="card-body"><div class="inline-note">管理员账号同时拥有用户界面与管理权限，可通过上方「修改密码」轮换全部管理端登录凭证；如需重置站内普通用户的登录会话，请使用管理界面的用户管理或密钥重置功能。</div></div>
-    </div>` : `<div class="card">
-      <div class="card-head"><div><h2>账号续期</h2><p>续期需重新验证密码，并受续期窗口、冷却与最大有效期限制</p></div></div>
-      <div class="card-body">
-        <dl class="kv">
-          <dt>当前到期时间</dt><dd>${e(expireText)}</dd>
-          <dt>最大可到</dt><dd>${expiry.max_expire_at ? e(fmtDate(expiry.max_expire_at)) : '—'}</dd>
-          <dt>每次续期</dt><dd>${Number(expiry.renew_days || 0)} 天</dd>
-          <dt>续期窗口</dt><dd>到期前 ${Number(expiry.renew_window_days || 0)} 天内</dd>
-          <dt>续期冷却</dt><dd>${Number(expiry.renew_cooldown_hours || 0)} 小时</dd>
-          <dt>最大有效期</dt><dd>${Number(expiry.max_user_valid_days || 0) > 0 ? `${Number(expiry.max_user_valid_days)} 天（自账号创建起）` : '—'}</dd>
-        </dl>
-        <div style="margin-top:14px">${renewHtml}</div>
-      </div>
-    </div>`}
-    <div class="card">
-      <div class="card-head"><div><h2>第三方登录</h2><p>绑定后可使用 OAuth2.0 账号直接登录</p></div></div>
-      <div class="card-body">
-        ${isRootAdmin ? `<div class="inline-note">站点管理员账号不支持绑定第三方登录。</div>` : providers.length ? `<div class="stack">${providers.map((provider) => {
-          const account = bound.find((item) => item.provider_id === provider.id || item.provider_slug === provider.slug);
-          return `<div class="switch-row">
-            <div class="switch-copy"><strong>${e(provider.name)}</strong><span>${account ? `已绑定${account.email ? ` · ${e(account.email)}` : ''}` : '未绑定'}</span></div>
-            ${account
-              ? `<button class="btn btn-sm btn-danger" type="button" data-action="unbind-oauth" data-provider="${account.provider_id}">解绑</button>`
-              : `<button class="btn btn-sm" type="button" data-action="bind-oauth" data-slug="${e(provider.slug)}">绑定</button>`}
-          </div>`;
-        }).join('')}</div>` : `<div class="inline-note">管理员尚未启用 OAuth 服务商。</div>`}
-      </div>
-    </div>
-    <div class="card">
-      <div class="card-head"><div><h2>登录会话与账号重置</h2><p>退出当前设备，或重置登录会话让全部设备重新验证身份</p></div></div>
-      <div class="card-body">
-        <div class="toolbar" style="margin:0">
-          ${isRootAdmin ? `<span class="inline-note">管理员账号可通过修改密码轮换全部管理端会话。</span>` : `<button class="btn btn-danger" type="button" data-action="logout-all">${icon('logout')}退出全部设备</button>`}
-          <button class="btn" type="button" data-action="logout">${icon('logout')}退出当前登录</button>
-        </div>
-        ${isRootAdmin ? '' : '<p class="field-hint" style="margin-top:10px">“退出全部设备”会重置当前账号的登录会话；OAuth 绑定关系和个人文件不受影响，所有设备需要重新登录。</p>'}
+      </section>
+
+      <div class="profile-grid">
+        <section class="card profile-card">
+          <div class="card-head"><div><h2>账号资料</h2><p>${isRootAdmin ? '管理员账号始终绑定内置管理员身份' : '用户名与邮箱由管理员维护'}</p></div><span class="tag">基本资料</span></div>
+          <div class="card-body">
+            <dl class="kv profile-kv">
+              <dt>用户名</dt><dd>${e(user.username || '—')}</dd>
+              <dt>邮箱</dt><dd>${e(user.email || '未设置')}</dd>
+              <dt>角色</dt><dd>${roleTag}</dd>
+              <dt>有效期</dt><dd>${isRootAdmin ? '管理员账号（不适用）' : e(expireText)}</dd>
+              <dt>注册时间</dt><dd>${fmtDateTime(user.created_at)}</dd>
+              <dt>最近登录</dt><dd>${user.last_login_at ? `${fmtDateTime(user.last_login_at)} · ${e(user.last_login_ip || '')}` : '—'}</dd>
+            </dl>
+            <div class="avatar-editor">
+              <div class="avatar-editor-preview">${avatarMark({ ...user, avatar: account.avatar ?? user.avatar }, 64)}</div>
+              <form data-form="avatar" class="avatar-form">
+                <div class="field">
+                  <label for="avatar-value">个人头像</label>
+                  <input class="input" id="avatar-value" name="avatar" value="${e(user.avatar || '')}" placeholder="WeAvatar 邮箱 / 哈希 或图片 URL" autocomplete="off">
+                  <p class="field-hint">留空显示用户名首字母；填写邮箱或哈希时使用 weavatar.com，也可填写 http(s) 图片地址</p>
+                </div>
+                <button class="btn btn-primary btn-sm" type="submit">保存头像</button>
+              </form>
+            </div>
+            ${isRootAdmin ? `
+            <div class="settings-subsection">
+              <h3>管理员账号名</h3>
+              <p class="field-hint">修改后所有会话立即失效，需要用新账号重新登录；管理员身份始终绑定内置账户。</p>
+              <form data-form="admin-username" class="compact-form">
+                <div class="form-grid">
+                  <div class="field"><label for="profile-admin-username">管理员账号</label><input class="input" id="profile-admin-username" name="username" value="${e(user.username || '')}" maxlength="32" required autocomplete="username"></div>
+                  <div class="field"><label for="profile-admin-username-pw">当前密码</label><input class="input" id="profile-admin-username-pw" name="current_password" type="password" autocomplete="current-password" required></div>
+                </div>
+                <button class="btn btn-primary btn-sm" type="submit">更新管理员账号</button>
+              </form>
+            </div>` : `
+            <div class="settings-subsection">
+              <h3>账号续期</h3>
+              <dl class="kv profile-kv">
+                <dt>当前到期时间</dt><dd>${e(expireText)}</dd>
+                <dt>最大可到</dt><dd>${expiry.max_expire_at ? e(fmtDate(expiry.max_expire_at)) : '—'}</dd>
+                <dt>每次续期</dt><dd>${Number(expiry.renew_days || 0)} 天</dd>
+                <dt>续期窗口</dt><dd>到期前 ${Number(expiry.renew_window_days || 0)} 天内</dd>
+                <dt>续期冷却</dt><dd>${Number(expiry.renew_cooldown_hours || 0)} 小时</dd>
+                <dt>最大有效期</dt><dd>${Number(expiry.max_user_valid_days || 0) > 0 ? `${Number(expiry.max_user_valid_days)} 天（自账号创建起）` : '—'}</dd>
+              </dl>
+              <div class="profile-renew-action">${renewHtml}</div>
+            </div>`}
+          </div>
+        </section>
+
+        <section class="card profile-card">
+          <div class="card-head"><div><h2>密码安全</h2><p>修改后其他设备需要重新登录</p></div><span class="tag">登录凭证</span></div>
+          <div class="card-body">
+            <form data-form="password">
+              <div class="field"><label for="pwd-current">当前密码</label><input class="input" id="pwd-current" name="current_password" type="password" ${user.has_password === false ? '' : 'required'} autocomplete="current-password"><p class="field-hint">${user.has_password === false ? '当前账号通过 OAuth 登录，可直接设置密码' : ''}</p></div>
+              <div class="field"><label for="pwd-new">新密码</label><input class="input" id="pwd-new" name="new_password" type="password" autocomplete="new-password" required><p class="field-hint">至少 ${Number((state.config && state.config.auth && state.config.auth.password_min_length) || 8)} 位，不能包含空格或其他空白字符</p></div>
+              <div class="field"><label for="pwd-confirm">确认新密码</label><input class="input" id="pwd-confirm" name="confirm" type="password" autocomplete="new-password" required></div>
+              <button class="btn btn-primary" type="submit">保存新密码</button>
+            </form>
+            ${isRootAdmin ? `<div class="inline-note profile-inline-note">${icon('shield', 14)} 管理员账号同时拥有用户界面与管理权限；修改密码会立即让全部管理端会话失效。</div>` : ''}
+            ${!isRootAdmin && user.email && state.config && state.config.auth && state.config.auth.smtp_verified ? `<div class="auth-links" style="justify-content:flex-start"><a href="#/forgot">忘记当前密码？通过邮箱验证码重置</a></div>` : ''}
+          </div>
+        </section>
+
+        <section class="card profile-card">
+          <div class="card-head"><div><h2>第三方绑定</h2><p>绑定后可使用 OAuth2.0 账号直接登录</p></div><span class="tag">${bound.length} 已绑定</span></div>
+          <div class="card-body">
+            ${isRootAdmin ? `<div class="inline-note">站点管理员账号不支持绑定第三方登录。</div>` : providers.length ? `<div class="binding-list">${providers.map((provider) => {
+              const item = bound.find((entry) => entry.provider_id === provider.id || entry.provider_slug === provider.slug);
+              return `<div class="switch-row">
+                <div class="switch-copy"><strong>${e(provider.name)} ${item ? badge('已绑定', 'success') : badge('未绑定', '')}</strong><span>${item ? `已绑定${item.email ? ` · ${e(item.email)}` : ''}` : '可使用该服务商快捷登录'}</span></div>
+                ${item
+                  ? `<button class="btn btn-sm btn-danger" type="button" data-action="unbind-oauth" data-provider="${item.provider_id}">解绑</button>`
+                  : `<button class="btn btn-sm" type="button" data-action="bind-oauth" data-slug="${e(provider.slug)}">绑定</button>`}
+              </div>`;
+            }).join('')}</div>` : `<div class="inline-note">管理员尚未启用 OAuth 服务商。</div>`}
+          </div>
+        </section>
+
+        <section class="card profile-card">
+          <div class="card-head"><div><h2>登录会话</h2><p>管理当前设备与其他设备的登录状态</p></div><span class="tag">${isRootAdmin ? '管理员会话' : '账号会话'}</span></div>
+          <div class="card-body">
+            <div class="session-summary">
+              <div><span>当前界面</span><strong>${e(sessionLabel)}</strong></div>
+              <div><span>最近登录</span><strong>${user.last_login_at ? e(fmtDateTime(user.last_login_at)) : '—'}</strong></div>
+              <div><span>登录 IP</span><strong class="mono">${e(user.last_login_ip || '—')}</strong></div>
+            </div>
+            <div class="toolbar profile-session-actions">
+              ${isRootAdmin ? `<span class="inline-note">管理员账号可通过修改密码轮换全部管理端会话。</span>` : `<button class="btn btn-danger" type="button" data-action="logout-all">${icon('logout')}退出全部设备</button>`}
+              <button class="btn" type="button" data-action="logout">${icon('logout')}退出当前登录</button>
+            </div>
+            ${isRootAdmin ? '' : '<p class="field-hint">“退出全部设备”会重置当前账号的登录会话；OAuth 绑定关系和个人文件不受影响。</p>'}
+          </div>
+        </section>
       </div>
     </div>`;
 }
@@ -2387,14 +2468,14 @@ function adminOverviewHtml(data) {
               ${overviewStatus('OAuth', auth.oauth_login_enabled ? '已开启' : '未开启', auth.oauth_login_enabled ? 'ok' : '')}
               ${overviewStatus('人机验证', captchaLabel, captcha.ready ? 'ok' : (captcha.enabled ? 'warn' : ''))}
               ${overviewStatus('IP 黑名单', blacklistLabel, blacklistActive > 0 ? 'warn' : '')}
-              ${overviewStatus('日志保留', `${data.log_retention_days || 30} 天`, '')}
+              ${overviewStatus('日志保留', `${data.log_retention_days || 90} 天`, '')}
             </div>
             <div class="limit-strip">
               <span class="limit-chip">登录 <b>${limits.login_count || '-'}</b> 次 / ${limits.login_minute || '-'} 分钟</span>
               <span class="limit-chip">上传 <b>${limits.upload_count || '-'}</b> 次 / ${limits.upload_minute || '-'} 分钟</span>
               <span class="limit-chip">取件 <b>${limits.error_count || '-'}</b> 次 / ${limits.error_minute || '-'} 分钟</span>
             </div>
-            <p class="overview-note">超过限频后${captcha.ready ? '将自动弹出人机验证，验证通过即可继续操作' : '会暂时拒绝请求，可在「认证与站点」配置 Cap 或极验'}。</p>
+            <p class="overview-note">超过限频后${captcha.ready ? '将自动弹出人机验证，验证通过即可继续操作' : '会暂时拒绝请求，可在「登录验证」配置 Cap 或极验'}。</p>
           </div>
         </section>
       </div>
@@ -2406,7 +2487,7 @@ function adminOverviewHtml(data) {
             ${regions.length
               ? `<div class="region-tags">${regions.map((row, index) => `<span class="region-pill ${index === 0 ? 'is-top' : ''}"><span>${e(displayRegion(row.region) || '未知地区')}</span><b>${Number(row.count || 0).toLocaleString('zh-CN')}</b></span>`).join('')}</div>`
               : emptyBlock('近 7 天暂无来源数据', '有访问记录后会自动汇总归属地')}
-            ${!ipv4Ready || !ipv6Ready ? '<p class="overview-note">IP 库未完整内置，请前往「系统与 IP 库」查看状态。</p>' : ''}
+            ${!ipv4Ready || !ipv6Ready ? '<p class="overview-note">地理解析库未完整内置，请前往「地理解析」查看状态。</p>' : ''}
           </div>
         </section>
 
@@ -2426,14 +2507,6 @@ function adminOverviewHtml(data) {
             </div>
           </div>
         </section>
-      </div>
-
-      <div class="card">
-        <div class="card-head"><div><h2>最近活动</h2><p>上传、下载、登录与续期</p></div><button class="btn btn-sm btn-ghost" type="button" data-nav="admin/logs">${icon('arrowRight')}全部日志</button></div>
-        <div class="table-wrap"><table>
-          <thead><tr><th>时间</th><th>类型</th><th>用户</th><th>文件 / 详情</th><th>大小</th><th>IP / 归属地</th><th>状态</th></tr></thead>
-          <tbody>${logRows(data.recent_logs || [])}</tbody>
-        </table></div>
       </div>
     </div>`;
 }
@@ -2530,111 +2603,10 @@ function adminFilesHtml(data) {
     </div>`;
 }
 
-function openLocalShareModal(path, name, size, config) {
-  openModal({
-    title: `生成分享 · ${name}`,
-    body: `<form data-form="local-share-form" data-path="${e(path)}" data-name="${e(name)}">
-      <div class="inline-note" style="margin-bottom:16px">
-        ${icon('drive')} 本地路径：<code>${e(path)}</code>${Number(size) > 0 ? ` · ${fmtBytes(size)}` : ''}
-      </div>
-      ${expiryFields(config, 'local-expire')}
-    </form>`,
-    footer: `<button class="btn" type="button" data-close-modal>取消</button><button class="btn btn-primary" type="button" data-action="submit-local-share">${icon('link')}生成分享</button>`,
-  });
-  bindFooterSubmit('submit-local-share');
-}
-
-function adminLocalFilesHtml(data) {
-  const items = data.items || [];
-  const currentPath = String(data.path || '');
-  const segments = currentPath.split('/').filter(Boolean);
-  let acc = '';
-  const crumbHtml = [
-    `<button type="button" class="crumb-link" data-action="local-open" data-path="">${icon('home')}根目录</button>`,
-    ...segments.map((segment) => {
-      acc = acc ? `${acc}/${segment}` : segment;
-      return `<span class="crumb-sep" aria-hidden="true">/</span><button type="button" class="crumb-link" data-action="local-open" data-path="${e(acc)}">${e(segment)}</button>`;
-    }),
-  ].join('');
-  return `
-    <div class="card">
-      <div class="card-head">
-        <div><h2>data/local 文件</h2><p>生成分享时只记录引用，不会复制或删除原始文件</p></div>
-        <div class="card-head-actions">
-          ${currentPath ? `<button class="btn btn-sm" type="button" data-action="local-open" data-path="${e(data.parent || '')}">${icon('arrowUp')}上级目录</button>` : ''}
-          <button class="btn btn-sm" type="button" data-action="reload">${icon('refresh')}刷新</button>
-        </div>
-      </div>
-      <div class="card-body" style="padding-bottom:0">
-        <nav class="crumbs" aria-label="当前目录">${crumbHtml}</nav>
-        ${data.truncated ? `<div class="inline-note" style="margin-bottom:14px">目录项超过上限，仅显示前 ${items.length} 项。</div>` : ''}
-      </div>
-      <div class="table-wrap"><table>
-        <thead><tr><th>名称</th><th>类型</th><th>大小</th><th>修改时间</th><th></th></tr></thead>
-        <tbody>${items.map((row) => {
-          const isDir = row.type === 'dir';
-          const name = row.name || row.file || '';
-          const path = row.path || name;
-          return `<tr>
-            <td><div class="cell-main file-cell">
-              <span class="file-kind ${isDir ? 'is-dir' : ''}" aria-hidden="true">${icon(isDir ? 'folder' : 'file')}</span>
-              ${isDir ? `<button class="crumb-link" type="button" data-action="local-open" data-path="${e(path)}">${e(name)}</button>` : `<span>${e(name)}</span>`}
-            </div></td>
-            <td>${isDir ? badge('目录', '') : badge('文件', 'accent')}</td>
-            <td>${isDir ? '—' : fmtBytes(row.size)}</td>
-            <td class="cell-sub">${e(row.ctime ? fmtDateTime(row.ctime) : '—')}</td>
-            <td><div class="actions">
-              ${isDir
-                ? `<button class="btn btn-sm" type="button" data-action="local-open" data-path="${e(path)}">${icon('folder')}打开</button>`
-                : `<button class="btn btn-sm btn-primary" type="button" data-action="local-share" data-path="${e(path)}" data-name="${e(name)}" data-size="${Number(row.size || 0)}">${icon('link')}生成分享</button>
-                   <button class="btn btn-sm btn-danger" type="button" data-action="local-delete" data-path="${e(path)}" data-name="${e(name)}" aria-label="删除本地文件 ${e(name)}" title="删除本地文件">${icon('trash')}</button>`}
-            </div></td>
-          </tr>`;
-        }).join('') || `<tr><td colspan="5">${emptyBlock('目录为空', '把文件放进 data/local 后刷新即可在这里生成分享', 'drive')}</td></tr>`}</tbody>
-      </table></div>
-    </div>`;
-}
-
-function adminLogsHtml(data) {
-  const list = listState('admin/logs', {});
-  return `
-    <div class="card">
-      <div class="card-head"><div><h2>访问日志</h2><p>共 ${data.total || 0} 条 · 超过保留期自动清理</p></div></div>
-      <div class="card-body" style="padding-bottom:0">
-        <form class="toolbar" data-filter="admin/logs">
-          <select class="select" name="kind" aria-label="按日志类型筛选">
-            <option value="" ${!list.kind ? 'selected' : ''}>全部类型</option>
-            <option value="upload" ${list.kind === 'upload' ? 'selected' : ''}>上传</option>
-            <option value="download" ${list.kind === 'download' ? 'selected' : ''}>下载</option>
-            <option value="login" ${list.kind === 'login' ? 'selected' : ''}>登录</option>
-            <option value="register" ${list.kind === 'register' ? 'selected' : ''}>注册</option>
-            <option value="renew" ${list.kind === 'renew' ? 'selected' : ''}>续期</option>
-            <option value="password_reset" ${list.kind === 'password_reset' ? 'selected' : ''}>重置密码</option>
-            <option value="file_delete" ${list.kind === 'file_delete' ? 'selected' : ''}>删除文件</option>
-            <option value="file_renew" ${list.kind === 'file_renew' ? 'selected' : ''}>分享续期</option>
-            <option value="ip_blacklist" ${list.kind === 'ip_blacklist' ? 'selected' : ''}>IP 拉黑</option>
-            <option value="admin" ${list.kind === 'admin' ? 'selected' : ''}>管理操作</option>
-          </select>
-          <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="用户 / 文件 / 口令" aria-label="搜索用户、文件或口令">
-          <input class="input" name="ip" value="${e(list.ip || '')}" placeholder="IP" aria-label="按 IP 筛选">
-          <input class="input" name="region" value="${e(list.region || '')}" placeholder="归属地" aria-label="按归属地筛选">
-          <input class="input" type="date" name="date_from" value="${e(list.date_from || '')}" title="开始日期" aria-label="开始日期">
-          <input class="input" type="date" name="date_to" value="${e(list.date_to || '')}" title="结束日期" aria-label="结束日期">
-          <button class="btn" type="submit">${icon('search')}筛选</button>
-        </form>
-      </div>
-      <div class="table-wrap"><table>
-        <thead><tr><th>时间</th><th>类型</th><th>用户</th><th>文件 / 详情</th><th>大小</th><th>IP / 归属地</th><th>状态</th></tr></thead>
-        <tbody>${logRows(data.data || [])}</tbody>
-      </table></div>
-      ${pager(data, 'admin/logs')}
-    </div>`;
-}
-
-function switchRow(name, label, description, checked) {
+function switchRow(name, label, description, checked, attrs = '') {
   return `<div class="switch-row">
     <div class="switch-copy"><strong>${e(label)}</strong><span>${e(description)}</span></div>
-    <label class="switch"><input type="checkbox" name="${name}" aria-label="${e(label)}" ${checked ? 'checked' : ''}><i></i></label>
+    <label class="switch"><input type="checkbox" name="${name}" aria-label="${e(label)}" ${checked ? 'checked' : ''} ${attrs}><i></i></label>
   </div>`;
 }
 
@@ -2666,56 +2638,76 @@ function expireStyleSelect(styles, selected) {
   return available.map((style) => `<option value="${e(style)}" ${style === active ? 'selected' : ''}>${e(labels[style] || style)}</option>`).join('');
 }
 
-function adminSettingsHtml(data) {
-  const values = data.values || {};
-  const bytesToMb = (value) => {
-    const bytes = Number(value || 0);
-    return bytes > 0 ? Math.round((bytes / 1048576) * 10) / 10 : 0;
-  };
+function settingsActions(label = '保存设置') {
+  return `<div class="form-actions"><button class="btn btn-primary" type="submit">${icon('check')}${e(label)}</button></div>`;
+}
+
+function adminSiteHtml(authData, cfg) {
+  const values = (authData && authData.values) || {};
+  const data = cfg || {};
+  const v = (key, fallback = '') => e(data[key] ?? fallback);
   return `
-    <nav class="section-nav" aria-label="设置分区">
-      <button type="button" data-action="scroll-to" data-target="settings-site">站点信息</button>
-      <button type="button" data-action="scroll-to" data-target="settings-access">准入与登录</button>
-      <button type="button" data-action="scroll-to" data-target="settings-storage">上传与存储</button>
-      <button type="button" data-action="scroll-to" data-target="settings-quota">用户与配额</button>
-      <button type="button" data-action="scroll-to" data-target="settings-smtp">SMTP 邮件</button>
-      <button type="button" data-action="scroll-to" data-target="settings-security">限频与防护</button>
-      <button type="button" data-action="scroll-to" data-target="settings-captcha">人机验证</button>
-      <button type="button" data-action="scroll-to" data-target="settings-ip">ip2region</button>
-    </nav>
-    <form data-form="auth-settings" class="stack settings-form">
-      <div class="card settings-section" id="settings-site">
-        <div class="card-head"><div><h2>站点信息</h2><p>显示在登录页、控制台与公开配置中</p></div></div>
+    <div class="stack settings-page">
+      <form data-form="auth-settings" class="card settings-section">
+        <div class="card-head"><div><h2>站点信息</h2><p>显示在登录页、控制台与公开配置中</p></div><span class="tag">基础信息</span></div>
         <div class="card-body">
           <div class="form-grid">
             <div class="field"><label for="setting-name">站点名称</label><input class="input" id="setting-name" name="name" value="${e(values.name || '')}" required></div>
             <div class="field"><label for="setting-site_icon">站点图标 URL</label><input class="input" id="setting-site_icon" name="site_icon" value="${e(values.site_icon || '')}" placeholder="/favicon.ico 或 https://..."></div>
             <div class="field full"><label for="setting-description">站点描述</label><input class="input" id="setting-description" name="description" value="${e(values.description || '')}"></div>
-            <div class="field full"><label for="setting-public_url">站点公开地址</label><input class="input" id="setting-public_url" name="public_url" value="${e(values.public_url || '')}" placeholder="https://files.example.com"><p class="field-hint">用于生成 OAuth 回调地址。反向代理或自定义域名部署时建议填写；留空则按请求 Host 推断</p></div>
-            <div class="field full"><label for="setting-page_explain">分享页说明</label><textarea class="textarea" id="setting-page_explain" name="page_explain">${e(values.page_explain || '')}</textarea></div>
+            <div class="field full"><label for="setting-public_url">站点公开地址</label><input class="input" id="setting-public_url" name="public_url" value="${e(values.public_url || '')}" placeholder="https://files.example.com"><p class="field-hint">用于生成 OAuth 回调地址；反向代理或自定义域名部署时建议填写，留空则按请求 Host 推断</p></div>
+            <div class="field full"><label for="setting-page_explain">分享页说明</label><textarea class="textarea" id="setting-page_explain" name="page_explain" rows="4">${e(values.page_explain || '')}</textarea></div>
           </div>
         </div>
-      </div>
+        ${settingsActions('保存站点信息')}
+      </form>
 
-      <div class="card settings-section" id="settings-access">
-        <div class="card-head"><div><h2>准入与登录方式</h2><p>推荐组合：登录后上传、游客可下载</p></div></div>
+      <form data-form="advanced-settings" class="card settings-section">
+        <div class="card-head"><div><h2>公开页外观</h2><p>背景图与遮罩仅影响公开取件 / 发送页面，控制台保持纸质主题</p></div><span class="tag">公开页</span></div>
         <div class="card-body">
-          ${switchRow('open_upload', '允许游客上传', '关闭后必须登录才能上传（推荐关闭）', Number(values.open_upload) === 1)}
-          ${switchRow('download_require_login', '取件需要登录', '关闭时任何人都可以通过口令下载（推荐关闭）', Number(values.download_require_login) === 1)}
-          ${switchRow('register_enabled', '开放注册（总开关）', '默认关闭，关闭后登录页不显示注册入口；开启前至少配置邮箱注册或 OAuth 注册', Number(values.register_enabled) === 1)}
-          ${switchRow('email_register_verify', '邮箱注册（需要验证码）', '开启后注册页显示邮箱注册表单，必须完成邮箱验证码；需先完成 SMTP 配置并通过测试', Number(values.email_register_verify) === 1)}
-          ${switchRow('oauth_register_enabled', 'OAuth 自动注册', '第三方账号首次登录时自动创建本地用户；需启用至少一个 OAuth 服务商', Number(values.oauth_register_enabled) === 1)}
-          ${switchRow('password_login_enabled', '允许密码登录', '关闭后普通用户只能使用 OAuth 登录（管理员始终可密码登录）', Number(values.password_login_enabled) === 1)}
-          ${switchRow('email_login_enabled', '允许邮箱 + 密码登录', '关闭后仍可用用户名 + 密码登录，只是不能用邮箱作为账号', Number(values.email_login_enabled) === 1)}
-          ${switchRow('email_code_login_enabled', '邮箱验证码登录', '允许用户不输入密码，用邮箱验证码登录；未配置 SMTP 时不能开启', Number(values.email_code_login_enabled) === 1)}
-          ${switchRow('oauth_login_enabled', 'OAuth 登录', '显示已启用服务商的登录入口', Number(values.oauth_login_enabled) === 1)}
-          ${switchRow('oauth_auto_link_email', '按邮箱自动绑定', '第三方邮箱与本地账号一致时自动绑定', Number(values.oauth_auto_link_email) === 1)}
-          <div class="inline-note" style="margin-top:14px">OAuth 回调地址：<code>${e(String(values.public_url || location.origin).replace(/\/$/, '') + (data.oauth_callback_url || '/auth/oauth/callback'))}</code>，请在各 SSO 应用中登记。</div>
+          <div class="form-grid">
+            <div class="field"><label for="advanced-background">公开页背景图 URL</label><input class="input" id="advanced-background" name="background" value="${v('background')}" placeholder="留空使用默认纸质背景"></div>
+            <div class="field"><label for="advanced-opacity">背景遮罩不透明度</label><input class="input" id="advanced-opacity" name="opacity" type="number" min="0.1" max="1" step="0.05" value="${v('opacity', 0.9)}"><p class="field-hint">范围 0.1 - 1.0；有背景图时生效</p></div>
+          </div>
+        </div>
+        ${settingsActions('保存公开页外观')}
+      </form>
+    </div>`;
+}
+
+function adminNoticeHtml(cfg) {
+  const data = cfg || {};
+  const v = (key, fallback = '') => e(data[key] ?? fallback);
+  return `
+    <form data-form="advanced-settings" class="card settings-section">
+      <div class="card-head"><div><h2>站点公告与 SEO</h2><p>公告显示在公开页通知弹窗中；关键词与 robots 影响搜索引擎</p></div><span class="tag">公开内容</span></div>
+      <div class="card-body">
+        <div class="form-grid">
+          <div class="field"><label for="advanced-notify_title">公告标题</label><input class="input" id="advanced-notify_title" name="notify_title" value="${v('notify_title')}"></div>
+          <div class="field"><label for="advanced-keywords">站点关键词</label><input class="input" id="advanced-keywords" name="keywords" value="${v('keywords')}"><p class="field-hint">用于 SEO，逗号分隔</p></div>
+          <div class="field full"><label for="advanced-notify_content">公告内容</label><textarea class="textarea" id="advanced-notify_content" name="notify_content" rows="5">${v('notify_content')}</textarea><p class="field-hint">支持简单 HTML；标题或内容为空时公开页不显示公告</p></div>
+          <div class="field full"><label for="advanced-robots_text">robots.txt</label><textarea class="textarea" id="advanced-robots_text" name="robots_text" rows="4">${v('robots_text')}</textarea><p class="field-hint">访问 /robots.txt 时原样输出</p></div>
         </div>
       </div>
+      ${settingsActions('保存公告与 SEO')}
+    </form>`;
+}
 
-      <div class="card settings-section" id="settings-storage">
-        <div class="card-head"><div><h2>上传与存储</h2><p>全站生效；单用户配额不能突破这里的上限</p></div></div>
+function adminStorageHtml(authData, cfg) {
+  const values = (authData && authData.values) || {};
+  const data = cfg || {};
+  const v = (key, fallback = '') => e(data[key] ?? fallback);
+  const secretPlaceholder = '留空表示保持当前值';
+  const bytesToMb = (value) => {
+    const bytes = Number(value || 0);
+    return bytes > 0 ? Math.round((bytes / 1048576) * 10) / 10 : 0;
+  };
+  const type = String(data.file_storage || 'local');
+  const panel = (key) => (type === key ? '' : ' hidden');
+  return `
+    <div class="stack settings-page">
+      <form data-form="auth-settings" class="card settings-section">
+        <div class="card-head"><div><h2>上传与取件策略</h2><p>全站生效；单用户配额不能突破这里的上限</p></div><span class="tag">上传限制</span></div>
         <div class="card-body">
           <div class="form-grid">
             <div class="field">
@@ -2724,200 +2716,48 @@ function adminSettingsHtml(data) {
                 <option value="secret" ${String(values.code_generate_type || 'secret') !== 'number' ? 'selected' : ''}>数字 + 字母（5 位）</option>
                 <option value="number" ${String(values.code_generate_type || '') === 'number' ? 'selected' : ''}>纯数字（5 位）</option>
               </select>
-              <p class="field-hint">决定新取件码的生成方式与取件页校验；纯数字时取件页仅允许数字并隐藏字母键盘切换，切换后旧格式取件码需切回原类型才能取件</p>
+              <p class="field-hint">决定新取件码生成方式与取件页校验；纯数字时取件页隐藏字母键盘切换，切换后旧格式取件码需切回原类型才能取件</p>
             </div>
             ${numberField('单文件大小上限（MB）', 'upload_size', bytesToMb(values.upload_size), '超过会被拒绝', 'min="1" step="1" data-unit="mb"')}
             ${numberField('站点存储总量上限（MB）', 'storage_limit', bytesToMb(values.storage_limit), '所有用户与游客共享；0 表示不限制', 'min="0" step="1" data-unit="mb"')}
-            ${numberField('单次上传最多分片数', 'max_chunk_count', values.max_chunk_count ?? 1000, '防止用极小分片刷出海量分片文件与记录；0 表示不限制', 'min="0" max="100000"')}
-            ${numberField('单个分片大小上限（MB）', 'max_chunk_size', bytesToMb(values.max_chunk_size), '限制单个分片请求占用的内存与磁盘；0 表示不限制；控制台按 5 MB 分片', 'min="0" step="1" data-unit="mb"')}
-            ${numberField('分片上传最大并发数', 'max_concurrent_chunk_uploads', values.max_concurrent_chunk_uploads ?? 4, '同时处理的活跃分片请求上限，防止并发分片占满内存；0 表示不限制；忙时客户端可稍后继续上传', 'min="0" max="256"')}
-            ${numberField('MCP 请求体上限（MB）', 'mcp_max_body_size', bytesToMb(values.mcp_max_body_size), 'MCP Base64 上传请求体上限；0 表示不额外限制（仍受 upload_size 与 64 MB 硬上限约束）', 'min="0" max="64" step="1" data-unit="mb"')}
             <div class="field full"><label for="setting-allowed_file_types">允许的文件类型</label><input class="input" id="setting-allowed_file_types" name="allowed_file_types" value="${e(listToText(values.allowed_file_types))}" placeholder="* 或 .zip, image/*"><p class="field-hint">逗号分隔，* 表示不限制</p></div>
           </div>
           <label class="field-label">允许的过期方式</label>
           <div class="checks">${expireStyleChecks(values.expire_style)}</div>
           <div class="form-grid">
-            <div class="field">
-              <label for="setting-default_expire_style">默认过期方式</label>
-              <select class="select" id="setting-default_expire_style" name="default_expire_style">${expireStyleSelect(values.expire_style, values.default_expire_style)}</select>
-              <p class="field-hint">创建分享时默认选中，必须属于已启用方式；若保存时取消当前默认方式会自动切换为第一个启用项</p>
-            </div>
-            ${numberField('默认有效期数值', 'default_expire_value', values.default_expire_value ?? 1, '创建分享时默认填入的数值；仍受最长保存时间与次数上限约束，范围 1-100', 'min="1" max="100"')}
+            <div class="field"><label for="setting-default_expire_style">默认过期方式</label><select class="select" id="setting-default_expire_style" name="default_expire_style">${expireStyleSelect(values.expire_style, values.default_expire_style)}</select><p class="field-hint">必须属于已启用方式；取消当前默认时会自动切换为第一个启用项</p></div>
+            ${numberField('默认有效期数值', 'default_expire_value', values.default_expire_value ?? 1, '创建分享时默认填入的数值，范围 1-100', 'min="1" max="100"')}
             ${numberField('分享最长保存时间（天）', 'max_save_seconds', Math.round(Number(values.max_save_seconds || 604800) / 86400), '到期后自动清理，最长 30 天，不允许永久', 'min="1" max="30" step="1" data-unit="days"')}
             ${numberField('次数式分享取件上限（次）', 'max_expire_count', values.max_expire_count ?? 100, '硬上限 100 次，禁止超大次数变相无限下载', 'min="1" max="100"')}
-            ${numberField('限时分享默认下载次数（次）', 'default_download_limit', values.default_download_limit ?? 20, '按天/小时/分钟分享时默认允许的最大取件次数，范围 1-100', 'min="1" max="100"')}
-            ${numberField('文件续期默认天数', 'file_renew_days', values.file_renew_days ?? 7, '用户续期自己名下的分享时默认填入的天数，仍受最大持有期限限制', 'min="1" max="365"')}
-            ${numberField('未完成上传保留（小时）', 'chunk_expire_hours', values.chunk_expire_hours ?? 24, '预签名上传与未完成分片上传会话的清理时间，范围 1-168 小时', 'min="1" max="168"')}
+            ${numberField('限时分享默认下载次数（次）', 'default_download_limit', values.default_download_limit ?? 20, '按天 / 小时 / 分钟分享时默认允许的最大取件次数', 'min="1" max="100"')}
+            ${numberField('文件续期默认天数', 'file_renew_days', values.file_renew_days ?? 7, '用户续期自己分享时默认填入的天数', 'min="1" max="365"')}
+            ${numberField('未完成上传保留（小时）', 'chunk_expire_hours', values.chunk_expire_hours ?? 24, '预签名上传与未完成分片上传会话的清理时间', 'min="1" max="168"')}
+            ${numberField('单次上传最多分片数', 'max_chunk_count', values.max_chunk_count ?? 1000, '0 表示不限制；防止极小分片刷记录', 'min="0" max="100000"')}
+            ${numberField('单个分片大小上限（MB）', 'max_chunk_size', bytesToMb(values.max_chunk_size), '0 表示不限制；控制台按 5 MB 分片', 'min="0" step="1" data-unit="mb"')}
+            ${numberField('分片上传最大并发数', 'max_concurrent_chunk_uploads', values.max_concurrent_chunk_uploads ?? 4, '0 表示不限制；忙时客户端可稍后继续', 'min="0" max="256"')}
+            ${numberField('MCP 请求体上限（MB）', 'mcp_max_body_size', bytesToMb(values.mcp_max_body_size), 'Base64 上传请求体上限；0 表示不额外限制', 'min="0" max="64" step="1" data-unit="mb"')}
           </div>
           ${switchRow('enable_chunk', '启用切片上传', '大文件分片上传；需要存储后端支持', Number(values.enable_chunk) === 1)}
         </div>
-      </div>
+        ${settingsActions('保存上传与取件策略')}
+      </form>
 
-      <div class="card settings-section" id="settings-quota">
-        <div class="card-head"><div><h2>用户与配额默认值</h2><p>这里是全局默认值，单个用户可在「用户管理 → 编辑」中覆盖；0 表示不限制</p></div></div>
-        <div class="card-body">
-          <div class="form-grid">
-            ${numberField('新用户默认有效期（天）', 'default_user_valid_days', values.default_user_valid_days ?? 30, '必须为 1-365 天，不再允许永久账号', 'min="1" max="365"')}
-            ${numberField('用户最大有效期（天）', 'max_user_valid_days', values.max_user_valid_days ?? 365, '按账号创建时间计算绝对上限，续期与管理员编辑都不能突破', 'min="1" max="365"')}
-            ${numberField('每次续期天数', 'renew_days', values.renew_days ?? 30, '', 'min="1" max="365"')}
-            ${numberField('续期窗口（天）', 'renew_window_days', values.renew_window_days ?? 7, '仅允许在到期前指定天数内自助续期', 'min="1" max="60"')}
-            ${numberField('续期冷却（小时）', 'renew_cooldown_hours', values.renew_cooldown_hours ?? 24, '两次自助续期至少间隔；0 表示不限制', 'min="0" max="720"')}
-            ${numberField('用户登录有效期（天）', 'user_session_expire_days', values.user_session_expire_days ?? 3, 'Cookie 绝对过期，不随访问自动续期；1-30 天', 'min="1" max="30"')}
-            ${numberField('管理员登录有效期（天）', 'admin_session_expire', Math.round(Number(values.admin_session_expire || 86400) / 86400), '1-7 天，绝对过期不自动续期', 'min="1" max="7" step="1" data-unit="days"')}
-            ${numberField('密码最小长度', 'password_min_length', values.password_min_length ?? 8, '', 'min="6" max="64"')}
-            ${numberField('日志保留天数', 'log_retention_days', values.log_retention_days ?? 30, '上传/下载/登录记录保留时间', 'min="1" max="365"')}
-            ${numberField('默认每日上传流量（MB）', 'default_daily_upload_bytes', bytesToMb(values.default_daily_upload_bytes), '0 表示不限', 'min="0" step="0.1" data-unit="mb"')}
-            ${numberField('默认每日下载流量（MB）', 'default_daily_download_bytes', bytesToMb(values.default_daily_download_bytes), '0 表示不限', 'min="0" step="0.1" data-unit="mb"')}
-            ${numberField('默认每日上传次数', 'default_daily_upload_count', values.default_daily_upload_count ?? 0, '0 表示不限', 'min="0"')}
-            ${numberField('默认每日下载次数', 'default_daily_download_count', values.default_daily_download_count ?? 0, '0 表示不限', 'min="0"')}
-            ${numberField('默认累计下载流量（MB）', 'default_download_bytes_limit', bytesToMb(values.default_download_bytes_limit), '终身累计；0 表示不限', 'min="0" step="0.1" data-unit="mb"')}
-            ${numberField('默认用户存储空间（MB）', 'default_storage_bytes_limit', bytesToMb(values.default_storage_bytes_limit), '按当前持有文件计算；0 表示不限', 'min="0" step="0.1" data-unit="mb"')}
-          </div>
-          ${switchRow('self_renew_enabled', '允许用户自助续期', '关闭后只能由管理员续期', Number(values.self_renew_enabled) === 1)}
-        </div>
-      </div>
-
-      <div class="card settings-section" id="settings-smtp">
-        <div class="card-head"><div><h2>SMTP 邮件</h2><p>用于注册验证码、验证码登录与密码重置；修改配置后必须重新测试</p></div>${data.smtp_verified ? badge('已配置 · 测试成功', 'success') : (data.smtp_configured ? badge('已配置 · 未测试', 'warning') : badge('未配置', 'warning'))}</div>
-        <div class="card-body">
-          ${data.smtp_configured && !data.smtp_verified ? `<div class="alert alert-info" style="margin-bottom:14px">SMTP 已填写但尚未测试成功。未通过测试前不能开启邮箱验证码登录或邮箱注册；修改任意 SMTP 字段后也需要重新测试。</div>` : ''}
-          ${switchRow('smtp_enabled', '启用 SMTP', '关闭后无法发送任何验证码邮件', Number(values.smtp_enabled) === 1)}
-          <div class="form-grid" style="margin-top:14px">
-            <div class="field"><label for="setting-smtp_host">SMTP 主机</label><input class="input" id="setting-smtp_host" name="smtp_host" value="${e(values.smtp_host || '')}" placeholder="smtp.example.com"></div>
-            ${numberField('端口', 'smtp_port', values.smtp_port ?? 587, 'SSL 常用 465，STARTTLS 常用 587', 'min="1" max="65535"')}
-            <div class="field"><label for="setting-smtp_username">用户名</label><input class="input" id="setting-smtp_username" name="smtp_username" value="${e(values.smtp_username || '')}" autocomplete="off"></div>
-            <div class="field"><label for="setting-smtp_password">密码 / 授权码</label><input class="input" id="setting-smtp_password" name="smtp_password" type="password" value="${values.smtp_password === '••••••••' ? '' : e(values.smtp_password || '')}" placeholder="${values.smtp_password === '••••••••' ? '留空表示不修改' : ''}" autocomplete="new-password"></div>
-            <div class="field"><label for="setting-smtp_from">发件地址</label><input class="input" id="setting-smtp_from" name="smtp_from" value="${e(values.smtp_from || '')}" placeholder="noreply@example.com"></div>
-            <div class="field"><label for="setting-smtp_from_name">发件人名称</label><input class="input" id="setting-smtp_from_name" name="smtp_from_name" value="${e(values.smtp_from_name || '')}"></div>
-            ${numberField('验证码有效期（秒）', 'email_code_ttl_seconds', values.email_code_ttl_seconds ?? 600, '', 'min="60" max="3600"')}
-            ${numberField('发送冷却（秒）', 'email_code_cooldown_seconds', values.email_code_cooldown_seconds ?? 60, '', 'min="0" max="3600"')}
-            ${numberField('每邮箱每日上限', 'email_code_daily_limit', values.email_code_daily_limit ?? 10, '', 'min="1" max="1000"')}
-          </div>
-          ${switchRow('smtp_use_tls', 'STARTTLS', '通常用于 587 端口', Number(values.smtp_use_tls) === 1)}
-          ${switchRow('smtp_use_ssl', 'SSL 直连', '通常用于 465 端口；与 STARTTLS 二选一', Number(values.smtp_use_ssl) === 1)}
-          <div class="toolbar" style="margin-top:14px">
-            <input class="input" id="smtp-test-email" type="email" placeholder="测试收件邮箱" aria-label="测试收件邮箱">
-            <button class="btn" type="button" data-action="smtp-test">发送测试邮件</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="card settings-section" id="settings-security">
-        <div class="card-head"><div><h2>频率限制与 IP 防护</h2><p>先限流；超过次数后若已启用人机验证则先验证，否则暂时拒绝；重复失败达到阈值后再自动临时拉黑对应 IP</p></div></div>
-        <div class="card-body">
-          <label class="field-label" style="margin-top:0">请求频率限制</label>
-          <div class="form-grid" style="margin-top:8px">
-            ${numberField('取件 / 元数据最多次数', 'error_count', values.error_count ?? 10, '窗口内单个 IP 允许的取件与元数据请求次数，1-1000；超过后触发人机验证', 'min="1" max="1000"')}
-            ${numberField('取件 / 元数据窗口（分钟）', 'error_minute', values.error_minute ?? 1, '超过窗口后计数重新开始，1-1440 分钟', 'min="1" max="1440"')}
-            ${numberField('登录最多次数', 'login_count', values.login_count ?? 5, '窗口内单个 IP 允许的登录尝试次数，1-1000；超过后触发人机验证', 'min="1" max="1000"')}
-            ${numberField('登录窗口（分钟）', 'login_minute', values.login_minute ?? 15, '超过窗口后登录计数重新开始，1-1440 分钟', 'min="1" max="1440"')}
-            ${numberField('注册最多次数', 'register_count', values.register_count ?? 5, '窗口内单个 IP 允许的注册尝试次数，1-1000；超过后触发人机验证', 'min="1" max="1000"')}
-            ${numberField('注册窗口（分钟）', 'register_minute', values.register_minute ?? 60, '超过窗口后注册计数重新开始，1-1440 分钟', 'min="1" max="1440"')}
-            ${numberField('上传最多次数', 'upload_count', values.upload_count ?? 10, '窗口内单个 IP 允许的上传次数，1-1000；超过后触发人机验证', 'min="1" max="1000"')}
-            ${numberField('上传窗口（分钟）', 'upload_minute', values.upload_minute ?? 1, '超过窗口后上传计数重新开始，1-1440 分钟', 'min="1" max="1440"')}
-          </div>
-          <label class="field-label" style="margin-top:8px">自动 IP 黑名单</label>
-          ${switchRow('ip_blacklist_enabled', '启用自动拉黑', '关闭后只保留管理员手动维护的黑名单', Number(values.ip_blacklist_enabled) === 1)}
-          <div class="form-grid" style="margin-top:14px">
-            ${numberField('失败次数阈值（次）', 'ip_blacklist_threshold', values.ip_blacklist_threshold ?? 10, '窗口内累计失败达到该次数即自动拉黑，3-100 次', 'min="3" max="100"')}
-            ${numberField('统计窗口（分钟）', 'ip_blacklist_window_minutes', values.ip_blacklist_window_minutes ?? 10, '超过窗口后失败计数重新开始，1-1440 分钟', 'min="1" max="1440"')}
-            ${numberField('自动封禁时长（分钟）', 'ip_blacklist_duration_minutes', values.ip_blacklist_duration_minutes ?? 60, '自动拉黑到期后自动放行，1-10080 分钟', 'min="1" max="10080"')}
-          </div>
-        </div>
-      </div>
-
-      <div class="card settings-section" id="settings-captcha">
-        <div class="card-head"><div><h2>人机验证</h2><p>请求超过频率限制时按需弹出，支持自托管 Cap 与极验 GeeTest v4</p></div>${data.captcha_ready ? badge('已启用且就绪', 'success') : (Number(values.captcha_enabled) === 1 ? badge('已开启 · 待完善', 'warning') : badge('未启用', ''))}</div>
-        <div class="card-body">
-          ${switchRow('captcha_enabled', '启用限频人机验证', '超过次数后先要求完成一次验证；验证成功会重置当前触发的频控计数，不会放开其他限制', Number(values.captcha_enabled) === 1)}
-          <div class="form-grid" style="margin-top:14px">
-            <div class="field">
-              <label for="setting-captcha_provider">验证方式</label>
-              <select class="select" id="setting-captcha_provider" name="captcha_provider">
-                <option value="cap" ${String(values.captcha_provider || 'cap') !== 'geetest' ? 'selected' : ''}>Cap（开源自托管）</option>
-                <option value="geetest" ${String(values.captcha_provider || '') === 'geetest' ? 'selected' : ''}>极验 GeeTest v4</option>
-              </select>
-              <p class="field-hint">仅需配置所选方式的参数；未启用或未填完整时，超过次数会直接暂时拒绝请求</p>
-            </div>
-          </div>
-          <div class="settings-subsection captcha-provider-panel" data-captcha-panel="cap" ${String(values.captcha_provider || 'cap') === 'cap' ? '' : 'hidden'}>
-            <h3>Cap 自托管参数</h3>
-            <div class="form-grid">
-              <div class="field full"><label for="setting-cap_api_endpoint">Cap API 端点</label><input class="input" id="setting-cap_api_endpoint" name="cap_api_endpoint" value="${e(values.cap_api_endpoint || '')}" placeholder="https://cap.example.com/&lt;站点 Key&gt;/"><p class="field-hint">需包含站点 Key 并以 / 结尾，例如 capd 的 https://cap.example.com/abc123def0/；浏览器会直接请求该地址</p></div>
-              <div class="field"><label for="setting-cap_secret">Secret Key</label><input class="input" id="setting-cap_secret" name="cap_secret" type="password" value="${values.cap_secret === '••••••••' ? '' : e(values.cap_secret || '')}" placeholder="${values.cap_secret === '••••••••' ? '已配置，留空保持当前值' : 'sk-...'}" autocomplete="new-password"><p class="field-hint">站点密钥，只在服务端用于 /siteverify 校验</p></div>
-              <div class="field"><label for="setting-cap_widget_script">Widget 脚本地址</label><input class="input" id="setting-cap_widget_script" name="cap_widget_script" value="${e(values.cap_widget_script || '')}" placeholder="https://cdn.jsdelivr.net/npm/cap-widget@0.1.69"><p class="field-hint">默认 jsDelivr；国内访问较慢时填写自托管地址，如 https://cap.example.com/assets/widget.js</p></div>
-              <div class="field"><label for="setting-cap_wasm_url">WASM 求解器地址（可选）</label><input class="input" id="setting-cap_wasm_url" name="cap_wasm_url" value="${e(values.cap_wasm_url || '')}" placeholder="留空使用 jsDelivr"></div>
-              <div class="field"><label for="setting-cap_hashwx_url">HashWX 求解器地址（可选）</label><input class="input" id="setting-cap_hashwx_url" name="cap_hashwx_url" value="${e(values.cap_hashwx_url || '')}" placeholder="留空使用 jsDelivr"></div>
-            </div>
-          </div>
-          <div class="settings-subsection captcha-provider-panel" data-captcha-panel="geetest" ${String(values.captcha_provider || '') === 'geetest' ? '' : 'hidden'}>
-            <h3>极验 GeeTest v4 参数</h3>
-            <div class="form-grid">
-              <div class="field"><label for="setting-geetest_captcha_id">Captcha ID</label><input class="input" id="setting-geetest_captcha_id" name="geetest_captcha_id" value="${e(values.geetest_captcha_id || '')}" placeholder="极验后台的 Captcha ID"></div>
-              <div class="field"><label for="setting-geetest_captcha_key">Captcha Key</label><input class="input" id="setting-geetest_captcha_key" name="geetest_captcha_key" type="password" value="${values.geetest_captcha_key === '••••••••' ? '' : e(values.geetest_captcha_key || '')}" placeholder="${values.geetest_captcha_key === '••••••••' ? '已配置，留空保持当前值' : '极验后台的 Captcha Key'}" autocomplete="new-password"></div>
-            </div>
-            <p class="field-hint">服务端会使用密钥签名后请求极验 v4 校验接口；Captcha Key 不会下发到浏览器。</p>
-          </div>
-        </div>
-      </div>
-
-      <div class="card settings-section" id="settings-ip">
-        <div class="card-head"><div><h2>ip2region</h2><p>内置 IPv4 / IPv6 归属地库，用于上传下载溯源</p></div>${data.values.ip2region_enabled ? badge('已启用', 'success') : badge('已关闭', '')}</div>
-        <div class="card-body">
-          ${switchRow('ip2region_enabled', '记录 IP 归属地', '关闭后日志只记录 IP，不再展示归属地标签', Number(values.ip2region_enabled) === 1)}
-          <div class="inline-note" style="margin-top:14px">IPv4 与 IPv6 XDB 文件随每次构建自动下载并内置进镜像/二进制，无需在运行时联网下载；私有地址与保留地址会自动显示为「本地网络」或「保留地址」。</div>
-        </div>
-      </div>
-
-      <div class="settings-actions">
-        <span class="settings-actions-hint">保存后立即应用到登录页、控制台与新请求</span>
-        <button class="btn btn-primary" type="submit">${icon('check')}保存设置</button>
-      </div>
-    </form>`;
-}
-
-function adminAdvancedHtml(cfg) {
-  const values = cfg || {};
-  const v = (key, fallback = '') => e(values[key] ?? fallback);
-  const secretPlaceholder = '留空表示保持当前值';
-  return `
-    <nav class="section-nav" aria-label="高级设置分区">
-      <button type="button" data-action="scroll-to" data-target="advanced-notify">公告与外观</button>
-      <button type="button" data-action="scroll-to" data-target="advanced-storage">存储后端</button>
-      <button type="button" data-action="scroll-to" data-target="advanced-mcp">MCP 接入</button>
-    </nav>
-    <form data-form="advanced-settings" class="stack settings-form">
-      <div class="card settings-section" id="advanced-notify">
-        <div class="card-head"><div><h2>公告与公开页外观</h2><p>影响主站公告、SEO 与公开页控制台入口</p></div></div>
-        <div class="card-body">
-          <div class="form-grid">
-            <div class="field"><label for="advanced-notify_title">公告标题</label><input class="input" id="advanced-notify_title" name="notify_title" value="${v('notify_title')}"></div>
-            <div class="field"><label for="advanced-keywords">站点关键词</label><input class="input" id="advanced-keywords" name="keywords" value="${v('keywords')}"><p class="field-hint">用于 SEO，逗号分隔</p></div>
-            <div class="field full"><label for="advanced-notify_content">公告内容</label><textarea class="textarea" id="advanced-notify_content" name="notify_content" rows="4">${v('notify_content')}</textarea><p class="field-hint">显示在公开页的通知弹窗中，支持简单 HTML</p></div>
-            <div class="field"><label for="advanced-background">公开页背景图 URL</label><input class="input" id="advanced-background" name="background" value="${v('background')}" placeholder="留空使用默认背景"></div>
-            <div class="field"><label for="advanced-opacity">背景遮罩不透明度</label><input class="input" id="advanced-opacity" name="opacity" type="number" min="0.1" max="1" step="0.05" value="${v('opacity', 0.9)}"></div>
-            <div class="field full"><label for="advanced-robots_text">robots.txt</label><textarea class="textarea" id="advanced-robots_text" name="robots_text" rows="3">${v('robots_text')}</textarea></div>
-          </div>
-        </div>
-      </div>
-
-      <div class="card settings-section" id="advanced-storage">
-        <div class="card-head"><div><h2>存储后端</h2><p>修改存储后端不会自动迁移已有文件，请先在测试环境验证；留空密钥字段表示保持当前值</p></div></div>
+      <form data-form="advanced-settings" class="card settings-section">
+        <div class="card-head"><div><h2>存储后端</h2><p>切换存储后端不会自动迁移已有文件；请先在测试环境验证</p></div><span class="tag mono">${e(type)}</span></div>
         <div class="card-body">
           <div class="form-grid">
             <div class="field"><label for="advanced-file_storage">存储类型</label>
-              <select class="select" id="advanced-file_storage" name="file_storage">
-                <option value="local" ${values.file_storage === 'local' || !values.file_storage ? 'selected' : ''}>本地磁盘（local）</option>
-                <option value="s3" ${values.file_storage === 's3' ? 'selected' : ''}>S3 / 兼容对象存储（s3）</option>
-                <option value="webdav" ${values.file_storage === 'webdav' ? 'selected' : ''}>WebDAV</option>
-                <option value="onedrive" ${values.file_storage === 'onedrive' ? 'selected' : ''}>OneDrive</option>
-                <option value="opendal" ${values.file_storage === 'opendal' ? 'selected' : ''}>OpenDAL（opendal）</option>
+              <select class="select" id="advanced-file_storage" name="file_storage" data-storage-type>
+                <option value="local" ${type === 'local' ? 'selected' : ''}>本地磁盘（local）</option>
+                <option value="s3" ${type === 's3' ? 'selected' : ''}>S3 / 兼容对象存储（s3）</option>
+                <option value="webdav" ${type === 'webdav' ? 'selected' : ''}>WebDAV</option>
+                <option value="onedrive" ${type === 'onedrive' ? 'selected' : ''}>OneDrive</option>
+                <option value="opendal" ${type === 'opendal' ? 'selected' : ''}>OpenDAL（opendal）</option>
               </select>
             </div>
-            <div class="field"><label for="advanced-storage_path">本地存储子目录</label><input class="input" id="advanced-storage_path" name="storage_path" value="${v('storage_path')}" placeholder="留空使用默认目录"></div>
+            <div class="field"><label for="advanced-storage_path">本地存储子目录</label><input class="input" id="advanced-storage_path" name="storage_path" value="${v('storage_path')}" placeholder="留空使用默认目录"><p class="field-hint">仅本地磁盘存储使用；文件写入 data/share 目录</p></div>
           </div>
-
-          <div class="settings-subsection">
+          <div class="settings-subsection" data-storage-panel="s3"${panel('s3')}>
             <h3>S3 / 兼容对象存储</h3>
             <div class="form-grid">
               <div class="field"><label for="advanced-s3_access_key_id">Access Key ID</label><input class="input" id="advanced-s3_access_key_id" name="s3_access_key_id" value="${v('s3_access_key_id')}" autocomplete="off"></div>
@@ -2925,26 +2765,14 @@ function adminAdvancedHtml(cfg) {
               <div class="field"><label for="advanced-s3_bucket_name">存储桶名称</label><input class="input" id="advanced-s3_bucket_name" name="s3_bucket_name" value="${v('s3_bucket_name')}"></div>
               <div class="field"><label for="advanced-s3_endpoint_url">Endpoint URL</label><input class="input" id="advanced-s3_endpoint_url" name="s3_endpoint_url" value="${v('s3_endpoint_url')}" placeholder="https://s3.amazonaws.com"></div>
               <div class="field"><label for="advanced-s3_region_name">区域</label><input class="input" id="advanced-s3_region_name" name="s3_region_name" value="${v('s3_region_name', 'auto')}"></div>
-              <div class="field"><label for="advanced-s3_signature_version">签名版本</label>
-                <select class="select" id="advanced-s3_signature_version" name="s3_signature_version">
-                  <option value="s3v2" ${values.s3_signature_version === 's3v2' ? 'selected' : ''}>S3v2</option>
-                  <option value="s3v4" ${values.s3_signature_version === 's3v4' ? 'selected' : ''}>S3v4</option>
-                </select>
-              </div>
+              <div class="field"><label for="advanced-s3_signature_version">签名版本</label><select class="select" id="advanced-s3_signature_version" name="s3_signature_version"><option value="s3v2" ${data.s3_signature_version === 's3v2' ? 'selected' : ''}>S3v2</option><option value="s3v4" ${data.s3_signature_version === 's3v4' ? 'selected' : ''}>S3v4</option></select></div>
               <div class="field"><label for="advanced-s3_hostname">自定义域名</label><input class="input" id="advanced-s3_hostname" name="s3_hostname" value="${v('s3_hostname')}" placeholder="可选"></div>
-              <div class="field"><label for="advanced-s3_addressing_style">地址风格</label>
-                <select class="select" id="advanced-s3_addressing_style" name="s3_addressing_style">
-                  <option value="auto" ${!values.s3_addressing_style || values.s3_addressing_style === 'auto' ? 'selected' : ''}>自动</option>
-                  <option value="path" ${values.s3_addressing_style === 'path' ? 'selected' : ''}>Path-style</option>
-                  <option value="virtual" ${values.s3_addressing_style === 'virtual' ? 'selected' : ''}>Virtual-host</option>
-                </select>
-              </div>
+              <div class="field"><label for="advanced-s3_addressing_style">地址风格</label><select class="select" id="advanced-s3_addressing_style" name="s3_addressing_style"><option value="auto" ${!data.s3_addressing_style || data.s3_addressing_style === 'auto' ? 'selected' : ''}>自动</option><option value="path" ${data.s3_addressing_style === 'path' ? 'selected' : ''}>Path-style</option><option value="virtual" ${data.s3_addressing_style === 'virtual' ? 'selected' : ''}>Virtual-host</option></select></div>
               <div class="field full"><label for="advanced-aws_session_token">Session Token</label><input class="input" id="advanced-aws_session_token" name="aws_session_token" type="password" value="" placeholder="${secretPlaceholder}" autocomplete="new-password"></div>
             </div>
-            ${switchRow('s3_proxy', '通过服务端代理访问 S3', '开启后下载走本站代理，适合对象存储需要隐藏或兼容性受限的场景', Number(values.s3_proxy) === 1)}
+            ${switchRow('s3_proxy', '通过服务端代理访问 S3', '适合对象存储需要隐藏或兼容性受限的场景', Number(data.s3_proxy) === 1)}
           </div>
-
-          <div class="settings-subsection">
+          <div class="settings-subsection" data-storage-panel="webdav"${panel('webdav')}>
             <h3>WebDAV</h3>
             <div class="form-grid">
               <div class="field full"><label for="advanced-webdav_url">WebDAV 地址</label><input class="input" id="advanced-webdav_url" name="webdav_url" value="${v('webdav_url')}" placeholder="https://dav.example.com"></div>
@@ -2952,10 +2780,9 @@ function adminAdvancedHtml(cfg) {
               <div class="field"><label for="advanced-webdav_username">用户名</label><input class="input" id="advanced-webdav_username" name="webdav_username" value="${v('webdav_username')}" autocomplete="off"></div>
               <div class="field"><label for="advanced-webdav_password">密码</label><input class="input" id="advanced-webdav_password" name="webdav_password" type="password" value="" placeholder="${secretPlaceholder}" autocomplete="new-password"></div>
             </div>
-            ${switchRow('webdav_proxy', '通过服务端代理访问 WebDAV', '', Number(values.webdav_proxy) === 1)}
+            ${switchRow('webdav_proxy', '通过服务端代理访问 WebDAV', '', Number(data.webdav_proxy) === 1)}
           </div>
-
-          <div class="settings-subsection">
+          <div class="settings-subsection" data-storage-panel="onedrive"${panel('onedrive')}>
             <h3>OneDrive</h3>
             <div class="form-grid">
               <div class="field"><label for="advanced-onedrive_domain">租户域名</label><input class="input" id="advanced-onedrive_domain" name="onedrive_domain" value="${v('onedrive_domain')}" placeholder="common 或租户域名"></div>
@@ -2964,40 +2791,246 @@ function adminAdvancedHtml(cfg) {
               <div class="field"><label for="advanced-onedrive_password">密码 / 密钥</label><input class="input" id="advanced-onedrive_password" name="onedrive_password" type="password" value="" placeholder="${secretPlaceholder}" autocomplete="new-password"></div>
               <div class="field"><label for="advanced-onedrive_root_path">根路径</label><input class="input" id="advanced-onedrive_root_path" name="onedrive_root_path" value="${v('onedrive_root_path', 'filebox_storage')}"></div>
             </div>
-            ${switchRow('onedrive_proxy', '通过服务端代理访问 OneDrive', '', Number(values.onedrive_proxy) === 1)}
+            ${switchRow('onedrive_proxy', '通过服务端代理访问 OneDrive', '', Number(data.onedrive_proxy) === 1)}
           </div>
-
-          <div class="settings-subsection">
+          <div class="settings-subsection" data-storage-panel="opendal"${panel('opendal')}>
             <h3>OpenDAL</h3>
             <div class="form-grid">
               <div class="field"><label for="advanced-opendal_scheme">OpenDAL Scheme</label><input class="input" id="advanced-opendal_scheme" name="opendal_scheme" value="${v('opendal_scheme', 's3')}" placeholder="s3、gcs、azblob、oss..."></div>
             </div>
             <p class="field-hint">OpenDAL 各后端的详细连接参数（opendal_&lt;scheme&gt;_*）请通过环境变量或配置文件配置。</p>
           </div>
+          <div class="inline-note" style="margin-top:16px">${icon('drive', 14)} 已有上传对象不会随存储后端切换而迁移；本地磁盘存储仍会把文件写入 data/share 目录。</div>
         </div>
-      </div>
+        ${settingsActions('保存存储后端')}
+      </form>
 
-      <div class="card settings-section" id="advanced-mcp">
-        <div class="card-head"><div><h2>MCP 接入</h2><p>允许 AI 客户端通过 Streamable HTTP 调用分享能力</p></div></div>
+      <form data-form="advanced-settings" class="card settings-section">
+        <div class="card-head"><div><h2>MCP 接入</h2><p>允许 AI 客户端通过 Streamable HTTP 调用分享能力</p></div><span class="tag">接口</span></div>
         <div class="card-body">
-          ${switchRow('mcp_require_token', 'MCP 上传需要管理员 Token', '关闭后游客上传开启时允许免 Token 调用；关闭游客上传时仍强制验证 Token', Number(values.mcp_require_token) === 1)}
-          <div class="form-grid" style="margin-top:14px">
-            <div class="field full"><label for="advanced-mcp_endpoint">MCP 接口地址</label>
-              <div class="input-row">
-                <input class="input" id="advanced-mcp_endpoint" value="${e(location.origin + '/mcp')}" readonly>
-                <button class="btn" type="button" data-action="copy" data-value="${e(location.origin + '/mcp')}">${icon('copy')}复制</button>
-              </div>
-              <p class="field-hint">传输协议：Streamable HTTP；提供 share_text 与 share_file 工具。请求体大小上限请在「认证与站点 → 上传与存储」中调整。</p>
+          ${switchRow('mcp_require_token', 'MCP 上传需要管理员 Token', '关闭后游客上传开启时允许免 Token 调用；关闭游客上传时仍强制验证 Token', Number(data.mcp_require_token) === 1)}
+          <div class="field" style="margin-top:16px"><label for="advanced-mcp_endpoint">MCP 接口地址</label>
+            <div class="input-row">
+              <input class="input" id="advanced-mcp_endpoint" value="${e(location.origin + '/mcp')}" readonly>
+              <button class="btn" type="button" data-action="copy" data-value="${e(location.origin + '/mcp')}">${icon('copy')}复制</button>
             </div>
+            <p class="field-hint">传输协议：Streamable HTTP；提供 share_text 与 share_file 工具。请求体上限请在「上传与取件策略」中调整。</p>
           </div>
         </div>
-      </div>
+        ${settingsActions('保存 MCP 设置')}
+      </form>
+    </div>`;
+}
 
+function adminAuthHtml(data) {
+  const values = (data && data.values) || {};
+  const bytesToMb = (value) => {
+    const bytes = Number(value || 0);
+    return bytes > 0 ? Math.round((bytes / 1048576) * 10) / 10 : 0;
+  };
+  return `
+    <form data-form="auth-settings" class="stack settings-page">
+      <nav class="section-nav" aria-label="登录策略分区">
+        <button type="button" data-action="scroll-to" data-target="auth-access">准入与注册</button>
+        <button type="button" data-action="scroll-to" data-target="auth-session">账号与会话</button>
+        <button type="button" data-action="scroll-to" data-target="auth-quota">用户配额</button>
+        <button type="button" data-action="scroll-to" data-target="auth-limits">频率限制</button>
+      </nav>
+      <section class="card settings-section" id="auth-access">
+        <div class="card-head"><div><h2>准入与登录方式</h2><p>推荐组合：登录后上传、游客可下载；注册默认关闭</p></div><span class="tag">访问策略</span></div>
+        <div class="card-body">
+          ${switchRow('open_upload', '允许游客上传', '关闭后必须登录才能上传', Number(values.open_upload) === 1)}
+          ${switchRow('download_require_login', '取件需要登录', '关闭时任何人拿到取件码都可下载', Number(values.download_require_login) === 1)}
+          ${switchRow('register_enabled', '开放注册（总开关）', '关闭后登录页不显示注册入口；开启前至少配置邮箱注册或 OAuth 注册', Number(values.register_enabled) === 1)}
+          ${switchRow('email_register_verify', '邮箱注册（需要验证码）', '开启后注册页显示邮箱注册，需先完成 SMTP 配置并通过测试', Number(values.email_register_verify) === 1)}
+          ${switchRow('oauth_register_enabled', 'OAuth 自动注册', '第三方账号首次登录时自动创建本地用户；需启用至少一个 OAuth 服务商', Number(values.oauth_register_enabled) === 1)}
+          ${switchRow('password_login_enabled', '允许密码登录', '关闭后普通用户只能使用 OAuth 登录（管理员始终可密码登录）', Number(values.password_login_enabled) === 1)}
+          ${switchRow('email_login_enabled', '允许邮箱 + 密码登录', '关闭后仍可用用户名 + 密码登录', Number(values.email_login_enabled) === 1)}
+          ${switchRow('email_code_login_enabled', '邮箱验证码登录', '允许不输入密码，用邮箱验证码登录；需先完成 SMTP 配置与测试', Number(values.email_code_login_enabled) === 1)}
+          ${switchRow('oauth_login_enabled', 'OAuth 登录', '显示已启用服务商的登录入口', Number(values.oauth_login_enabled) === 1)}
+          ${switchRow('oauth_auto_link_email', '按邮箱自动绑定', '第三方邮箱与本地账号一致时自动绑定', Number(values.oauth_auto_link_email) === 1)}
+          <div class="inline-note" style="margin-top:14px">${icon('link', 14)} OAuth 回调地址：<code>${e(String(values.public_url || location.origin).replace(/\/$/, '') + (data.oauth_callback_url || '/auth/oauth/callback'))}</code></div>
+        </div>
+      </section>
+
+      <section class="card settings-section" id="auth-session">
+        <div class="card-head"><div><h2>账号与会话</h2><p>登录有效期、密码长度与续期策略</p></div><span class="tag">安全基线</span></div>
+        <div class="card-body">
+          <div class="form-grid">
+            ${numberField('密码最小长度', 'password_min_length', values.password_min_length ?? 8, '6-64 位，修改后对新密码生效', 'min="6" max="64"')}
+            ${numberField('用户登录有效期（天）', 'user_session_expire_days', values.user_session_expire_days ?? 3, 'Cookie 绝对过期，不随访问自动续期；1-30 天', 'min="1" max="30"')}
+            ${numberField('管理员登录有效期（天）', 'admin_session_expire', Math.round(Number(values.admin_session_expire || 86400) / 86400), '1-7 天，绝对过期不自动续期', 'min="1" max="7" step="1" data-unit="days"')}
+            ${numberField('新用户默认有效期（天）', 'default_user_valid_days', values.default_user_valid_days ?? 30, '1-365 天，不再允许永久账号', 'min="1" max="365"')}
+            ${numberField('用户最大有效期（天）', 'max_user_valid_days', values.max_user_valid_days ?? 365, '自账号创建起绝对上限', 'min="1" max="365"')}
+            ${numberField('每次续期天数', 'renew_days', values.renew_days ?? 30, '自助续期默认增加的天数', 'min="1" max="365"')}
+            ${numberField('续期窗口（天）', 'renew_window_days', values.renew_window_days ?? 7, '仅允许到期前指定天数内自助续期', 'min="1" max="60"')}
+            ${numberField('续期冷却（小时）', 'renew_cooldown_hours', values.renew_cooldown_hours ?? 24, '两次自助续期至少间隔；0 表示不限制', 'min="0" max="720"')}
+          </div>
+          ${switchRow('self_renew_enabled', '允许用户自助续期', '关闭后只能由管理员续期', Number(values.self_renew_enabled) === 1)}
+        </div>
+      </section>
+
+      <section class="card settings-section" id="auth-quota">
+        <div class="card-head"><div><h2>用户与配额默认值</h2><p>全局默认值，单用户可在「用户管理」中覆盖；0 表示不限制</p></div><span class="tag">配额</span></div>
+        <div class="card-body">
+          <div class="form-grid">
+            ${numberField('默认每日上传流量（MB）', 'default_daily_upload_bytes', bytesToMb(values.default_daily_upload_bytes), '0 表示不限', 'min="0" step="0.1" data-unit="mb"')}
+            ${numberField('默认每日下载流量（MB）', 'default_daily_download_bytes', bytesToMb(values.default_daily_download_bytes), '0 表示不限', 'min="0" step="0.1" data-unit="mb"')}
+            ${numberField('默认每日上传次数', 'default_daily_upload_count', values.default_daily_upload_count ?? 0, '0 表示不限', 'min="0"')}
+            ${numberField('默认每日下载次数', 'default_daily_download_count', values.default_daily_download_count ?? 0, '0 表示不限', 'min="0"')}
+            ${numberField('默认累计下载流量（MB）', 'default_download_bytes_limit', bytesToMb(values.default_download_bytes_limit), '终身累计；0 表示不限', 'min="0" step="0.1" data-unit="mb"')}
+            ${numberField('默认用户存储空间（MB）', 'default_storage_bytes_limit', bytesToMb(values.default_storage_bytes_limit), '按当前持有文件计算；0 表示不限', 'min="0" step="0.1" data-unit="mb"')}
+          </div>
+        </div>
+      </section>
+
+      <section class="card settings-section" id="auth-limits">
+        <div class="card-head"><div><h2>请求频率限制</h2><p>超过次数后：已启用人机验证则先验证，否则暂时拒绝；重复失败达到阈值后自动临时拉黑 IP</p></div><span class="tag">限频防护</span></div>
+        <div class="card-body">
+          <div class="form-grid">
+            ${numberField('取件 / 元数据最多次数', 'error_count', values.error_count ?? 10, '窗口内单个 IP 允许的取件与元数据请求次数，1-1000', 'min="1" max="1000"')}
+            ${numberField('取件 / 元数据窗口（分钟）', 'error_minute', values.error_minute ?? 1, '1-1440 分钟', 'min="1" max="1440"')}
+            ${numberField('登录最多次数', 'login_count', values.login_count ?? 5, '窗口内单个 IP 允许的登录尝试次数，1-1000', 'min="1" max="1000"')}
+            ${numberField('登录窗口（分钟）', 'login_minute', values.login_minute ?? 15, '1-1440 分钟', 'min="1" max="1440"')}
+            ${numberField('注册最多次数', 'register_count', values.register_count ?? 5, '窗口内单个 IP 允许的注册尝试次数，1-1000', 'min="1" max="1000"')}
+            ${numberField('注册窗口（分钟）', 'register_minute', values.register_minute ?? 60, '1-1440 分钟', 'min="1" max="1440"')}
+            ${numberField('上传最多次数', 'upload_count', values.upload_count ?? 10, '窗口内单个 IP 允许的上传次数，1-1000', 'min="1" max="1000"')}
+            ${numberField('上传窗口（分钟）', 'upload_minute', values.upload_minute ?? 1, '1-1440 分钟', 'min="1" max="1440"')}
+          </div>
+        </div>
+      </section>
       <div class="settings-actions">
-        <span class="settings-actions-hint">保存后立即生效；存储后端切换不会迁移已上传文件</span>
-        <button class="btn btn-primary" type="submit">${icon('check')}保存高级设置</button>
+        <span class="settings-actions-hint">保存后立即生效；修改登录方式前请确认已保留至少一种可用登录方式</span>
+        <button class="btn btn-primary" type="submit">${icon('check')}保存登录策略</button>
       </div>
     </form>`;
+}
+
+function adminEmailHtml(data) {
+  const values = (data && data.values) || {};
+  const configured = !!(data && data.smtp_configured);
+  const verified = !!(data && data.smtp_verified);
+  const statusTag = verified ? badge('已配置 · 测试成功', 'success') : (configured ? badge('已配置 · 未测试', 'warning') : badge('未配置', 'warning'));
+  return `
+    <form data-form="auth-settings" class="card settings-section">
+      <div class="card-head"><div><h2>SMTP 邮件服务</h2><p>用于注册验证码、验证码登录与密码重置；修改配置后必须重新测试</p></div>${statusTag}</div>
+      <div class="card-body">
+        ${configured && !verified ? `<div class="alert alert-info" style="margin-bottom:16px">SMTP 已填写但尚未测试成功。未通过测试前不能开启邮箱验证码登录或邮箱注册；修改任意 SMTP 字段后也需要重新测试。</div>` : ''}
+        ${switchRow('smtp_enabled', '启用 SMTP', '关闭后无法发送任何验证码邮件', Number(values.smtp_enabled) === 1)}
+        <div class="form-grid" style="margin-top:16px">
+          <div class="field"><label for="setting-smtp_host">SMTP 主机</label><input class="input" id="setting-smtp_host" name="smtp_host" value="${e(values.smtp_host || '')}" placeholder="smtp.example.com"></div>
+          ${numberField('端口', 'smtp_port', values.smtp_port ?? 587, 'SSL 常用 465，STARTTLS 常用 587', 'min="1" max="65535"')}
+          <div class="field"><label for="setting-smtp_username">用户名</label><input class="input" id="setting-smtp_username" name="smtp_username" value="${e(values.smtp_username || '')}" autocomplete="off"></div>
+          <div class="field"><label for="setting-smtp_password">密码 / 授权码</label><input class="input" id="setting-smtp_password" name="smtp_password" type="password" value="${values.smtp_password === '••••••••' ? '' : e(values.smtp_password || '')}" placeholder="${values.smtp_password === '••••••••' ? '留空表示不修改' : ''}" autocomplete="new-password"></div>
+          <div class="field"><label for="setting-smtp_from">发件地址</label><input class="input" id="setting-smtp_from" name="smtp_from" value="${e(values.smtp_from || '')}" placeholder="noreply@example.com"></div>
+          <div class="field"><label for="setting-smtp_from_name">发件人名称</label><input class="input" id="setting-smtp_from_name" name="smtp_from_name" value="${e(values.smtp_from_name || '')}"></div>
+          ${numberField('验证码有效期（秒）', 'email_code_ttl_seconds', values.email_code_ttl_seconds ?? 600, '60-3600 秒', 'min="60" max="3600"')}
+          ${numberField('发送冷却（秒）', 'email_code_cooldown_seconds', values.email_code_cooldown_seconds ?? 60, '0-3600 秒', 'min="0" max="3600"')}
+          ${numberField('每邮箱每日上限', 'email_code_daily_limit', values.email_code_daily_limit ?? 10, '1-1000 封', 'min="1" max="1000"')}
+        </div>
+        ${switchRow('smtp_use_tls', 'STARTTLS', '通常用于 587 端口', Number(values.smtp_use_tls) === 1)}
+        ${switchRow('smtp_use_ssl', 'SSL 直连', '通常用于 465 端口；与 STARTTLS 二选一', Number(values.smtp_use_ssl) === 1)}
+        <div class="settings-subsection">
+          <h3>发送测试邮件</h3>
+          <div class="toolbar" style="margin:0">
+            <input class="input" id="smtp-test-email" type="email" placeholder="测试收件邮箱" aria-label="测试收件邮箱">
+            <button class="btn" type="button" data-action="smtp-test">${icon('mail')}发送测试邮件</button>
+          </div>
+          <p class="field-hint" style="margin-top:8px">测试成功后会记录当前 SMTP 配置签名；修改任意 SMTP 字段后需要重新测试。</p>
+        </div>
+      </div>
+      ${settingsActions('保存邮件服务')}
+    </form>`;
+}
+
+function adminCaptchaHtml(data) {
+  const values = (data && data.values) || {};
+  const provider = String(values.captcha_provider || 'cap');
+  return `
+    <form data-form="auth-settings" class="card settings-section">
+      <div class="card-head"><div><h2>人机验证</h2><p>请求超过频率限制时按需弹出，支持自托管 Cap 与极验 GeeTest v4</p></div>${data && data.captcha_ready ? badge('已启用且就绪', 'success') : (Number(values.captcha_enabled) === 1 ? badge('已开启 · 待完善', 'warning') : badge('未启用', ''))}</div>
+      <div class="card-body">
+        ${switchRow('captcha_enabled', '启用限频人机验证', '超过次数后先要求完成一次验证；验证成功会重置当前触发的频控计数，不会放开其他限制', Number(values.captcha_enabled) === 1)}
+        <div class="form-grid" style="margin-top:16px">
+          <div class="field">
+            <label for="setting-captcha_provider">验证方式</label>
+            <select class="select" id="setting-captcha_provider" name="captcha_provider">
+              <option value="cap" ${provider !== 'geetest' ? 'selected' : ''}>Cap（开源自托管）</option>
+              <option value="geetest" ${provider === 'geetest' ? 'selected' : ''}>极验 GeeTest v4</option>
+            </select>
+            <p class="field-hint">仅需配置所选方式的参数；未启用或未填完整时，超过次数会直接暂时拒绝请求</p>
+          </div>
+        </div>
+        <div class="settings-subsection captcha-provider-panel" data-captcha-panel="cap" ${provider === 'cap' ? '' : 'hidden'}>
+          <h3>Cap 自托管参数</h3>
+          <div class="form-grid">
+            <div class="field full"><label for="setting-cap_api_endpoint">Cap API 端点</label><input class="input" id="setting-cap_api_endpoint" name="cap_api_endpoint" value="${e(values.cap_api_endpoint || '')}" placeholder="https://cap.example.com/&lt;站点 Key&gt;/"><p class="field-hint">需包含站点 Key 并以 / 结尾，例如 capd 的 https://cap.example.com/abc123def0/；浏览器会直接请求该地址</p></div>
+            <div class="field"><label for="setting-cap_secret">Secret Key</label><input class="input" id="setting-cap_secret" name="cap_secret" type="password" value="${values.cap_secret === '••••••••' ? '' : e(values.cap_secret || '')}" placeholder="${values.cap_secret === '••••••••' ? '已配置，留空保持当前值' : 'sk-...'}" autocomplete="new-password"><p class="field-hint">站点密钥，只在服务端用于 /siteverify 校验</p></div>
+            <div class="field"><label for="setting-cap_widget_script">Widget 脚本地址</label><input class="input" id="setting-cap_widget_script" name="cap_widget_script" value="${e(values.cap_widget_script || '')}" placeholder="https://cdn.jsdelivr.net/npm/cap-widget@0.1.69"><p class="field-hint">默认 jsDelivr；国内访问较慢时填写自托管地址</p></div>
+            <div class="field"><label for="setting-cap_wasm_url">WASM 求解器地址（可选）</label><input class="input" id="setting-cap_wasm_url" name="cap_wasm_url" value="${e(values.cap_wasm_url || '')}" placeholder="留空使用 jsDelivr"></div>
+            <div class="field"><label for="setting-cap_hashwx_url">HashWX 求解器地址（可选）</label><input class="input" id="setting-cap_hashwx_url" name="cap_hashwx_url" value="${e(values.cap_hashwx_url || '')}" placeholder="留空使用 jsDelivr"></div>
+          </div>
+        </div>
+        <div class="settings-subsection captcha-provider-panel" data-captcha-panel="geetest" ${provider === 'geetest' ? '' : 'hidden'}>
+          <h3>极验 GeeTest v4 参数</h3>
+          <div class="form-grid">
+            <div class="field"><label for="setting-geetest_captcha_id">Captcha ID</label><input class="input" id="setting-geetest_captcha_id" name="geetest_captcha_id" value="${e(values.geetest_captcha_id || '')}" placeholder="极验后台的 Captcha ID"></div>
+            <div class="field"><label for="setting-geetest_captcha_key">Captcha Key</label><input class="input" id="setting-geetest_captcha_key" name="geetest_captcha_key" type="password" value="${values.geetest_captcha_key === '••••••••' ? '' : e(values.geetest_captcha_key || '')}" placeholder="${values.geetest_captcha_key === '••••••••' ? '已配置，留空保持当前值' : '极验后台的 Captcha Key'}" autocomplete="new-password"></div>
+          </div>
+          <p class="field-hint">服务端会使用密钥签名后请求极验 v4 校验接口；Captcha Key 不会下发到浏览器。</p>
+        </div>
+        <div class="inline-note" style="margin-top:16px">${icon('shield', 14)} 触发阈值在「登录策略 → 频率限制」中配置；登录、注册、上传与取件限频都支持按需验证。验证通过仅重置当前触发频控计数。</div>
+      </div>
+      ${settingsActions('保存人机验证')}
+    </form>`;
+}
+
+function adminGeoHtml(ip, authData) {
+  const values = (authData && authData.values) || {};
+  const info = ip || {};
+  const v4 = info.ipv4 || {};
+  const v6 = info.ipv6 || {};
+  return `
+    <div class="stack settings-page">
+      <section class="card">
+        <div class="card-head"><div><h2>地理解析</h2><p>内置 ip2region IPv4 / IPv6 双库，用于日志归属地溯源</p></div><span class="tag">${info.ready ? '双库已就绪' : (info.exists ? '部分就绪' : '缺失')}</span></div>
+        <div class="card-body">
+          <div class="ipdb-grid">
+            <div class="ipdb-item ${v4.ready ? 'is-ready' : ''}">
+              <span class="tag tag-ip mono">IPv4</span>
+              <strong>${v4.ready ? '已内置' : '未就绪'}</strong>
+              <small>${fmtBytes(v4.size)} · ${e(v4.source || '内置 IPv4')}</small>
+            </div>
+            <div class="ipdb-item ${v6.ready ? 'is-ready' : ''}">
+              <span class="tag tag-ip mono">IPv6</span>
+              <strong>${v6.ready ? '已内置' : '未就绪'}</strong>
+              <small>${fmtBytes(v6.size)} · ${e(v6.source || '内置 IPv6')}</small>
+            </div>
+          </div>
+          <div class="tag-row" style="margin-top:14px">
+            <span class="tag">数据来源：${e(info.path || '内置 ip2region（IPv4 + IPv6）')}</span>
+            <span class="tag">更新方式：每次构建自动下载并嵌入</span>
+            <span class="tag">总大小：${fmtBytes(info.size)}</span>
+          </div>
+          <div class="inline-note" style="margin-top:14px">私有地址与保留地址会自动归类为「本地网络」或「保留地址」，不会把原始英文保留字段直接展示给用户；IPv6 地址也会正常解析。</div>
+        </div>
+      </section>
+      <form data-form="auth-settings" class="card settings-section">
+        <div class="card-head"><div><h2>记录策略</h2><p>控制访问日志是否解析并展示 IP 归属地</p></div><span class="tag">归属地</span></div>
+        <div class="card-body">
+          ${switchRow('ip2region_enabled', '记录 IP 归属地', '关闭后日志只记录 IP，不再展示归属地标签', Number(values.ip2region_enabled ?? 1) === 1)}
+          <details class="advanced-details" style="margin-top:14px">
+            <summary>高级选项（旧版本兼容）</summary>
+            <div class="form-grid" style="margin-top:14px">
+              <div class="field full"><label for="setting-ip2region_xdb_path">IPv4 自定义 XDB 路径（可选）</label><input class="input" id="setting-ip2region_xdb_path" name="ip2region_xdb_path" value="${e(values.ip2region_xdb_path || '')}" placeholder="留空使用内置数据库"></div>
+              <div class="field full"><label for="setting-ip2region_auto_download">自动下载（原生构建已内置，通常无需开启）</label><select class="select" id="setting-ip2region_auto_download" name="ip2region_auto_download"><option value="0" ${Number(values.ip2region_auto_download) !== 1 ? 'selected' : ''}>关闭</option><option value="1" ${Number(values.ip2region_auto_download) === 1 ? 'selected' : ''}>开启</option></select></div>
+            </div>
+            <input type="hidden" name="ip2region_download_url" value="${e(values.ip2region_download_url || '')}">
+          </details>
+        </div>
+        ${settingsActions('保存地理解析设置')}
+      </form>
+    </div>`;
 }
 
 function adminOAuthHtml(data) {
@@ -3030,81 +3063,194 @@ function adminOAuthHtml(data) {
           回调地址：<code>${e(location.origin + '/auth/oauth/callback')}</code><br>
           支持标准 OAuth2 授权码模式。用户信息接口需返回 JSON，默认读取
           <code>sub</code> / <code>email</code> / <code>name</code>，可在服务商配置中修改字段名。
-          启用 OAuth 登录后，还需在「认证与站点」中打开 OAuth 登录开关。
+          启用 OAuth 登录后，还需在「登录验证」中打开 OAuth 登录开关。
         </div>
       </div>
     </div>`;
 }
 
-function adminSystemHtml(overview, ip) {
-  const files = overview.files || {};
-  const users = overview.users || {};
-  // 只有环境管理员（uid=0）能修改站点管理员账号；数据库管理员看到自己的改名
-  // 入口没有意义，也不允许调用该接口。
-  const isRootAdmin = !!state.me && !!state.me.user && Number(state.me.user.id) === 0;
+function systemTabs(active) {
+  return `<nav class="page-tabs" aria-label="系统信息">
+    <button type="button" class="${active === 'overview' ? 'active' : ''}" data-nav="admin/system/overview"${active === 'overview' ? ' aria-current="page"' : ''}>${icon('server')}系统概览</button>
+    <button type="button" class="${active === 'audit' ? 'active' : ''}" data-nav="admin/system/audit"${active === 'audit' ? ' aria-current="page"' : ''}>${icon('list')}日志审计</button>
+  </nav>`;
+}
+
+function fmtUptime(seconds) {
+  let value = Math.max(0, Math.floor(Number(seconds || 0)));
+  const days = Math.floor(value / 86400); value %= 86400;
+  const hours = Math.floor(value / 3600); value %= 3600;
+  const minutes = Math.floor(value / 60);
+  if (days > 0) return `${days} 天 ${hours} 小时`;
+  if (hours > 0) return `${hours} 小时 ${minutes} 分钟`;
+  return `${minutes} 分钟`;
+}
+
+function adminSystemOverviewHtml(status, authData) {
+  const info = status || {};
+  const storage = info.storage || {};
+  const geo = info.ip2region || {};
+  const cap = info.captcha || {};
+  const redis = info.redis || {};
+  const cleanup = info.log_cleanup || {};
+  const values = (authData && authData.values) || {};
+  const envKeys = Array.isArray(redis.env_keys) ? redis.env_keys : [];
+  const v4 = geo.ipv4 || {};
+  const v6 = geo.ipv6 || {};
+  const redisMode = !redis.enabled ? '未启用' : (redis.connected ? '已连接' : (redis.mode === 'connecting' ? '正在连接' : (redis.configured ? '连接失败 · 降级单机内存' : '配置不完整')));
+  const redisTone = redis.connected ? 'success' : (redis.enabled ? 'warning' : '');
+  const redisUrlPlaceholder = values.redis_url === '••••••••' ? '已配置，留空保持当前地址' : 'redis://:password@127.0.0.1:6379/0';
+  const envDisabled = (key) => envKeys.includes(key) ? 'disabled' : '';
   return `
-    <div class="grid-2">
-      <div class="card">
-        <div class="card-head"><div><h2>ip2region IP 库</h2><p>IPv4 / IPv6 双库随构建内置，用于来源地溯源</p></div>${ip.ready ? badge('双库已就绪', 'success') : (ip.exists ? badge('部分就绪', 'warning') : badge('缺失', 'warning'))}</div>
-        <div class="card-body">
-          <div class="ipdb-grid">
-            <div class="ipdb-item ${ip.ipv4 && ip.ipv4.ready ? 'is-ready' : ''}">
-              <span class="tag tag-ip mono">IPv4</span>
-              <strong>${ip.ipv4 && ip.ipv4.ready ? '已内置' : '未就绪'}</strong>
-              <small>${fmtBytes(ip.ipv4 && ip.ipv4.size)} · ${e((ip.ipv4 && ip.ipv4.source) || '内置 IPv4')}</small>
-            </div>
-            <div class="ipdb-item ${ip.ipv6 && ip.ipv6.ready ? 'is-ready' : ''}">
-              <span class="tag tag-ip mono">IPv6</span>
-              <strong>${ip.ipv6 && ip.ipv6.ready ? '已内置' : '未就绪'}</strong>
-              <small>${fmtBytes(ip.ipv6 && ip.ipv6.size)} · ${e((ip.ipv6 && ip.ipv6.source) || '内置 IPv6')}</small>
-            </div>
+    <div class="stack settings-page">
+      ${systemTabs('overview')}
+      <div class="stat-grid system-stats">
+        ${statCard('程序版本', 'v' + String(info.version || '').replace(/^v/, ''), `Go ${info.go_version || '—'}`, true, 'server')}
+        ${statCard('运行时长', fmtUptime(info.uptime_seconds), `启动于 ${info.started_at ? fmtDateTime(info.started_at) : '—'}`, false, 'clock')}
+        ${statCard('SQLite 数据库', fmtBytes(info.sqlite_size), info.sqlite_file || 'filecodebox.db', false, 'drive')}
+        ${statCard('Redis 缓存', redisMode, redis.connected ? `延迟 ${Number(redis.latency_ms || 0)} ms` : (redis.mode === 'connecting' ? '后台探测中 · 暂用单机内存' : (redis.enabled ? '自动回落单机内存' : '单机内存模式')), false, 'gauge')}
+      </div>
+
+      <div class="system-grid">
+        <section class="card">
+          <div class="card-head"><div><h2>运行环境</h2><p>当前进程与数据库信息</p></div><span class="tag">运行信息</span></div>
+          <div class="card-body">
+            <dl class="kv">
+              <dt>程序版本</dt><dd>v${e(String(info.version || '').replace(/^v/, ''))}</dd>
+              <dt>Go 版本</dt><dd class="mono">${e(info.go_version || '—')}</dd>
+              <dt>平台 / 架构</dt><dd class="mono">${e(info.os || '—')} / ${e(info.arch || '—')}</dd>
+              <dt>时区</dt><dd>${e(info.timezone || '—')}</dd>
+              <dt>启动时间</dt><dd>${info.started_at ? fmtDateTime(info.started_at) : '—'}</dd>
+              <dt>数据库文件</dt><dd>${e(info.sqlite_file || '—')}</dd>
+              <dt>文件大小</dt><dd>${fmtBytes(info.sqlite_size)}</dd>
+            </dl>
           </div>
-          <dl class="kv" style="margin-top:14px">
-            <dt>数据来源</dt><dd>${e(ip.path || '内置 ip2region（IPv4 + IPv6）')}</dd>
-            <dt>更新方式</dt><dd>每次构建自动下载最新 XDB 并嵌入程序</dd>
-            <dt>总大小</dt><dd>${fmtBytes(ip.size)}</dd>
-          </dl>
-          <div class="toolbar" style="margin-top:14px">
-            <button class="btn" type="button" data-action="reload">${icon('refresh')}刷新状态</button>
+        </section>
+
+        <section class="card">
+          <div class="card-head"><div><h2>组件状态</h2><p>存储、地理解析、人机验证与日志清理</p></div><span class="tag">${info.ip2region && info.ip2region.ready ? '核心就绪' : '部分组件待完善'}</span></div>
+          <div class="card-body">
+            <div class="status-grid">
+              ${overviewStatus('存储后端', storage.backend || 'local', 'accent')}
+              ${overviewStatus('IPv4 地理解析', v4.ready ? '已内置' : '未就绪', v4.ready ? 'ok' : 'warn')}
+              ${overviewStatus('IPv6 地理解析', v6.ready ? '已内置' : '未就绪', v6.ready ? 'ok' : 'warn')}
+              ${overviewStatus('人机验证', cap.ready ? (cap.provider === 'geetest' ? '极验就绪' : 'Cap 就绪') : (cap.enabled ? '配置不完整' : '未启用'), cap.ready ? 'ok' : '')}
+              ${overviewStatus('Redis 状态', redisMode, redisTone)}
+              ${overviewStatus('日志保留', `${cleanup.retention_days || 90} 天`, '')}
+            </div>
+            <div class="tag-row" style="margin-top:14px">
+              <span class="tag">存储占用 ${fmtBytes(storage.used)}</span>
+              <span class="tag">分享 ${Number(storage.files_total || 0)} 条</span>
+              <span class="tag">用户 ${Number(storage.users_total || 0)}（${Number(storage.users_active || 0)} 正常）</span>
+              <span class="tag">地理解析库 ${fmtBytes(geo.size)}</span>
+            </div>
+            ${(info.tasks || []).length ? `<div class="tag-row task-tags" style="margin-top:12px">${info.tasks.map((task) => `<span class="tag">${e(task.name || '任务')} · ${Math.round(Number(task.interval_seconds || 0) / 60) || 1} 分钟</span>`).join('')}</div>` : ''}
           </div>
-          <p class="field-hint" style="margin-top:10px">私有地址与保留地址会自动归类为「本地网络」或「保留地址」，不会再把原始英文保留字段直接显示给用户。</p>
-        </div>
+        </section>
       </div>
-      <div class="card">
-        <div class="card-head"><div><h2>存储与账号</h2></div></div>
+
+      <div class="system-grid system-grid-secondary">
+        <section class="card">
+          <div class="card-head"><div><h2>日志审计清理</h2><p>默认保留 90 天，超期日志由后台任务自动分批清理</p></div><span class="tag">保留 ${Number(cleanup.retention_days || 90)} 天</span></div>
+          <div class="card-body">
+            <dl class="kv">
+              <dt>保留天数</dt><dd>${Number(cleanup.retention_days || 90)} 天</dd>
+              <dt>最近清理</dt><dd>${cleanup.last_cleanup_at ? fmtDateTime(cleanup.last_cleanup_at) : '尚未执行'}</dd>
+              <dt>上次清理条数</dt><dd>${Number(cleanup.last_cleanup_count || 0)} 条</dd>
+              <dt>下次清理</dt><dd>${cleanup.next_cleanup_at ? fmtDateTime(cleanup.next_cleanup_at) : '—'}</dd>
+            </dl>
+            <p class="field-hint" style="margin-top:12px">保留天数可在「日志审计」页面调整，保存后会立即执行一次清理。</p>
+          </div>
+        </section>
+
+        <section class="card redis-card">
+          <div class="card-head"><div><h2>Redis 缓存</h2><p>可选加速层：用于分布式限流与公开配置缓存；未启用或连接失败时自动回落单机内存</p></div>${badge(redisMode, redisTone)}</div>
+          <div class="card-body">
+            ${envKeys.length ? `<div class="alert alert-info" style="margin-bottom:14px">部分 Redis 参数由部署环境变量接管（${e(envKeys.join(', '))}），后台修改不会覆盖环境变量。</div>` : ''}
+            ${redis.enabled && redis.degraded && redis.last_error ? `<div class="alert" style="margin-bottom:14px">Redis 当前不可用：${e(redis.last_error)}。登录、上传、下载与验证码已自动降级，不影响正常使用。</div>` : ''}
+            <div class="tag-row" style="margin-bottom:14px">
+              <span class="tag ${redis.connected ? 'tag-success' : ''}">模式：${e(redisMode)}</span>
+              ${redis.endpoint ? `<span class="tag mono">${e(redis.endpoint)}</span>` : ''}
+              ${redis.prefix ? `<span class="tag mono">前缀 ${e(redis.prefix)}</span>` : ''}
+              ${redis.connected ? `<span class="tag">延迟 ${Number(redis.latency_ms || 0)} ms</span>` : ''}
+              ${redis.last_check_at ? `<span class="tag">检查于 ${fmtDateTime(redis.last_check_at)}</span>` : ''}
+            </div>
+            <form data-form="auth-settings">
+              ${switchRow('redis_enabled', '启用 Redis 对接', '关闭后使用进程内限流与无缓存模式，适合单实例部署', Number(values.redis_enabled) === 1, envDisabled('redis_enabled'))}
+              <div class="form-grid" style="margin-top:14px">
+                <div class="field full"><label for="setting-redis_url">Redis 连接地址</label><input class="input" id="setting-redis_url" name="redis_url" type="password" value="" placeholder="${e(redisUrlPlaceholder)}" autocomplete="new-password" ${envDisabled('redis_url')}><p class="field-hint">支持 redis:// 与 rediss://，可包含用户名密码与数据库编号；后台不会回显明文，留空保持当前值</p></div>
+                <div class="field"><label for="setting-redis_prefix">键前缀</label><input class="input mono" id="setting-redis_prefix" name="redis_prefix" value="${e(values.redis_prefix || 'qingyu:share:')}" placeholder="qingyu:share:" ${envDisabled('redis_prefix')}><p class="field-hint">所有限流与缓存键统一复用此前缀</p></div>
+                <div class="field"><label for="setting-redis_timeout_seconds">连接超时（秒）</label><input class="input" id="setting-redis_timeout_seconds" name="redis_timeout_seconds" type="number" min="1" max="30" value="${Number(values.redis_timeout_seconds || 2)}" ${envDisabled('redis_timeout_seconds')}><p class="field-hint">连接与健康检查超时，1-30 秒；业务调用最多等待 1 秒即回落内存</p></div>
+              </div>
+              <div class="form-actions"><button class="btn btn-primary" type="submit">${icon('check')}保存 Redis 设置</button></div>
+            </form>
+          </div>
+        </section>
+      </div>
+    </div>`;
+}
+
+function adminAuditHtml(data, status) {
+  const list = listState('admin/logs', {});
+  const cleanup = (status && status.log_cleanup) || {};
+  return `
+    <div class="stack settings-page">
+      ${systemTabs('audit')}
+      <form data-form="auth-settings" class="card audit-policy-card">
+        <div class="card-head"><div><h2>日志保留策略</h2><p>超出保留期的日志会自动分批清理，避免数据库无限增长</p></div><span class="tag">当前 ${Number(cleanup.retention_days || 90)} 天</span></div>
         <div class="card-body">
-          <dl class="kv">
-            <dt>存储后端</dt><dd>${e(files.storage_backend || 'local')}</dd>
-            <dt>文件占用</dt><dd>${fmtBytes(files.storage_used)}</dd>
-            <dt>容量上限</dt><dd>${Number(files.storage_limit) > 0 ? fmtBytes(files.storage_limit) : '未设置'}</dd>
-            <dt>注册用户</dt><dd>${Number(users.total || 0)}（${Number(users.expired || 0)} 个已到期）</dd>
-            <dt>文件总数</dt><dd>${Number(files.total || 0)}</dd>
-          </dl>
+          <div class="audit-policy-row">
+            <div class="field">
+              <label for="setting-log_retention_days">日志保留天数</label>
+              <input class="input" id="setting-log_retention_days" type="number" name="log_retention_days" min="1" max="3650" value="${Number(cleanup.retention_days || 90)}">
+              <p class="field-hint">默认 90 天，范围 1-3650 天；保存后会立即按新周期清理一次旧日志</p>
+            </div>
+            <div class="tag-row audit-cleanup-tags">
+              <span class="tag">最近清理：${cleanup.last_cleanup_at ? fmtDateTime(cleanup.last_cleanup_at) : '尚未执行'}</span>
+              <span class="tag">上次清理：${Number(cleanup.last_cleanup_count || 0)} 条</span>
+              <span class="tag">下次清理：${cleanup.next_cleanup_at ? fmtDateTime(cleanup.next_cleanup_at) : '—'}</span>
+            </div>
+            <button class="btn btn-primary" type="submit">${icon('check')}保存保留策略</button>
+          </div>
         </div>
+      </form>
+      <div class="card">
+        <div class="card-head"><div><h2>操作审计</h2><p>共 ${Number(data.total || 0)} 条 · 上传、下载、登录、取件与管理操作都会记录</p></div><span class="tag">不可修改</span></div>
+        <div class="card-body" style="padding-bottom:0">
+          <form class="toolbar audit-toolbar" data-filter="admin/logs">
+            <select class="select" name="kind" aria-label="按日志类型筛选">
+              <option value="" ${!list.kind ? 'selected' : ''}>全部类型</option>
+              <option value="upload" ${list.kind === 'upload' ? 'selected' : ''}>上传</option>
+              <option value="download" ${list.kind === 'download' ? 'selected' : ''}>下载</option>
+              <option value="login" ${list.kind === 'login' ? 'selected' : ''}>登录</option>
+              <option value="register" ${list.kind === 'register' ? 'selected' : ''}>注册</option>
+              <option value="renew" ${list.kind === 'renew' ? 'selected' : ''}>续期</option>
+              <option value="password_reset" ${list.kind === 'password_reset' ? 'selected' : ''}>重置密码</option>
+              <option value="file_delete" ${list.kind === 'file_delete' ? 'selected' : ''}>删除文件</option>
+              <option value="file_renew" ${list.kind === 'file_renew' ? 'selected' : ''}>分享续期</option>
+              <option value="ip_blacklist" ${list.kind === 'ip_blacklist' ? 'selected' : ''}>IP 拉黑</option>
+              <option value="admin" ${list.kind === 'admin' ? 'selected' : ''}>管理操作</option>
+            </select>
+            <select class="select" name="status" aria-label="按状态筛选">
+              <option value="" ${!list.status ? 'selected' : ''}>全部状态</option>
+              <option value="ok" ${list.status === 'ok' ? 'selected' : ''}>成功</option>
+              <option value="fail" ${list.status === 'fail' ? 'selected' : ''}>失败</option>
+            </select>
+            <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="用户 / 文件 / 口令 / 详情" aria-label="搜索用户、文件、口令或详情">
+            <input class="input" name="ip" value="${e(list.ip || '')}" placeholder="IP" aria-label="按 IP 筛选">
+            <input class="input" name="region" value="${e(list.region || '')}" placeholder="归属地" aria-label="按归属地筛选">
+            <input class="input" type="date" name="date_from" value="${e(list.date_from || '')}" title="开始日期" aria-label="开始日期">
+            <input class="input" type="date" name="date_to" value="${e(list.date_to || '')}" title="结束日期" aria-label="结束日期">
+            <button class="btn" type="submit">${icon('search')}筛选</button>
+          </form>
+        </div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>时间</th><th>类型</th><th>操作者</th><th>对象 / 详情</th><th>大小</th><th>IP / 归属地</th><th>结果</th></tr></thead>
+          <tbody>${logRows(data.data || [])}</tbody>
+        </table></div>
+        ${pager(data, 'admin/logs')}
       </div>
-    </div>
-    <div class="card">
-      <div class="card-head"><div><h2>管理员密码</h2><p>修改后所有管理端会话立即失效，需要重新登录</p></div></div>
-      <div class="card-body">
-        <form data-form="admin-password" style="max-width:480px">
-          <div class="field"><label for="admin-current">当前密码</label><input class="input" id="admin-current" name="current_password" type="password" autocomplete="current-password" required></div>
-          <div class="field"><label for="admin-new">新密码</label><input class="input" id="admin-new" name="new_password" type="password" autocomplete="new-password" required><p class="field-hint">不能包含空格或其他空白字符</p></div>
-          <div class="field"><label for="admin-confirm">确认新密码</label><input class="input" id="admin-confirm" name="confirm" type="password" autocomplete="new-password" required></div>
-          <button class="btn btn-primary" type="submit">更新管理员密码</button>
-        </form>
-      </div>
-    </div>
-    ${isRootAdmin ? `
-    <div class="card">
-      <div class="card-head"><div><h2>管理员账号</h2><p>修改后所有会话立即失效，需要用新账号重新登录</p></div></div>
-      <div class="card-body">
-        <form data-form="admin-username" style="max-width:480px">
-          <div class="field"><label for="admin-username">账号名</label><input class="input" id="admin-username" name="username" value="${e((state.me && state.me.user && state.me.user.username) || '')}" maxlength="32" required autocomplete="username"></div>
-          <div class="field"><label for="admin-username-password">当前密码</label><input class="input" id="admin-username-password" name="current_password" type="password" autocomplete="current-password" required></div>
-          <button class="btn btn-primary" type="submit">更新管理员账号</button>
-        </form>
-      </div>
-    </div>` : ''}`;
+    </div>`;
 }
 
 /* ------------------------------ 事件 ------------------------------ */
@@ -3222,6 +3368,10 @@ async function runAction(action, el) {
     navigate('login', { replace: true });
     return;
   }
+  if (action === 'toggle-theme') {
+    toggleConsoleTheme();
+    return;
+  }
   if (action === 'reload') {
     renderRoute();
     return;
@@ -3231,24 +3381,6 @@ async function runAction(action, el) {
     if (target && typeof target.scrollIntoView === 'function') {
       target.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
-    return;
-  }
-  if (action === 'local-open') {
-    state.localPath = el.dataset.path || '';
-    renderRoute();
-    return;
-  }
-  if (action === 'local-share') {
-    const config = await fetchShareConfig();
-    openLocalShareModal(el.dataset.path || '', el.dataset.name || '', el.dataset.size || '0', config);
-    return;
-  }
-  if (action === 'local-delete') {
-    const name = el.dataset.name || el.dataset.path || '该文件';
-    if (!window.confirm(`确定删除本地文件「${name}」？这会直接删除磁盘文件且不可恢复。`)) return;
-    await api('/admin/local/delete', { method: 'DELETE', body: { filename: el.dataset.path || '' } });
-    toast('已删除本地文件', 'success');
-    renderRoute();
     return;
   }
   if (action === 'go-login') {
@@ -3473,10 +3605,24 @@ function syncCaptchaProviderPanels(form) {
   });
 }
 
+function syncStoragePanels(form) {
+  if (!form) return;
+  const select = form.querySelector('select[name="file_storage"]');
+  if (!select) return;
+  const type = select.value;
+  form.querySelectorAll('[data-storage-panel]').forEach((panel) => {
+    panel.hidden = panel.dataset.storagePanel !== type;
+  });
+}
+
 async function onChange(event) {
   const input = event.target;
   if (input.name === 'captcha_provider') {
     syncCaptchaProviderPanels(input.closest('form'));
+    return;
+  }
+  if (input.name === 'file_storage') {
+    syncStoragePanels(input.closest('form'));
     return;
   }
   // 次数式过期时把输入框上限切成管理员配置的 max_expire_count。
@@ -3738,25 +3884,6 @@ async function handleForm(kind, form) {
     renderRoute();
     return;
   }
-  if (kind === 'local-share-form') {
-    let expireStyle = String(data.expire_style || 'day');
-    let expireValue = Number(data.expire_value || 1);
-    if (!Number.isFinite(expireValue) || expireValue < 1) expireValue = 1;
-    const result = await api('/admin/local/share', {
-      method: 'POST',
-      body: {
-        filename: form.dataset.path || '',
-        expire_style: expireStyle,
-        expire_value: expireValue,
-      },
-    });
-    closeModal();
-    showShareResult(result.code, result.name || form.dataset.name || '', {
-      title: '分享已创建',
-      hint: '本地原始文件保留不动，该分享不会占用存储配额。',
-    });
-    return;
-  }
   throw new Error(`未知表单：${kind}`);
 }
 
@@ -3956,42 +4083,54 @@ function openFileRenewModal(id, name, defaultDays, maxExpireAt) {
   bindFooterSubmit('submit-file-renew');
 }
 
-function adminBlacklistHtml(data) {
+function adminBlacklistHtml(data, authData) {
   const list = listState('admin/blacklist', {});
+  const values = (authData && authData.values) || {};
   return `
-    <div class="card">
-      <div class="card-head"><div><h2>IP 黑名单</h2><p>共 ${data.total || 0} 条规则；自动拉黑到期后会失效，手动规则可永久或限时</p></div>
-        <div class="card-head-actions">
-          <button class="btn btn-sm" type="button" data-action="reload">${icon('refresh')}刷新</button>
-          <button class="btn btn-primary btn-sm" type="button" data-action="blacklist-add">${icon('plus')}添加黑名单</button>
+    <div class="stack settings-page">
+      <form data-form="auth-settings" class="card settings-section">
+        <div class="card-head"><div><h2>自动防护策略</h2><p>重复失败达到阈值后自动临时拉黑来源 IP；到期后自动放行</p></div><span class="tag">${Number(values.ip_blacklist_enabled ?? 1) === 1 ? '自动拉黑已开启' : '自动拉黑已关闭'}</span></div>
+        <div class="card-body">
+          ${switchRow('ip_blacklist_enabled', '启用自动拉黑', '关闭后只保留手动维护的黑名单规则', Number(values.ip_blacklist_enabled) === 1)}
+          <div class="form-grid" style="margin-top:14px">
+            ${numberField('失败次数阈值（次）', 'ip_blacklist_threshold', values.ip_blacklist_threshold ?? 10, '窗口内累计失败达到该次数即自动拉黑，3-100 次', 'min="3" max="100"')}
+            ${numberField('统计窗口（分钟）', 'ip_blacklist_window_minutes', values.ip_blacklist_window_minutes ?? 10, '超过窗口后失败计数重新开始，1-1440 分钟', 'min="1" max="1440"')}
+            ${numberField('自动封禁时长（分钟）', 'ip_blacklist_duration_minutes', values.ip_blacklist_duration_minutes ?? 60, '自动拉黑到期后自动放行，1-10080 分钟', 'min="1" max="10080"')}
+          </div>
         </div>
+        ${settingsActions('保存自动防护策略')}
+      </form>
+
+      <div class="card">
+        <div class="card-head"><div><h2>手动黑名单</h2><p>可添加 IP 或 CIDR；自动拉黑与手动添加都会出现在列表中</p></div>
+          <button class="btn btn-primary btn-sm" type="button" data-action="blacklist-add">${icon('plus')}添加黑名单</button></div>
+        <div class="card-body" style="padding-bottom:0">
+          <form class="toolbar" data-filter="admin/blacklist">
+            <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="搜索 IP / 原因 / 操作人" aria-label="搜索黑名单">
+            <select class="select" name="source" aria-label="按来源筛选">
+              <option value="" ${!list.source ? 'selected' : ''}>全部来源</option>
+              <option value="auto" ${list.source === 'auto' ? 'selected' : ''}>自动拉黑</option>
+              <option value="manual" ${list.source === 'manual' ? 'selected' : ''}>手动添加</option>
+            </select>
+            <button class="btn" type="submit">${icon('search')}筛选</button>
+          </form>
+        </div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>IP / CIDR</th><th>状态</th><th>来源</th><th>失败次数</th><th>到期时间</th><th>原因</th><th>操作人</th><th>更新时间</th><th></th></tr></thead>
+          <tbody>${(data.data || []).map((row) => `<tr>
+            <td><span class="tag tag-ip mono">${e(row.ip)}</span></td>
+            <td>${row.is_expired ? badge('已过期', 'warning') : badge('生效中', 'danger')}</td>
+            <td>${row.source === 'manual' ? badge('手动', 'accent') : badge('自动', 'warning')}</td>
+            <td>${Number(row.failure_count || 0)}</td>
+            <td class="cell-sub">${row.expires_at ? fmtDateTime(row.expires_at) : '永久（手动）'}</td>
+            <td class="cell-sub">${e(row.reason || '—')}</td>
+            <td class="cell-sub">${e(row.created_by || '系统')}</td>
+            <td class="cell-sub">${fmtDateTime(row.updated_at)}</td>
+            <td><button class="btn btn-sm btn-danger" type="button" data-action="blacklist-delete" data-id="${row.id}" data-ip="${e(row.ip)}" aria-label="移除 ${e(row.ip)}">${icon('trash')}移除</button></td>
+          </tr>`).join('') || `<tr><td colspan="9">${emptyBlock('黑名单为空', '连续失败达到阈值后会自动出现在这里', 'shield')}</td></tr>`}</tbody>
+        </table></div>
+        ${pager(data, 'admin/blacklist')}
       </div>
-      <div class="card-body" style="padding-bottom:0">
-        <form class="toolbar" data-filter="admin/blacklist">
-          <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="搜索 IP / 原因 / 操作人" aria-label="搜索黑名单">
-          <select class="select" name="source" aria-label="按来源筛选">
-            <option value="" ${!list.source ? 'selected' : ''}>全部来源</option>
-            <option value="auto" ${list.source === 'auto' ? 'selected' : ''}>自动拉黑</option>
-            <option value="manual" ${list.source === 'manual' ? 'selected' : ''}>手动添加</option>
-          </select>
-          <button class="btn" type="submit">${icon('search')}筛选</button>
-        </form>
-      </div>
-      <div class="table-wrap"><table>
-        <thead><tr><th>IP / CIDR</th><th>状态</th><th>来源</th><th>失败次数</th><th>到期时间</th><th>原因</th><th>操作人</th><th>更新时间</th><th></th></tr></thead>
-        <tbody>${(data.data || []).map((row) => `<tr>
-          <td><span class="badge mono">${e(row.ip)}</span></td>
-          <td>${row.is_expired ? badge('已过期', 'warning') : badge('生效中', 'danger')}</td>
-          <td>${row.source === 'manual' ? badge('手动', 'accent') : badge('自动', 'warning')}</td>
-          <td>${Number(row.failure_count || 0)}</td>
-          <td class="cell-sub">${row.expires_at ? fmtDateTime(row.expires_at) : '永久（手动）'}</td>
-          <td class="cell-sub">${e(row.reason || '—')}</td>
-          <td class="cell-sub">${e(row.created_by || '系统')}</td>
-          <td class="cell-sub">${fmtDateTime(row.updated_at)}</td>
-          <td><button class="btn btn-sm btn-danger" type="button" data-action="blacklist-delete" data-id="${row.id}" data-ip="${e(row.ip)}" aria-label="移除 ${e(row.ip)}">${icon('trash')}移除</button></td>
-        </tr>`).join('') || `<tr><td colspan="9">${emptyBlock('黑名单为空', '连续失败达到阈值后会自动出现在这里', 'shield')}</td></tr>`}</tbody>
-      </table></div>
-      ${pager(data, 'admin/blacklist')}
     </div>`;
 }
 
@@ -4140,13 +4279,13 @@ async function saveAuthSettings(form) {
   }
   // 未选中的复选框不会进入 FormData，需要显式补 0；多选列表单独处理。
   form.querySelectorAll('input[type="checkbox"][name]').forEach((input) => {
-    if (input.name === 'expire_style') return;
+    if (input.name === 'expire_style' || input.disabled) return;
     if (!(input.name in values)) values[input.name] = 0;
     else values[input.name] = input.checked ? 1 : 0;
   });
-  // 一个都不勾时 FormData 里没有该字段；显式传空数组让后端拒绝并提示。
-  if (!values.expire_style) values.expire_style = [];
-  for (const secretKey of ['smtp_password', 'cap_secret', 'geetest_captcha_key']) {
+  // expire_style 只存在于上传策略表单；其他分页面只提交本页字段。
+  if (form.querySelector('[name="expire_style"]') && !values.expire_style) values.expire_style = [];
+  for (const secretKey of ['smtp_password', 'cap_secret', 'geetest_captcha_key', 'redis_url']) {
     if (!values[secretKey]) delete values[secretKey];
   }
   await api('/admin/auth-settings', { method: 'PATCH', body: { values } });

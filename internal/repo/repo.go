@@ -628,8 +628,11 @@ func (s *Store) SumOwnedStorage(ownerID *int64, since, until *time.Time) (int64,
 }
 
 func (s *Store) ExpiredFiles(now time.Time) ([]*FileCode, error) {
+	// Retired local-file-reference rows are retained for audit and never
+	// auto-deleted by the expiry task.
 	rows, err := s.DB.Query(`SELECT `+fileColumns+` FROM filecodes
-		WHERE ref_cnt <= 0 OR (expired_at IS NOT NULL AND expired_at <= ?) OR (expired_count <= 0 AND (expired_at IS NULL OR expired_at <= ?))`,
+		WHERE (file_path IS NULL OR file_path != 'local-ref')
+		  AND (ref_cnt <= 0 OR (expired_at IS NOT NULL AND expired_at <= ?) OR (expired_count <= 0 AND (expired_at IS NULL OR expired_at <= ?)))`,
 		FormatDB(now), FormatDB(now))
 	if err != nil {
 		return nil, err

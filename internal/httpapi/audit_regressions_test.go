@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -254,44 +252,6 @@ func TestFileRenewalWindowIsEnforced(t *testing.T) {
 	}, auth)
 	if renewResp.StatusCode != 409 {
 		t.Fatalf("renew outside window status = %d, want 409", renewResp.StatusCode)
-	}
-}
-
-func TestAdminLocalShareRecordsResponsibleAdmin(t *testing.T) {
-	env := newEnv(t)
-	env.setup()
-	adminToken := env.loginAdmin()
-	adminAuth := map[string]string{"Authorization": "Bearer " + adminToken}
-	if err := os.MkdirAll(env.app.LocalRoot(), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(env.app.LocalRoot(), "nas-owner.txt"), []byte("local nas content"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	resp, out := env.jsonReq(http.MethodPost, "/admin/local/share", map[string]any{
-		"filename": "nas-owner.txt", "expire_style": "day", "expire_value": 1,
-	}, adminAuth)
-	if resp.StatusCode != 200 {
-		t.Fatalf("local share: %d %v", resp.StatusCode, out)
-	}
-	code := out["detail"].(map[string]any)["code"].(string)
-	fc, err := env.app.Store.GetFileByCode(code)
-	if err != nil || fc == nil || fc.OwnerID == nil || *fc.OwnerID != 0 {
-		t.Fatalf("local share owner = %+v, want admin uid 0 (err=%v)", fc, err)
-	}
-	searchResp, searchOut := env.jsonReq(http.MethodGet, "/admin/file/list/?keyword="+url.QueryEscape("管理员"), nil, adminAuth)
-	if searchResp.StatusCode != 200 {
-		t.Fatalf("search by admin responsibility: %d", searchResp.StatusCode)
-	}
-	found := false
-	for _, item := range searchOut["detail"].(map[string]any)["data"].([]any) {
-		row := item.(map[string]any)
-		if row["code"] == code && row["owner_name"] == "管理员" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("admin local share not searchable as 管理员: %v", searchOut)
 	}
 }
 

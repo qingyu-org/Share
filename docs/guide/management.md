@@ -169,53 +169,6 @@
 修改提取码时，系统会检查新提取码是否已被使用。如果已存在相同的提取码，修改将失败。
 :::
 
-## 本地文件管理
-
-除了管理已分享的文件，管理面板还提供「本地分享」页面，用于浏览 `data/local`（含子目录）里的文件并生成提取码。
-
-把 NAS 共享目录挂到容器的 `/app/data/local` 后，即可指定内部文件夹中的文件生成提取码，无需再下载后上传。
-
-```yaml
-volumes:
-  - fcb-data:/app/data:rw
-  # 只读挂载 NAS 分享目录，供后台浏览并生成提取码
-  - /volume1/share:/app/data/local:ro
-```
-
-### 查看本地文件
-
-后台「本地分享」支持进入子目录。列表接口：
-
-```
-GET /admin/local/lists?path=movies
-```
-
-`path` 为相对 `data/local` 的目录，留空表示根目录。返回：
-
-| 字段 | 说明 |
-|------|------|
-| `path` | 当前目录 |
-| `parent` | 上级目录 |
-| `truncated` | 是否因条目过多被截断 |
-| `items[].type` | `dir` 或 `file` |
-| `items[].path` | 相对 `data/local` 的路径，分享时作为 `filename` |
-
-### 分享本地文件
-
-1. 进入目标子目录，选择文件
-2. 设置过期方式和过期值
-3. 点击生成提取码
-
-分享是**零拷贝引用**：不会把文件复制进 `data/share`，也不占用快递柜存储配额。提取码过期或在文件管理中删除记录，**不会删除 NAS 原文件**。
-
-**分享参数：**
-
-| 参数 | 说明 |
-|------|------|
-| `filename` | 相对 `data/local` 的路径，如 `movies/a.mp4` |
-| `expire_style` | 过期方式（day/hour/minute/count） |
-| `expire_value` | 过期值（天数/小时数/分钟数/下载次数） |
-
 ## 系统设置
 
 <p align="center">
@@ -337,38 +290,6 @@ Content-Type: application/json
     "id": 123,
     "code": "newcode",
     "expired_at": "2024-12-31T23:59:59"
-}
-```
-
-### 本地文件接口
-
-**获取本地文件列表**
-```
-GET /admin/local/lists?path=movies
-Authorization: Bearer <token>
-```
-
-**删除本地文件**
-```
-DELETE /admin/local/delete
-Authorization: Bearer <token>
-Content-Type: application/json
-
-{
-    "filename": "movies/example.txt"
-}
-```
-
-**分享本地文件**
-```
-POST /admin/local/share
-Authorization: Bearer <token>
-Content-Type: application/json
-
-{
-    "filename": "movies/example.txt",
-    "expire_style": "day",
-    "expire_value": 7
 }
 ```
 

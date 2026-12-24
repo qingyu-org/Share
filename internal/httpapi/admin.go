@@ -46,9 +46,6 @@ func (s *Server) registerAdmin(r chi.Router) {
 	r.Patch("/admin/config/update", s.wrap(s.handleAdminConfigUpdate))
 	r.Get("/admin/file/download", s.wrap(s.handleAdminFileDownload))
 	r.Get("/admin/file/preview", s.wrap(s.handleAdminFilePreview))
-	r.Get("/admin/local/lists", s.wrap(s.handleAdminLocalLists))
-	r.Delete("/admin/local/delete", s.wrap(s.handleAdminLocalDelete))
-	r.Post("/admin/local/share", s.wrap(s.handleAdminLocalShare))
 	r.Patch("/admin/file/update", s.wrap(s.handleAdminFileUpdate))
 
 	r.Get("/admin/console/overview", s.wrap(s.handleAdminConsoleOverview))
@@ -76,6 +73,7 @@ func (s *Server) registerAdmin(r chi.Router) {
 	r.Post("/admin/username", s.wrap(s.handleAdminUsername))
 	r.Get("/admin/ip2region/status", s.wrap(s.handleAdminIP2RegionStatus))
 	r.Post("/admin/ip2region/update", s.wrap(s.handleAdminIP2RegionUpdate))
+	r.Get("/admin/system/status", s.wrap(s.handleAdminSystemStatus))
 }
 
 func (s *Server) handleAdminLogin(w http.ResponseWriter, r *http.Request) error {
@@ -605,67 +603,6 @@ func (s *Server) handleAdminFilePreview(w http.ResponseWriter, r *http.Request) 
 	return ok(w, preview)
 }
 
-func (s *Server) handleAdminLocalLists(w http.ResponseWriter, r *http.Request) error {
-	if _, err := s.adminActor(r); err != nil {
-		return err
-	}
-	result, err := s.App.ListLocalFiles(r.URL.Query().Get("path"))
-	if err != nil {
-		return err
-	}
-	return ok(w, result)
-}
-
-func (s *Server) handleAdminLocalDelete(w http.ResponseWriter, r *http.Request) error {
-	if _, err := s.adminActor(r); err != nil {
-		return err
-	}
-	body, err := decodeBodyMap(r)
-	if err != nil {
-		return err
-	}
-	filename, err := requireString(body, "filename")
-	if err != nil {
-		return err
-	}
-	result, err := s.App.DeleteLocalFile(filename)
-	if err != nil {
-		return err
-	}
-	_ = s.App.RecordAdminActivity("local_file.delete", "local_file", nil, filename, 1, map[string]any{"success": result != ""})
-	return ok(w, result)
-}
-
-func (s *Server) handleAdminLocalShare(w http.ResponseWriter, r *http.Request) error {
-	actor, err := s.adminActor(r)
-	if err != nil {
-		return err
-	}
-	body, err := decodeBodyMap(r)
-	if err != nil {
-		return err
-	}
-	filename, err := requireString(body, "filename")
-	if err != nil {
-		return err
-	}
-	expireValue := s.App.Cfg.DefaultExpireValue()
-	if v, ok, err := optionalInt64(body, "expire_value"); err != nil {
-		return err
-	} else if ok {
-		expireValue = v
-	}
-	expireStyle := stringField(body, "expire_style", s.App.Cfg.DefaultExpireStyle())
-	shareInfo, err := s.App.ShareLocalFileOwned(filename, expireValue, expireStyle, s.App.ActorOwnerID(actor))
-	if err != nil {
-		return err
-	}
-	_ = s.App.RecordAdminActivity("local_file.share", "file", shareInfo["id"], filename, 1, map[string]any{
-		"expire_value": expireValue, "expire_style": expireStyle,
-	})
-	return ok(w, shareInfo)
-}
-
 func (s *Server) handleAdminFileUpdate(w http.ResponseWriter, r *http.Request) error {
 	if _, err := s.adminActor(r); err != nil {
 		return err
@@ -910,7 +847,7 @@ func (s *Server) handleAdminLogs(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	result, err := s.App.AdminLogs(page, size, q.Get("kind"), q.Get("user_id"), q.Get("keyword"), q.Get("ip"), q.Get("region"), q.Get("date_from"), q.Get("date_to"))
+	result, err := s.App.AdminLogs(page, size, q.Get("kind"), q.Get("status"), q.Get("user_id"), q.Get("keyword"), q.Get("ip"), q.Get("region"), q.Get("date_from"), q.Get("date_to"))
 	if err != nil {
 		return err
 	}
@@ -1103,6 +1040,13 @@ func (s *Server) handleAdminIP2RegionUpdate(w http.ResponseWriter, r *http.Reque
 		return err
 	}
 	return ok(w, result)
+}
+
+func (s *Server) handleAdminSystemStatus(w http.ResponseWriter, r *http.Request) error {
+	if _, err := s.adminActor(r); err != nil {
+		return err
+	}
+	return ok(w, s.App.SystemStatus())
 }
 
 func (s *Server) handleAdminIPBlacklistList(w http.ResponseWriter, r *http.Request) error {

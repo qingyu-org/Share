@@ -201,10 +201,7 @@ func (s *Server) handleLegacyConfig(w http.ResponseWriter, r *http.Request) erro
 }
 
 func (s *Server) handlePublicConfig(w http.ResponseWriter, r *http.Request) error {
-	return ok(w, map[string]any{
-		"config": s.App.Cfg.PublicConfig(),
-		"meta":   s.App.Cfg.PublicMeta(s.App.Version),
-	})
+	return ok(w, s.App.PublicConfigPayload())
 }
 
 func (s *Server) handleRobots(w http.ResponseWriter, r *http.Request) error {

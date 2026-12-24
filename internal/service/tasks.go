@@ -25,6 +25,7 @@ func (a *App) StartBackgroundTasks(parent context.Context) context.CancelFunc {
 		{"chunks", a.taskCleanIncompleteUploads, 3600 * time.Second},
 		{"presign", a.taskCleanExpiredPresign, 900 * time.Second},
 		{"accounts", a.taskCleanAccountData, 3600 * time.Second},
+		{"redis", a.taskRedisHealth, 30 * time.Second},
 	}
 	done := make(chan struct{}, len(loops))
 	for _, loop := range loops {
@@ -204,6 +205,16 @@ func (a *App) taskCleanExpiredPresign(ctx context.Context) {
 	}
 }
 
+func (a *App) taskRedisHealth(ctx context.Context) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Errorf("Redis 健康检查异常: %v", r)
+		}
+	}()
+	_ = ctx
+	a.Cache.HealthCheck()
+}
+
 func (a *App) taskCleanAccountData(ctx context.Context) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -212,11 +223,7 @@ func (a *App) taskCleanAccountData(ctx context.Context) {
 	}()
 	_ = a.RefreshSettings(ctx, false)
 	now := repo.Now()
-	days := a.Cfg.Int("log_retention_days")
-	if days < 1 {
-		days = 30
-	}
-	_ = a.Store.DeleteLogsBefore(now.AddDate(0, 0, -days))
+	a.RunLogCleanupAt(now)
 	_ = a.Store.DeleteExpiredEmailCodes(now)
 	_ = a.Store.DeleteExpiredOAuthStates(now)
 	_ = a.Store.DeleteExpiredAuthTickets(now)

@@ -36,10 +36,6 @@ func fileExpired(fc *repo.FileCode, now time.Time) bool {
 	return !fc.ExpiredAt.After(now)
 }
 
-func isLocalRefFC(fc *repo.FileCode) bool {
-	return fc != nil && fc.FilePath != nil && *fc.FilePath == "local-ref"
-}
-
 func (s *Server) lookupShareCode(code string, checkExpired bool) (*repo.FileCode, string) {
 	normalized, valid := s.App.NormalizeShareCode(code)
 	if !valid {
@@ -48,6 +44,9 @@ func (s *Server) lookupShareCode(code string, checkExpired bool) (*repo.FileCode
 	fc, err := s.App.Store.GetFileByCode(normalized)
 	if err != nil || fc == nil {
 		return nil, "文件不存在"
+	}
+	if fc.FilePath != nil && *fc.FilePath == "local-ref" {
+		return nil, "本地文件分享功能已移除"
 	}
 	if checkExpired && fileExpired(fc, repo.Now()) {
 		return nil, "文件已过期"
@@ -75,7 +74,7 @@ func (s *Server) buildSelectDetail(fc *repo.FileCode, st storage.Storage) (map[s
 	var downloadURL any
 	if fc.Text != nil {
 		downloadURL = nil
-	} else if fc.ExpiredCount >= 0 || isLocalRefFC(fc) {
+	} else if fc.ExpiredCount >= 0 {
 		downloadURL = s.App.ProxyDownloadURL(fc.Code)
 	} else {
 		ref := storage.FileRef{Code: fc.Code, Prefix: fc.Prefix, Suffix: fc.Suffix}

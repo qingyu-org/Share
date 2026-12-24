@@ -31,7 +31,7 @@ Share files like picking up a package: upload, hand over the code, retrieve.
 </tr>
 <tr>
 <td width="33%" valign="top"><b>Expire on your terms</b><br /><sub>Expire by day, hour, minute, or retrieval count (permanent shares are blocked), within hard limits. Expired shares are cleaned automatically with retryable background tasks.</sub></td>
-<td width="33%" valign="top"><b>Own your data</b><br /><sub>Local disk, S3, WebDAV, OneDrive, and OpenDAL backends. Existing NAS files can be shared as codes directly without copying.</sub></td>
+<td width="33%" valign="top"><b>Own your data</b><br /><sub>Local disk, S3, WebDAV, OneDrive, and OpenDAL backends, plus optional Redis for rate limiting and public config caching with automatic in-memory fallback.</sub></td>
 <td width="33%" valign="top"><b>Security first</b><br /><sub>scrypt password hashes, JWT session rotation, same-origin CSRF checks, per-user authorization boundaries, rate limits, and detailed audit logs.</sub></td>
 </tr>
 </table>
@@ -47,7 +47,7 @@ docker run -d --restart unless-stopped \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
   --name qingyu-share \
-  ghcr.io/qingyu-org/share:2.17.0 # x-release-please-version
+  ghcr.io/qingyu-org/share:2.18.0 # x-release-please-version
 ```
 
 Open `http://localhost:12345` to run the first-time setup. Pin a version in production; `latest` tracks the newest stable release.
@@ -83,7 +83,7 @@ docker compose run --rm --no-deps qingyu-share reset-admin-password
 - **Multi-stage build**: a Node stage pulls and builds the single 2024 theme (including the multi-user login, CAPTCHA, and paper-journal patches plus the Qingyu brand icon); a Go stage compiles a single binary; the Debian slim runtime keeps only the binary, static assets, and the glibc required by OpenDAL's native library.
 - **Data directory**: `/app/data` stores `filecodebox.db`, uploaded files, and more (the ip2region IPv4/IPv6 databases are embedded in the binary). Upgrading only requires swapping the image and keeping the volume.
 - **Single process**: keep `WORKERS=1`; in-process rate limiters and the config write lock are not shared across processes.
-- **Reverse proxy**: set `FORWARDED_ALLOW_IPS` to the proxy network and fill in **Public site URL** under **Auth & site** in the console so logs show the right client IP and OAuth callbacks are correct.
+- **Reverse proxy**: set `FORWARDED_ALLOW_IPS` to the proxy network and fill in **Public site URL** under **Site configuration → Site appearance** in the console so logs show the right client IP and OAuth callbacks are correct.
 - **Health check**: both the image and Compose define a `GET /health` health check that also responds 200 before setup.
 - **Build locally**: `docker build -t qingyu-share:local .`, then set `image` in `docker-compose.yml` to `qingyu-share:local` or use `build: .`.
 
@@ -101,6 +101,10 @@ Common environment variables:
 | `APP_BASE_DIR` | auto-detect | Root for static assets and data |
 | `DB_PATH` | `<data dir>/filecodebox.db` | SQLite database path |
 | `OPENDAL_CACHE_DIR` | `/tmp/opendal-go` | OpenDAL native library cache |
+| `REDIS_URL` | empty | Optional Redis URL (`redis://` or `rediss://`); enables Redis by default when set, also configurable under **System overview** |
+| `REDIS_ENABLED` | follows `REDIS_URL` | Explicitly enable / disable Redis (`1/0`) |
+| `REDIS_PREFIX` | `qingyu:share:` | Shared prefix for rate-limit and cache keys |
+| `REDIS_TIMEOUT_SECONDS` | `2` | Redis connect and health-probe timeout (1-30s); request-path calls wait at most 1s before falling back to in-process memory |
 
 ## 💻 Local preview and development
 
@@ -130,7 +134,7 @@ go build -o qingyu-share ./cmd/qingyu-share
 
 - Username / email + password login, email verification codes, OAuth2 login and account binding
 - Personal space (for both users and admins): uploads, downloads, held files, and activity records scoped to the signed-in account; daily / lifetime usage, per-user quotas, expiry, password-verified file renewal with window, cooldown and holding caps, and password-verified account renewal with cooldown and hard caps
-- Admin console: users and quotas, all files with responsibility labels and owner search, local file sharing, audit logs, auth and site settings, OAuth providers, the ip2region database, and the IP blacklist
+- Admin console: overview, users and quotas, all files with responsibility labels and owner search, site appearance and announcements, storage backends, login policy, SMTP, OAuth providers, CAPTCHA, access control, geo resolution, system overview and audit logs
 - Admin-configurable defaults: expiry mode / value, file-renewal days, unfinished upload retention, rate limits, cookie lifetimes, renewal window, and automatic IP ban thresholds
 - Admins can toggle guest uploads, login-required downloads, and registration; works smoothly from a single admin to a multi-user deployment
 - Every admin endpoint requires an admin identity, and user endpoints are isolated by the authenticated identity to prevent horizontal and vertical privilege escalation
@@ -138,9 +142,9 @@ go build -o qingyu-share ./cmd/qingyu-share
 ### Storage and AI
 
 - **Storage backends**: local directory, S3, WebDAV, OneDrive, and OpenDAL (S3 / GCS / Azure Blob, etc.)
-- **NAS local sharing**: mount an existing directory at `/app/data/local` and mint retrieval codes for files directly
+- **Optional Redis**: enable through deployment environment variables or **System overview** for distributed rate limits and public config caching; disabled or unreachable Redis falls back to in-process memory without blocking login, upload, download, or retrieval
 - **MCP**: Streamable HTTP with `share_text` and `share_file` tools; no token required by default, or require an admin token
-- **Auditing**: uploads, downloads, logins, and renewals record IP, region, file name, and size for 30 days by default
+- **Auditing**: uploads, downloads, logins, and renewals record IP, region, file name, and size, retained for 90 days by default (configurable in **Log audit**, with automatic batched cleanup)
 
 ## 📦 Migrating from legacy QingyuShare
 

@@ -34,6 +34,8 @@ const (
 	FileRenewDaysMax          = 365
 	ChunkExpireHoursDefault   = 24
 	ChunkExpireHoursMax       = 168
+	LogRetentionDaysDefault   = 90
+	LogRetentionDaysMax       = 3650
 	RateLimitCountMax         = 1000
 	RateLimitWindowMax        = 1440
 	AuthPolicySavedKey        = "auth_policy_saved"
@@ -147,7 +149,7 @@ var DefaultConfig = map[string]any{
 	"default_expire_style":         "day",
 	"default_expire_value":         1,
 	"file_renew_days":              FileRenewDaysDefault,
-	"log_retention_days":           30,
+	"log_retention_days":           LogRetentionDaysDefault,
 
 	"smtp_enabled":                0,
 	"smtp_host":                   "",
@@ -182,6 +184,11 @@ var DefaultConfig = map[string]any{
 	"ip_blacklist_threshold":        10,
 	"ip_blacklist_window_minutes":   10,
 	"ip_blacklist_duration_minutes": 60,
+
+	"redis_enabled":         0,
+	"redis_url":             "",
+	"redis_prefix":          "qingyu:share:",
+	"redis_timeout_seconds": 2,
 }
 
 // InternalConfigKeys are never exposed through the generic config API.
@@ -191,21 +198,40 @@ var InternalConfigKeys = map[string]bool{
 	"smtp_verified_sig":   true,
 	"cap_secret":          true,
 	"geetest_captcha_key": true,
+	"redis_url":           true,
 	AuthPolicySavedKey:    true,
 }
 
 // Settings is a concurrency-safe snapshot of defaults overlaid with the DB row.
 type Settings struct {
-	mu         sync.RWMutex
-	user       map[string]any
-	values     map[string]any
-	generation uint64
+	mu           sync.RWMutex
+	user         map[string]any
+	values       map[string]any
+	envOverrides map[string]any
+	generation   uint64
 }
 
 func NewSettings(user map[string]any) *Settings {
-	s := &Settings{}
+	s := &Settings{envOverrides: map[string]any{}}
 	s.Replace(user)
 	return s
+}
+
+// SetEnvOverrides installs deployment-level overrides (for example REDIS_URL).
+// Overrides apply on every Replace and always win over persisted values.
+func (s *Settings) SetEnvOverrides(overrides map[string]any) {
+	s.mu.Lock()
+	s.envOverrides = cloneMap(overrides)
+	user := cloneMap(s.user)
+	s.mu.Unlock()
+	s.Replace(user)
+}
+
+// EnvOverrides returns a copy of deployment-level overrides.
+func (s *Settings) EnvOverrides() map[string]any {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return cloneMap(s.envOverrides)
 }
 
 func (s *Settings) Replace(user map[string]any) {
@@ -220,10 +246,32 @@ func (s *Settings) Replace(user map[string]any) {
 	merged["themes_select"] = "themes/2024"
 	merged["themes_choices"] = cloneValue(DefaultConfig["themes_choices"])
 	s.mu.Lock()
+	for k, v := range s.envOverrides {
+		merged[k] = cloneValue(v)
+	}
 	s.user = cloneMap(user)
 	s.values = merged
 	s.generation++
 	s.mu.Unlock()
+}
+
+// StoredAll returns the persisted/default settings view without deployment
+// environment overrides. Use this when writing a full settings row so
+// environment-only values (for example Redis URLs) never leak into SQLite.
+func (s *Settings) StoredAll() map[string]any {
+	s.mu.RLock()
+	user := cloneMap(s.user)
+	s.mu.RUnlock()
+	merged := make(map[string]any, len(DefaultConfig)+len(user))
+	for k, v := range DefaultConfig {
+		merged[k] = cloneValue(v)
+	}
+	for k, v := range user {
+		merged[k] = cloneValue(v)
+	}
+	merged["themes_select"] = "themes/2024"
+	merged["themes_choices"] = cloneValue(DefaultConfig["themes_choices"])
+	return merged
 }
 
 // Generation increases whenever the settings snapshot is replaced, letting
@@ -280,6 +328,19 @@ func (s *Settings) All() map[string]any {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return cloneMap(s.values)
+}
+
+// StoredValue returns the persisted/default value for key without env overrides.
+func (s *Settings) StoredValue(key string) (any, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if v, ok := s.user[key]; ok {
+		return cloneValue(v), true
+	}
+	if v, ok := DefaultConfig[key]; ok {
+		return cloneValue(v), true
+	}
+	return nil, false
 }
 
 func (s *Settings) String(key string) string {

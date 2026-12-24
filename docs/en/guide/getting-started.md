@@ -51,6 +51,10 @@ Sign in with the admin account you set during setup (defaults to `admin`) and th
 | `ACCESS_LOG` | `false` (production) | Enable HTTP access logs; set to `true` when debugging requests |
 | `FORWARDED_ALLOW_IPS` | empty | Which proxies may set `X-Forwarded-*`; set the proxy network behind a reverse proxy, otherwise logs and rate limits only see the proxy IP |
 | `TIMEOUT_KEEP_ALIVE` | `5` | HTTP Keep-Alive idle timeout in seconds; raise it behind a reverse proxy to reduce reconnects |
+| `REDIS_URL` | empty | Optional Redis URL (`redis://` / `rediss://`); setting it enables Redis by default |
+| `REDIS_ENABLED` | follows `REDIS_URL` | Explicitly enable or disable Redis (`1/0`); leave unset to use in-process rate limits and caching |
+| `REDIS_PREFIX` | `qingyu:share:` | Shared prefix for rate-limit and cache keys |
+| `REDIS_TIMEOUT_SECONDS` | `2` | Redis connect and health-probe timeout (1-30s); request-path calls wait at most 1s before falling back to in-process memory |
 
 Production deployments output only warning, error, and other key events by default. Docker retains at most three 10 MB log files.
 
@@ -76,7 +80,7 @@ go build -o qingyu-share ./cmd/qingyu-share
 
 The repository does not ship the built `themes/`: running from source gives you a fully usable `/console/`, while the public homepage `/` needs theme assets. Docker builds them automatically.
 
-Behind a reverse proxy, pass `Host` and `X-Forwarded-Proto`, and set `FORWARDED_ALLOW_IPS` (Docker) or `trusted_proxies` (console → Auth & Site) so logs, rate limits and Secure cookies behave correctly.
+Behind a reverse proxy, pass `Host` and `X-Forwarded-Proto`, and set `FORWARDED_ALLOW_IPS` (Docker) or `trusted_proxies` (console → Login verification → Login policy) so logs, rate limits and Secure cookies behave correctly.
 
 ## Usage
 
@@ -97,7 +101,7 @@ Behind a reverse proxy, pass `Host` and `X-Forwarded-Proto`, and set `FORWARDED_
    - Open `http://localhost:12345/setup` on first run and set the admin password
    - Visit `http://localhost:12345/console/` and sign in with the admin account you set during setup
    - Admins can switch between **Admin** and **User** from the top-left; regular users only see the user interface
-   - Create users under **Users**, and adjust registration, quotas and upload/download policy under **Auth & Site**
+   - Create users under **Users**, and adjust registration, quotas and upload/download policy under **Login verification → Login policy**
 
 ## Next Steps
 

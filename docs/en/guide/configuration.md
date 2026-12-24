@@ -6,7 +6,7 @@ QingyuShare provides rich configuration options. Prefer the admin panel; directl
 
 QingyuShare supports two configuration methods:
 
-1. **Console Settings** (Recommended): Open `/console/` and use **Auth & Site** or **System & IP database**
+1. **Console Settings** (Recommended): Open `/console/` and use **Site configuration / Login verification / System**
 2. **Database Configuration**: Configuration is stored in the `data/filecodebox.db` database
 
 ::: tip Note
@@ -138,6 +138,27 @@ The setup page is shown automatically while the system is uninitialized. Complet
 | `trusted_proxies` | list | `[]` | Trusted reverse-proxy IPs used to resolve client addresses |
 
 This setting prevents brute-force attacks on extraction codes.
+
+## Logs and Optional Redis
+
+### Log Retention
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| `log_retention_days` | int | `90` | Audit log retention in days (1-3650); expired rows are removed hourly in batches by a background task. Configurable under **System → Log audit**, which also triggers a cleanup immediately |
+
+### Redis Cache (Optional)
+
+Redis is disabled by default and is not required for single-instance deployments. When enabled it backs distributed rate limiting and public config caching; connection failures or timeouts automatically degrade to in-process rate limiting and uncached reads without blocking login, upload, download, retrieval, or settings saves.
+
+| Setting | Environment variable | Default | Description |
+|---------|----------------------|---------|-------------|
+| `redis_enabled` | `REDIS_ENABLED` | `0` | Enable Redis; setting only `REDIS_URL` enables it automatically |
+| `redis_url` | `REDIS_URL` | empty | `redis://` or `rediss://` URL, optionally with username, password, and database index; never returned in clear text |
+| `redis_prefix` | `REDIS_PREFIX` | `qingyu:share:` | Shared prefix for rate-limit and cache keys |
+| `redis_timeout_seconds` | `REDIS_TIMEOUT_SECONDS` | `2` | Connect and health-probe timeout (1-30 seconds); request-path calls wait at most 1 second before falling back to in-process memory |
+
+Environment variables override database and console settings. Fields controlled by the environment are disabled in **System overview** with an explanatory notice, and saving from the console never overwrites the environment value. Reused keys: `config:auth` and `config:public` hold public config for 30 seconds (invalidated immediately when settings or OAuth providers change), while `ratelimit:{bucket}:{identity}:{windowSeconds}` stores rate-limit counters.
 
 ## Storage Settings
 

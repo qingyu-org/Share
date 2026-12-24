@@ -13,9 +13,8 @@ QingyuShare does not ship with a default admin password. Open the site in your b
 Change the admin password through the console:
 
 1. Open `/console/` and sign in with your admin account
-2. Switch to **Admin** in the top-left
-3. Open **System & IP database**
-4. Use the **Admin password** form with the current and new password
+2. Open **Personal → Profile** from the sidebar
+3. Use **Password security** with the current and new password (the admin account name is under **Admin account name**; the admin identity always stays bound to the built-in admin account)
 
 The admin password is stored as a scrypt hash. Changing it rotates the JWT secret, so every admin and user session is invalidated immediately. Do not write a plaintext password to the database.
 
@@ -229,7 +228,7 @@ server {
 QingyuShare only reads forwarding headers when the direct peer is a trusted proxy; otherwise it always uses the peer address, so clients cannot spoof `X-Forwarded-For` to bypass rate limits. Two ways to trust a proxy:
 
 - Docker: set `FORWARDED_ALLOW_IPS` to the proxy network;
-- Source deployment: add the proxy to `trusted_proxies` under **Auth & Site**.
+- Source deployment: add the proxy to `trusted_proxies` under **Login verification → Login policy**.
 
 The reverse proxy should send:
 
@@ -244,7 +243,7 @@ proxy_set_header X-Forwarded-Proto $scheme;
 
 **1.1 Public site URL**
 
-Behind a domain or reverse proxy, set **Public site URL** under Auth & Site (for example `https://files.example.com`). OAuth callback URLs are then derived from that setting instead of the request Host header.
+Behind a domain or reverse proxy, set **Public site URL** under **Site configuration → Site appearance** (for example `https://files.example.com`). OAuth callback URLs are then derived from that setting instead of the request Host header.
 
 **2. Request Body Size Limit**
 
@@ -311,7 +310,7 @@ Before deploying QingyuShare, confirm the following security configurations:
 }
 ```
 
-The admin password is not part of the config file; change it under **Admin → System & IP database → Admin password**.
+The admin password is not part of the config file; change it under **Personal → Profile → Password security**.
 
 ### Internal Service Configuration
 

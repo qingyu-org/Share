@@ -7,7 +7,7 @@ First-run setup only asks for the admin account name, password and site name; up
 ## Admin account
 
 - Set the admin account name (default `admin`) and password on the setup page. The admin is not stored in the regular user table.
-- Rename it under **Admin → System & IP database → Admin account**. Renaming requires the current password and rotates the JWT secret, invalidating every session.
+- Rename it under **Personal** → **Profile** → **Admin account name** (the admin identity always stays bound to the built-in admin account). Renaming requires the current password and rotates the JWT secret, invalidating every session.
 - Regular users cannot register a name equal to the admin account.
 - Forgot the admin password: stop the service and run `./qingyu-share reset-admin-password`, then enter the new password twice interactively. The command only updates the admin password hash and rotates `jwt_secret`; users, shares and other configuration remain intact, while existing sessions are invalidated. With Docker, stop the service first and run `docker compose stop file-code-box && docker compose run --rm --no-deps file-code-box reset-admin-password`.
 
@@ -19,7 +19,7 @@ The recommended combination is **login required to upload, guest downloads allow
 - `download_require_login=0`: anyone with a pickup code can download.
 - Set `open_upload=1` to restore guest uploads.
 
-Both switches live under **Admin → Auth & Site → Access**.
+Both switches live under **Admin → Login verification → Login policy → Access**.
 
 ## User center
 
@@ -29,12 +29,12 @@ Users can view daily and lifetime upload/download traffic and counts, held files
 
 The admin console includes:
 
-- Overview: users, files, today's uploads/downloads, guest traffic, top regions, recent activity.
-- User management: create, edit, disable, renew, reset password, force logout, unlock, delete, per-user daily/lifetime/storage quota overrides.
-- Files with responsibility labels and owner search, plus audit logs with IP/region filtering.
-- Auth & site settings: branding, public site URL, login methods, SMTP, file size and site storage caps, allowed file types and expiry modes, default expiry mode/value, share retention cap, file-renewal default days, unfinished upload retention, global quota defaults, max retrieval count per share, renewal policy, cookie lifetimes, rate limits, automatic IP-ban policy, log retention, ip2region, and the IP blacklist.
-- OAuth2 providers (authorization code flow) for your own SSO.
-- System page: storage, ip2region status/update, admin password and account name.
+- **Operations**: overview (users, files, today's uploads/downloads, 7-day trend, top regions, storage overview and access-protection status), user management, and file management.
+- **Site configuration**: site appearance (name, icon, description, public URL and public page appearance), announcements (announcement, SEO keywords and robots.txt), and storage (upload/retrieval policy, storage backends and MCP access).
+- **Login verification**: login policy (access, registration, login methods, quotas, sessions, renewal and rate limits), email service (SMTP and test email), OAuth2 / OIDC providers, and human verification (Cap / GeeTest v4).
+- **Security**: access control (auto-ban policy and IP / CIDR blacklist) and geo resolution (embedded ip2region IPv4 / IPv6 status and region logging toggle).
+- **System**: system overview (version, runtime, SQLite, storage, geo, CAPTCHA, Redis status/config, log cleanup state and background tasks) and log audit (retention policy, filters and audit records).
+- **Personal**: profile (avatar, account details, password security, third-party bindings, sessions and admin account name).
 
 ## Registration requirements
 
@@ -55,7 +55,7 @@ Register this callback URL in your SSO application:
 https://your-domain/auth/oauth/callback
 ```
 
-Set **Public site URL** (`public_url`) under Auth & Site so the callback is derived from configuration rather than the request Host header. Without it the request host is used, matching older deployments.
+Set **Public site URL** (`public_url`) under **Site configuration → Site appearance** so the callback is derived from configuration rather than the request Host header. Without it the request host is used, matching older deployments.
 
 The callback exchanges a one-time ticket for a session, so the long-lived token never appears in the address bar.
 
@@ -82,7 +82,7 @@ Quotas come in three layers:
 | Lifetime download bytes `download_bytes_limit` | Cumulative | Once reached, the account cannot download anything |
 | Storage `storage_bytes_limit` | Currently held files | Checked against the total size already held before upload |
 
-Admins set global defaults under **Auth & Site** and override per user in the edit dialog; empty follows the global default, `0` means unlimited.
+Admins set global defaults under **Login verification → Login policy** and override per user in the edit dialog; empty follows the global default, `0` means unlimited.
 
 Count-based expiry (`count`) is also capped by the global `max_expire_count` (default 1000); larger values are rejected with 400 so a share cannot silently become permanent. Time-based shares remain limited by `max_save_seconds` (7 days by default when unset).
 
@@ -113,13 +113,13 @@ Console responses carry a strict CSP (same-origin scripts only), `X-Frame-Option
 
 ## Audit and IP region
 
-Uploads, downloads, logins, registrations, renewals and admin actions are written to `access_logs`, retained for 30 days by default (`log_retention_days`). Each record includes user, file, size, IP, User-Agent and region.
+Uploads, downloads, logins, registrations, renewals and admin actions are written to `access_logs`, retained for 90 days by default (`log_retention_days`, configurable under **System → Log audit**, with automatic batched cleanup). Each record includes user, file, size, IP, User-Agent and region.
 
 IP regions use the embedded ip2region xdb databases (IPv4 + IPv6):
 
 - Every image or release build downloads the latest `ip2region_v4.xdb` and `ip2region_v6.xdb` and embeds them, so no runtime download is required.
 - Private and reserved addresses are displayed as **Local network** / **Reserved address** instead of raw Reserved fields.
-- IPv4/IPv6 readiness is shown under **System → IP database**; `ip2region_xdb_path` can still override the IPv4 file.
+- IPv4/IPv6 readiness is shown under **Security → Geo resolution**; `ip2region_xdb_path` can still override the IPv4 file.
 - Turning off **Record IP region** keeps only the IP in logs.
 
 ## Human verification

@@ -1,0 +1,4 @@
+This placeholder keeps //go:embed data compilable on a clean checkout.
+Every image and release build downloads the latest ip2region_v4.xdb and
+ip2region_v6.xdb into this directory before compiling; those .xdb files are
+ignored by git.

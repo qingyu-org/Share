@@ -22,6 +22,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/qingyu-org/Share/internal/apperr"
+	"github.com/qingyu-org/Share/internal/config"
 	"github.com/qingyu-org/Share/internal/logger"
 	"github.com/qingyu-org/Share/internal/security"
 	"github.com/qingyu-org/Share/internal/service"
@@ -145,11 +146,15 @@ func (s *Server) commonMiddleware(next http.Handler) http.Handler {
 		}
 		start := time.Now()
 		nonce := ""
+		csp := ""
 		if r.URL.Path == "/console" || r.URL.Path == "/console/" {
 			nonce = newCSPNonce()
+			snapshot := s.App.Cfg.All()
 			r = r.WithContext(context.WithValue(r.Context(), cspNonceKey{}, nonce))
+			r = r.WithContext(context.WithValue(r.Context(), configSnapshotKey{}, snapshot))
+			csp = s.consoleCSP(nonce, snapshot, isSafeConsoleRequest(r))
 		}
-		applySecurityHeaders(rec.Header(), r, s.consoleCSP(nonce))
+		applySecurityHeaders(rec.Header(), r, csp)
 		defer func() {
 			if logger.AccessLogEnabled() {
 				status := rec.status
@@ -172,6 +177,22 @@ func applyCORSHeaders(h http.Header, r *http.Request) {
 }
 
 type cspNonceKey struct{}
+
+type configSnapshotKey struct{}
+
+func isSafeConsoleRequest(r *http.Request) bool {
+	value := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("safe")))
+	return value == "1" || value == "true" || value == "yes"
+}
+
+// requestConfig returns the per-request settings snapshot captured alongside
+// the CSP decision, so HTML and headers are generated from one consistent view.
+func (s *Server) requestConfig(r *http.Request) map[string]any {
+	if cfg, ok := r.Context().Value(configSnapshotKey{}).(map[string]any); ok {
+		return cfg
+	}
+	return s.App.Cfg.All()
+}
 
 func newCSPNonce() string {
 	buf := make([]byte, 18)
@@ -203,22 +224,45 @@ func addUnique(list []string, values ...string) []string {
 	return list
 }
 
-func (s *Server) consoleCSP(nonce string) string {
+func (s *Server) consoleCSP(nonce string, cfg map[string]any, safeMode bool) string {
 	script := []string{"'self'"}
 	if nonce != "" {
 		script = append(script, "'nonce-"+nonce+"'")
 	}
 	connect := []string{"'self'"}
 	frame := []string{"'self'", "blob:"}
-	if s.App.CaptchaEnabled() {
-		cfg := s.App.CaptchaPublicConfig()
-		if provider, _ := cfg["provider"].(string); provider == "cap" {
+	style := []string{"'self'", "'unsafe-inline'"}
+	font := []string{"'self'", "data:"}
+	if !safeMode && strings.TrimSpace(cfgString(cfg, "custom_css")) != "" {
+		// Custom CSS may import remote stylesheets or load webfonts. Scripts and
+		// connections stay same-origin; only style/font sources are relaxed.
+		style = addUnique(style, "https:")
+		font = addUnique(font, "https:")
+	}
+	captchaEnabled := config.BoolValue(cfg["captcha_enabled"])
+	provider := strings.ToLower(strings.TrimSpace(cfgString(cfg, "captcha_provider")))
+	if provider != service.CaptchaProviderGeetest {
+		provider = service.CaptchaProviderCap
+	}
+	configured := false
+	if provider == service.CaptchaProviderCap {
+		configured = strings.TrimSpace(cfgString(cfg, "cap_api_endpoint")) != "" && strings.TrimSpace(cfgString(cfg, "cap_secret")) != ""
+	} else {
+		configured = strings.TrimSpace(cfgString(cfg, "geetest_captcha_id")) != "" && strings.TrimSpace(cfgString(cfg, "geetest_captcha_key")) != ""
+	}
+	if captchaEnabled && configured {
+		if provider == service.CaptchaProviderCap {
 			script = addUnique(script, "'wasm-unsafe-eval'")
-			capCfg, _ := cfg["cap"].(map[string]any)
-			widgetScript, _ := capCfg["widget_script"].(string)
-			endpoint, _ := capCfg["endpoint"].(string)
-			wasmURL, _ := capCfg["wasm_url"].(string)
-			hashwxURL, _ := capCfg["hashwx_url"].(string)
+			widgetScript := strings.TrimSpace(cfgString(cfg, "cap_widget_script"))
+			if widgetScript == "" {
+				widgetScript = "https://cdn.jsdelivr.net/npm/cap-widget@0.1.69"
+			}
+			endpoint := strings.TrimSpace(cfgString(cfg, "cap_api_endpoint"))
+			if endpoint != "" && !strings.HasSuffix(endpoint, "/") {
+				endpoint += "/"
+			}
+			wasmURL := strings.TrimSpace(cfgString(cfg, "cap_wasm_url"))
+			hashwxURL := strings.TrimSpace(cfgString(cfg, "cap_hashwx_url"))
 			if origin := urlOrigin(widgetScript); origin != "" {
 				script = addUnique(script, origin)
 				connect = addUnique(connect, origin)
@@ -236,14 +280,14 @@ func (s *Server) consoleCSP(nonce string) string {
 				script = addUnique(script, "https://cdn.jsdelivr.net")
 				connect = addUnique(connect, "https://cdn.jsdelivr.net")
 			}
-		} else if provider == "geetest" {
+		} else {
 			script = addUnique(script, "https://*.geetest.com")
 			connect = addUnique(connect, "https://*.geetest.com")
 			frame = addUnique(frame, "https://*.geetest.com")
 		}
 	}
-	return fmt.Sprintf("default-src 'self'; script-src %s; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src %s; frame-src %s; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
-		strings.Join(script, " "), strings.Join(connect, " "), strings.Join(frame, " "))
+	return fmt.Sprintf("default-src 'self'; script-src %s; worker-src 'self' blob:; style-src %s; img-src 'self' data: blob: https:; font-src %s; connect-src %s; frame-src %s; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+		strings.Join(script, " "), strings.Join(style, " "), strings.Join(font, " "), strings.Join(connect, " "), strings.Join(frame, " "))
 }
 
 func applySecurityHeaders(h http.Header, r *http.Request, csp string) {

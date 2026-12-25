@@ -3,7 +3,7 @@ services:
   file-code-box:
     # 用本仓库代码运行时：docker build -t qingyushare:local . 后把 image 改成
     # qingyushare:local，或直接把这一行换成 build: .
-    image: ghcr.io/qingyu-org/share:2.18.0 # x-release-please-version
+    image: ghcr.io/qingyu-org/share:2.19.0 # x-release-please-version
     volumes:
       - fcb-data:/app/data:rw
     restart: unless-stopped

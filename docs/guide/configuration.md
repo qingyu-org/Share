@@ -138,6 +138,23 @@
 
 此外还可在控制台配置 `login_count` / `login_minute`、`upload_count` / `upload_minute`，以及 IP 自动拉黑阈值 `ip_blacklist_enabled`、`ip_blacklist_threshold`、`ip_blacklist_window_minutes`、`ip_blacklist_duration_minutes`。
 
+## 站点定制与页脚
+
+| 配置项 | 类型 | 默认值 | 说明 |
+|--------|------|--------|------|
+| `custom_css` | string | `""` | 自定义 CSS（不超过 256 KB），以 `/site/custom.css?v=<hash>` 在控制台与公开页 `<head>` 中、主题样式后加载 |
+| `custom_js` | string | `""` | 自定义 JS（不超过 256 KB），以 `/site/custom.js?v=<hash>` 通过 `defer` 在页面脚本后加载 |
+| `icp_number` | string | `""` | 自定义备案号（不超过 120 字），填写后显示在公开页页脚并链接至工信部备案查询 |
+| `gongan_number` | string | `""` | 自定义公网安备（不超过 120 字），自动提取数字编号并链接至公安备案查询 |
+| `personal_homepage_url` | string | `""` | 个人主页 URL，仅支持 `http(s)` 完整地址；留空不显示 |
+| `personal_blog_url` | string | `""` | 个人博客 URL，仅支持 `http(s)` 完整地址；留空不显示 |
+
+- 页脚四项均可独立留空；全部留空时公开页不渲染页脚。页脚直接由服务端写入公开页 HTML，不产生额外请求。
+- 自定义 CSS / JS 使用内容哈希作为版本号：版本匹配时返回长期 `immutable` 缓存，页面 HTML 保持 `no-cache` 以立即指向新版本；未带版本或版本不匹配时返回 `no-cache`，并支持 `ETag` / `304`。
+- 仅配置自定义 CSS 时控制台 CSP 才放宽 `style-src` / `font-src` 到 `https:`；`script-src` / `connect-src` 始终同源，不随自定义 JS 放宽。请只粘贴可信代码。
+- 安全恢复模式：访问 `/console/?safe=1`（或 `?safe=true`）可跳过自定义 CSS / JS 加载，使用现有管理员账号登录后清空「站点定制」配置。
+- 控制台与公开页默认使用系统字体栈，不内置或引用外部网络字体；自定义字体可通过 `custom_css` 的 `@font-face` 设置并覆盖 `--font-body` / `--font-display`（控制台）或 `--p-font-body` / `--p-font-display`（公开页）。`<head>` 提前加载的是样式表，远程字体仍受 `font-display` 控制，必要时使用 `font-display: block` 并预加载字体。
+
 ## 日志与可选 Redis
 
 ### 日志保留

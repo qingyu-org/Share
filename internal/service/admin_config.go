@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/qingyu-org/Share/internal/apperr"
 	"github.com/qingyu-org/Share/internal/cache"
@@ -190,6 +191,55 @@ func (a *App) UpdateAdminConfig(ctx context.Context, data map[string]any) error 
 			return apperr.BadRequest(err.Error())
 		}
 		next["public_url"] = normalized
+	}
+	for _, key := range []string{"personal_homepage_url", "personal_blog_url"} {
+		if _, changed := updateData[key]; !changed {
+			continue
+		}
+		raw := strings.TrimSpace(fmt.Sprint(next[key]))
+		if next[key] == nil {
+			raw = ""
+		}
+		if raw != "" {
+			if len(raw) > config.CustomURLMaxBytes || !isHTTPURL(raw) {
+				label := "个人主页链接"
+				if key == "personal_blog_url" {
+					label = "个人博客链接"
+				}
+				return apperr.BadRequest(label + "必须是 http(s) 完整 URL，且不超过 512 字节")
+			}
+		}
+		next[key] = raw
+	}
+	for _, key := range []string{"icp_number", "gongan_number"} {
+		if _, changed := updateData[key]; !changed {
+			continue
+		}
+		raw := ""
+		if next[key] != nil {
+			raw = strings.Join(strings.Fields(fmt.Sprint(next[key])), " ")
+		}
+		if utf8.RuneCountInString(raw) > config.CustomLabelMaxRunes {
+			return apperr.BadRequest("备案信息不能超过 120 个字符")
+		}
+		next[key] = raw
+	}
+	for _, key := range []string{"custom_css", "custom_js"} {
+		if _, changed := updateData[key]; !changed {
+			continue
+		}
+		raw := ""
+		if next[key] != nil {
+			raw = fmt.Sprint(next[key])
+		}
+		if len(raw) > config.CustomCodeMaxBytes {
+			label := "自定义 CSS"
+			if key == "custom_js" {
+				label = "自定义 JS"
+			}
+			return apperr.BadRequest(label + "不能超过 256 KB")
+		}
+		next[key] = raw
 	}
 	intAt := func(key string) int64 {
 		v, _ := config.IntValue(next[key])

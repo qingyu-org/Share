@@ -36,6 +36,9 @@ const (
 	ChunkExpireHoursMax       = 168
 	LogRetentionDaysDefault   = 90
 	LogRetentionDaysMax       = 3650
+	CustomCodeMaxBytes        = 256 * 1024
+	CustomLabelMaxRunes       = 120
+	CustomURLMaxBytes         = 512
 	RateLimitCountMax         = 1000
 	RateLimitWindowMax        = 1440
 	AuthPolicySavedKey        = "auth_policy_saved"
@@ -45,17 +48,23 @@ const (
 // DefaultConfig mirrors the Python DEFAULT_CONFIG exactly; the SQLite keyvalue
 // row `settings` stores a JSON object of overrides merged over these values.
 var DefaultConfig = map[string]any{
-	"file_storage":   "local",
-	"storage_path":   "",
-	"storage_limit":  0,
-	"name":           "清羽分享",
-	"description":    "轻量、安全的文件与文本分享服务",
-	"site_icon":      "",
-	"public_url":     "",
-	"notify_title":   "系统通知",
-	"notify_content": `欢迎使用清羽分享，本程序开源于 <a href="https://github.com/qingyu-org/Share" target="_blank" rel="noopener">GitHub</a>，欢迎 Star 和 Fork。`,
-	"page_explain":   "请勿上传或分享违法内容。根据《中华人民共和国网络安全法》、《中华人民共和国刑法》、《中华人民共和国治安管理处罚法》等相关规定。 传播或存储违法、违规内容，会受到相关处罚，严重者将承担刑事责任。本站坚决配合相关部门，确保网络内容的安全，和谐，打造绿色网络环境。",
-	"keywords":       "清羽分享, QingyuShare, 文件分享, 文件中转, 口令分享",
+	"file_storage":          "local",
+	"storage_path":          "",
+	"storage_limit":         0,
+	"name":                  "清羽分享",
+	"description":           "轻量、安全的文件与文本分享服务",
+	"site_icon":             "",
+	"public_url":            "",
+	"custom_css":            "",
+	"custom_js":             "",
+	"icp_number":            "",
+	"gongan_number":         "",
+	"personal_homepage_url": "",
+	"personal_blog_url":     "",
+	"notify_title":          "系统通知",
+	"notify_content":        `欢迎使用清羽分享，本程序开源于 <a href="https://github.com/qingyu-org/Share" target="_blank" rel="noopener">GitHub</a>，欢迎 Star 和 Fork。`,
+	"page_explain":          "请勿上传或分享违法内容。根据《中华人民共和国网络安全法》、《中华人民共和国刑法》、《中华人民共和国治安管理处罚法》等相关规定。 传播或存储违法、违规内容，会受到相关处罚，严重者将承担刑事责任。本站坚决配合相关部门，确保网络内容的安全，和谐，打造绿色网络环境。",
+	"keywords":              "清羽分享, QingyuShare, 文件分享, 文件中转, 口令分享",
 
 	"s3_access_key_id":     "",
 	"s3_secret_access_key": "",
@@ -862,6 +871,12 @@ func (s *Settings) PublicConfig() map[string]any {
 		"default_expire_value":   s.DefaultExpireValue(),
 		"file_renew_days":        s.FileRenewDays(),
 		"background":             s.String("background"),
+		"footer": map[string]any{
+			"icp_number":            s.String("icp_number"),
+			"gongan_number":         s.String("gongan_number"),
+			"personal_homepage_url": s.String("personal_homepage_url"),
+			"personal_blog_url":     s.String("personal_blog_url"),
+		},
 	}
 }
 

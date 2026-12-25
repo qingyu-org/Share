@@ -402,7 +402,7 @@ a:focus-visible, .btn:focus-visible, .icon-btn:focus-visible, .nav button:focus-
 .title-block h1 { margin: 2px 0 0; font-size: 21px; letter-spacing: -0.02em; }
 .title-block p { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
 .topbar-actions { margin-left: auto; display: flex; align-items: center; gap: 9px; }
-.content { padding: 24px 26px 56px; max-width: 1500px; }
+.content { padding: 24px 26px 56px; max-width: 1500px; margin: 0 auto; }
 
 .card {
   min-width: 0;
@@ -1059,9 +1059,9 @@ html.dark .modal-backdrop {
   --paper-highlight: rgba(240, 198, 92, .38);
   --paper-grid: rgba(83, 63, 36, .038);
   --paper-grid-strong: rgba(83, 63, 36, .05);
-  --font-body: "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
-  --font-display: "LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", "FangSong", "Noto Serif SC", serif;
-  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+  --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
 /* html.dark */
 :root.dark {
@@ -1467,10 +1467,16 @@ tbody tr:hover { background: color-mix(in srgb, var(--paper-highlight) 22%, tran
 
 .switch i {
   border: 1.5px solid var(--line-strong);
-  border-radius: 8px 4px 9px 5px / 5px 9px 4px 8px;
+  border-radius: 999px;
   background: var(--panel-soft);
 }
-.switch i::after { background: var(--panel-solid); border: 1px solid var(--line-strong); box-shadow: 1px 1px 0 rgba(73, 57, 35, .14); }
+.switch i::after {
+  top: 1.5px;
+  left: 1.5px;
+  background: var(--panel-solid);
+  border: 1px solid var(--line-strong);
+  box-shadow: 1px 1px 0 rgba(73, 57, 35, .14);
+}
 .switch input:checked + i { background: var(--accent); border-color: var(--accent); }
 .switch input:focus-visible + i { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 .switch-row { border-bottom: 1px dashed var(--line); }
@@ -1748,7 +1754,7 @@ html.dark .sidebar-user .avatar, html.dark .sidebar-user .avatar .avatar-initial
 .overview-stats .stat.accent .stat-label svg { background: rgba(255, 255, 255, .14); color: inherit; }
 .overview-stats .stat-value { margin-top: 10px; font-size: 28px; }
 .overview-stats .stat-sub { margin-top: 3px; }
-.overview-grid { display: grid; gap: 16px; align-items: start; }
+.overview-grid { display: grid; gap: 16px; align-items: stretch; }
 .overview-main-grid { grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); }
 .overview-secondary-grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); }
 .overview-grid > .card + .card { margin-top: 0; }
@@ -2003,7 +2009,7 @@ form.card > .form-actions:last-child { margin-top: 0; }
 .topbar {
   height: var(--topbar-height);
   min-height: var(--topbar-height);
-  padding: 12px 26px;
+  padding: 12px max(26px, calc((100% - 1500px) / 2 + 26px));
   box-sizing: border-box;
   background: color-mix(in srgb, var(--bg) 96%, transparent);
 }
@@ -2068,7 +2074,7 @@ html.dark .topbar { background: color-mix(in srgb, var(--bg) 96%, transparent); 
 html.dark .page-tabs button.active { box-shadow: 2px 2px 0 rgba(0, 0, 0, .28); }
 
 /* Dashboard: region and storage cards share one row height. */
-.overview-grid { align-items: start; }
+.overview-grid { align-items: stretch; }
 .overview-secondary-grid { align-items: stretch; }
 .overview-secondary-grid > .card {
   height: 100%;
@@ -2131,7 +2137,7 @@ html.dark .page-tabs button.active { box-shadow: 2px 2px 0 rgba(0, 0, 0, .28); }
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--layout-gap);
-  align-items: start;
+  align-items: stretch;
 }
 .profile-grid > .card + .card { margin-top: 0; }
 .profile-card { min-width: 0; }
@@ -2167,7 +2173,7 @@ html.dark .page-tabs button.active { box-shadow: 2px 2px 0 rgba(0, 0, 0, .28); }
   gap: var(--layout-gap);
   align-items: stretch;
 }
-.system-grid-secondary { align-items: start; }
+.system-grid-secondary { align-items: stretch; }
 .system-grid > .card + .card { margin-top: 0; }
 .system-grid > .card { min-width: 0; }
 .system-grid .status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -2230,4 +2236,16 @@ html.dark .profile-hero {
 html.dark .profile-hero-avatar .avatar,
 html.dark .page-tabs button.active {
   box-shadow: 2px 2px 0 rgba(0, 0, 0, .28);
+}
+
+/* Custom code editors on the site customization page. */
+.code-editor {
+  min-height: 220px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+  resize: vertical;
 }

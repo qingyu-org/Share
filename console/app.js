@@ -103,6 +103,7 @@ const ICONS = {
   arrowUp: '<path d="m18 15-6-6-6 6"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
   moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/>',
+  code: '<path d="m8 6-6 6 6 6"/><path d="m16 6 6 6-6 6"/>',
 };
 
 function icon(name, size) {
@@ -847,6 +848,7 @@ const NAV = {
         ['site', '站点外观', 'edit'],
         ['notice', '站点公告', 'mail'],
         ['storage', '存储介质', 'drive'],
+        ['custom', '站点定制', 'code'],
       ],
     },
     {
@@ -893,6 +895,7 @@ const TITLES = {
   'admin/site': ['站点外观', '站点名称、说明、公开地址与公开页外观'],
   'admin/notice': ['站点公告', '公告内容、SEO 关键词与 robots.txt'],
   'admin/storage': ['存储介质', '上传与取件策略、存储后端与 MCP 接入'],
+  'admin/custom': ['站点定制', '自定义 CSS / JS 与公开页页脚链接'],
   'admin/auth': ['登录策略', '准入、注册、会话、配额与频率限制'],
   'admin/email': ['邮件服务', 'SMTP 配置、验证码策略与测试邮件'],
   'admin/oauth': ['三方接入', 'OAuth2 / OIDC 服务商与回调配置'],
@@ -1233,6 +1236,7 @@ async function buildView(mode, view, params) {
     const [auth, cfg] = await Promise.all([api('/admin/auth-settings'), api('/admin/config/get')]);
     return adminStorageHtml(auth, cfg);
   }
+  if (view === 'custom') return adminCustomHtml(await api('/admin/config/get'));
   if (view === 'auth') return adminAuthHtml(await api('/admin/auth-settings'));
   if (view === 'email') return adminEmailHtml(await api('/admin/auth-settings'));
   if (view === 'oauth') return adminOAuthHtml(await api('/admin/oauth-providers'));
@@ -2690,6 +2694,68 @@ function adminNoticeHtml(cfg) {
         </div>
       </div>
       ${settingsActions('保存公告与 SEO')}
+    </form>`;
+}
+
+function adminCustomHtml(cfg) {
+  const data = cfg || {};
+  const v = (key, fallback = '') => e(data[key] ?? fallback);
+  return `
+    <form data-form="advanced-settings" class="stack settings-page">
+      <section class="card settings-section">
+        <div class="card-head"><div><h2>页脚链接</h2><p>四项均可独立留空；未填写的不显示，全部留空时公开页不渲染页脚</p></div><span class="tag">公开页</span></div>
+        <div class="card-body">
+          <div class="form-grid">
+            <div class="field">
+              <label for="advanced-icp_number">自定义备案号</label>
+              <input class="input" id="advanced-icp_number" name="icp_number" value="${v('icp_number')}" placeholder="例如：鄂ICP备2026000000号-1">
+              <p class="field-hint">显示在公开页页脚，点击前往工信部备案查询（beian.miit.gov.cn）</p>
+            </div>
+            <div class="field">
+              <label for="advanced-gongan_number">自定义公网安备</label>
+              <input class="input" id="advanced-gongan_number" name="gongan_number" value="${v('gongan_number')}" placeholder="例如：鄂公网安备42000000000000号">
+              <p class="field-hint">显示在公开页页脚，自动提取数字编号并链接到公安备案查询</p>
+            </div>
+            <div class="field">
+              <label for="advanced-personal_homepage_url">自定义个人主页</label>
+              <input class="input" id="advanced-personal_homepage_url" name="personal_homepage_url" value="${v('personal_homepage_url')}" placeholder="https://example.com">
+              <p class="field-hint">填写后页脚显示「个人主页」链接；仅支持 http(s) 完整 URL</p>
+            </div>
+            <div class="field">
+              <label for="advanced-personal_blog_url">自定义个人博客</label>
+              <input class="input" id="advanced-personal_blog_url" name="personal_blog_url" value="${v('personal_blog_url')}" placeholder="https://blog.example.com">
+              <p class="field-hint">填写后页脚显示「个人博客」链接；仅支持 http(s) 完整 URL</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card settings-section">
+        <div class="card-head"><div><h2>自定义 CSS</h2><p>在控制台与公开页的 &lt;head&gt; 中先于首屏绘制加载，可覆盖主题样式或通过 @font-face 设置字体</p></div><span class="tag">全局 · 256 KB</span></div>
+        <div class="card-body">
+          <div class="field">
+            <label for="advanced-custom_css">CSS 代码</label>
+            <textarea class="textarea code-editor" id="advanced-custom_css" name="custom_css" rows="12" spellcheck="false" placeholder="/* 例如：@font-face { font-family: ...; font-display: block; } */">${v('custom_css')}</textarea>
+            <p class="field-hint">保存后生成带内容版本号的地址并让浏览器长期缓存；留空即关闭。主题字体变量：控制台 --font-body / --font-display，公开页 --p-font-body / --p-font-display。&lt;head&gt; 提前加载的是样式表，远程字体仍按 font-display 加载；不希望先显示回退字体时请使用 font-display: block 并按需预加载字体</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="card settings-section">
+        <div class="card-head"><div><h2>自定义 JS</h2><p>以 defer 方式在页面脚本之后加载，适用于统计、字体预加载或交互增强</p></div><span class="tag">全局 · 256 KB</span></div>
+        <div class="card-body">
+          <div class="field">
+            <label for="advanced-custom_js">JavaScript 代码</label>
+            <textarea class="textarea code-editor" id="advanced-custom_js" name="custom_js" rows="12" spellcheck="false" placeholder="// 页面加载后执行">${v('custom_js')}</textarea>
+            <p class="field-hint">仅在管理员主动配置后加载；请只粘贴可信代码。留空即关闭，保存后页面会自动刷新以应用新的 CSS / JS。若自定义 CSS / JS 导致控制台不可见或异常，请访问 <code>/console/?safe=1</code> 进入安全模式（跳过自定义代码），登录后在「站点定制」清空配置</p>
+          </div>
+        </div>
+      </section>
+
+      <div class="settings-actions">
+        <span class="settings-actions-hint">页脚链接随公开页 HTML 直接渲染，无额外请求；自定义 CSS / JS 使用版本化地址缓存到浏览器</span>
+        <button class="btn btn-primary" type="submit">${icon('check')}保存站点定制</button>
+      </div>
     </form>`;
 }
 
@@ -4255,6 +4321,11 @@ async function saveAdvancedSettings(form) {
     applySiteBranding();
   } catch (error) { /* 保存已成功，配置刷新失败时保留现有站点信息 */ }
   toast('高级设置已保存', 'success');
+  if (form.querySelector('[name="custom_css"], [name="custom_js"]')) {
+    // Reload so the newly versioned custom CSS/JS assets are picked up immediately.
+    window.setTimeout(() => window.location.reload(), 200);
+    return;
+  }
   renderRoute();
 }
 

@@ -30,11 +30,26 @@ Users can view daily and lifetime upload/download traffic and counts, held files
 The admin console includes:
 
 - **Operations**: overview (users, files, today's uploads/downloads, 7-day trend, top regions, storage overview and access-protection status), user management, and file management.
-- **Site configuration**: site appearance (name, icon, description, public URL and public page appearance), announcements (announcement, SEO keywords and robots.txt), and storage (upload/retrieval policy, storage backends and MCP access).
+- **Site configuration**: site appearance (name, icon, description, public URL and public page appearance), announcements (announcement, SEO keywords and robots.txt), storage (upload/retrieval policy, storage backends and MCP access), and site customization (custom CSS / JS, ICP filing, public security filing, personal homepage and personal blog footer links).
 - **Login verification**: login policy (access, registration, login methods, quotas, sessions, renewal and rate limits), email service (SMTP and test email), OAuth2 / OIDC providers, and human verification (Cap / GeeTest v4).
 - **Security**: access control (auto-ban policy and IP / CIDR blacklist) and geo resolution (embedded ip2region IPv4 / IPv6 status and region logging toggle).
 - **System**: system overview (version, runtime, SQLite, storage, geo, CAPTCHA, Redis status/config, log cleanup state and background tasks) and log audit (retention policy, filters and audit records).
 - **Personal**: profile (avatar, account details, password security, third-party bindings, sessions and admin account name).
+
+## Site customization and footer
+
+Under **Admin → Site configuration → Site customization** you can configure:
+
+- **Custom CSS / Custom JS**: up to 256 KB each; applied to both the console and public pages.
+  - Custom CSS is served from a versioned URL `/site/custom.css?v=<hash>` and linked in `<head>` after theme styles. It is a render-blocking stylesheet, so it applies before first paint and avoids showing default styles first and switching later. Custom JS is loaded with `defer` after page scripts.
+  - The version hash changes whenever content changes. Requests matching the current hash return `Cache-Control: public, max-age=31536000, immutable`, so later loads hit the browser cache; HTML stays `no-cache` and a reload picks up the new version URL. `ETag` / `304` are supported.
+  - Only when custom CSS is configured does the console CSP relax `style-src` / `font-src` to `https:` for external stylesheets and fonts; `script-src` and `connect-src` always remain same-origin (custom JS loads as a same-origin file without allowing external scripts or requests). Without custom CSS the strict policy remains. Only paste trusted code.
+- **Footer links**: ICP filing number, public security filing number, personal homepage, and personal blog. Each field can be left empty; **unset entries are not rendered, and when all four are empty no footer is rendered at all**.
+  - The ICP filing number links to the MIIT filing site (`https://beian.miit.gov.cn/`); the public security filing number extracts its numeric code and links to the MPS query page (`https://beian.mps.gov.cn/#/query/webSearch?code=<digits>`).
+  - Personal homepage and blog accept full `http(s)` URLs only and render as **个人主页** / **个人博客** links.
+  - The footer is rendered server-side into public HTML (home, send/upload, retrieve, etc.) with no extra client request.
+- **Safe recovery mode**: if custom CSS / JS makes the console invisible or broken, open `/console/?safe=1` (or `?safe=true`) to skip custom CSS / JS; sign in with the existing admin account, clear the settings under **Site customization**, then return to `/console/`.
+- **Fonts**: the console and public pages use only system font stacks by default; no webfonts are bundled or loaded from external networks. Define fonts with `@font-face` in custom CSS and override the font variables (console `--font-body` / `--font-display`, public pages `--p-font-body` / `--p-font-display`). Note that `<head>` preloads the custom stylesheet, while the remote font file still loads according to `@font-face` `font-display`; use `font-display: block` and preload the font file if you do not want fallback text to appear first.
 
 ## Registration requirements
 

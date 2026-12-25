@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.19.0 (2026-12-25)
+
+### Features
+
+* Added a **Site customization** admin page for custom CSS, custom JS (up to 256 KB each), ICP filing number, public security filing number, personal homepage, and personal blog footer links.
+* Footer links are rendered only when configured; when all four are empty no footer is shown. Public pages (home, upload/send, retrieve, etc.) receive the footer server-side in both light and dark themes.
+* Custom CSS / JS use versioned URLs `/site/custom.css?v=<hash>` and `/site/custom.js?v=<hash>`: CSS loads render-blocking in `<head>` before first paint, JS loads with `defer` after page scripts; matching versions are cached long-term as immutable, with ETag / 304 support while HTML stays no-cache.
+* Only when custom CSS is configured does the console CSP relax style-src / font-src to https:; script-src / connect-src stay same-origin. Added /console/?safe=1 recovery mode to skip custom code.
+* Default console and public fonts now use system font stacks only; non-system candidates such as LXGW WenKai, Noto Sans SC, and JetBrains Mono were removed.
+
+### Bug Fixes
+
+* Side-by-side cards now stretch to the tallest card in each row (admin overview, profile, system overview, etc.).
+* Switches now use a pill track with a centered circular knob.
+* On ultra-wide screens, console content and the topbar are centered in the right main area at a 1500px maximum width.
+* Updated docs for site customization, footer links, caching, and font behavior.
+
 ## 2.18.0 (2026-12-25)
 
 ### Features

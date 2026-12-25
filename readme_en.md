@@ -47,7 +47,7 @@ docker run -d --restart unless-stopped \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
   --name qingyu-share \
-  ghcr.io/qingyu-org/share:2.18.0 # x-release-please-version
+  ghcr.io/qingyu-org/share:2.19.0 # x-release-please-version
 ```
 
 Open `http://localhost:12345` to run the first-time setup. Pin a version in production; `latest` tracks the newest stable release.
@@ -134,7 +134,7 @@ go build -o qingyu-share ./cmd/qingyu-share
 
 - Username / email + password login, email verification codes, OAuth2 login and account binding
 - Personal space (for both users and admins): uploads, downloads, held files, and activity records scoped to the signed-in account; daily / lifetime usage, per-user quotas, expiry, password-verified file renewal with window, cooldown and holding caps, and password-verified account renewal with cooldown and hard caps
-- Admin console: overview, users and quotas, all files with responsibility labels and owner search, site appearance and announcements, storage backends, login policy, SMTP, OAuth providers, CAPTCHA, access control, geo resolution, system overview and audit logs
+- Admin console: overview, users and quotas, all files with responsibility labels and owner search, site appearance and announcements, storage backends, site customization (custom CSS / JS, ICP and public security filing numbers, personal homepage and blog footer links), login policy, SMTP, OAuth providers, CAPTCHA, access control, geo resolution, system overview and audit logs
 - Admin-configurable defaults: expiry mode / value, file-renewal days, unfinished upload retention, rate limits, cookie lifetimes, renewal window, and automatic IP ban thresholds
 - Admins can toggle guest uploads, login-required downloads, and registration; works smoothly from a single admin to a multi-user deployment
 - Every admin endpoint requires an admin identity, and user endpoints are isolated by the authenticated identity to prevent horizontal and vertical privilege escalation

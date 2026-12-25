@@ -17,7 +17,7 @@
       .qy-captcha-backdrop {
         position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center;
         padding: 20px; background: rgba(24, 27, 24, .42); backdrop-filter: blur(3px);
-        font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
       }
       .qy-captcha-card {
         position: relative; width: min(430px, 100%); box-sizing: border-box; padding: 22px 22px 16px;

@@ -139,6 +139,23 @@ The setup page is shown automatically while the system is uninitialized. Complet
 
 This setting prevents brute-force attacks on extraction codes.
 
+## Site Customization and Footer
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| `custom_css` | string | `""` | Custom CSS (max 256 KB), served as `/site/custom.css?v=<hash>` in the console and public `<head>` after theme styles |
+| `custom_js` | string | `""` | Custom JS (max 256 KB), served as `/site/custom.js?v=<hash>` with `defer` after page scripts |
+| `icp_number` | string | `""` | ICP filing number (max 120 chars); when set, shown in the public footer linking to the MIIT filing site |
+| `gongan_number` | string | `""` | Public security filing number (max 120 chars); digits are extracted for the MPS query link |
+| `personal_homepage_url` | string | `""` | Personal homepage URL, full `http(s)` URL only; hidden when empty |
+| `personal_blog_url` | string | `""` | Personal blog URL, full `http(s)` URL only; hidden when empty |
+
+- Each footer field is optional; when all four are empty no footer is rendered. The footer is written into public HTML server-side with no extra request.
+- Custom CSS / JS use a content hash as the version: matching versions are cached long-term as `immutable`, while HTML stays `no-cache` so it immediately points at the new version; requests without or with a mismatched version return `no-cache` and support `ETag` / `304`.
+- Only when custom CSS is configured does the console CSP relax `style-src` / `font-src` to `https:`; `script-src` / `connect-src` always stay same-origin and are not relaxed by custom JS. Only paste trusted code.
+- Safe recovery mode: `/console/?safe=1` (or `?safe=true`) skips custom CSS / JS; sign in with the existing admin account and clear **Site customization**.
+- The console and public pages use system font stacks by default; no webfonts are bundled or fetched from external networks. Define custom fonts via `@font-face` in `custom_css` and override `--font-body` / `--font-display` (console) or `--p-font-body` / `--p-font-display` (public pages). `<head>` preloads the stylesheet, while the remote font still follows `font-display`; use `font-display: block` and preload the font if fallback text must not show first.
+
 ## Logs and Optional Redis
 
 ### Log Retention

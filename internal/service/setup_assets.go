@@ -26,8 +26,8 @@ const setupPageTemplate = `<!doctype html>
       --danger: #b54f44;
       --tape: rgba(238, 205, 128, .62);
       --highlight: rgba(240, 198, 92, .38);
-      --font-body: "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
-      --font-display: "LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", "FangSong", "Noto Serif SC", serif;
+      --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+      --font-display: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
       --radius: 14px 7px 15px 8px / 8px 15px 7px 14px;
       --radius-sm: 9px 5px 10px 6px / 6px 10px 5px 9px;
     }
@@ -460,8 +460,8 @@ const setupSuccessPage = `<!doctype html>
       --ok: #3f7a58;
       --tape: rgba(238, 205, 128, .62);
       --highlight: rgba(240, 198, 92, .38);
-      --font-body: "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
-      --font-display: "LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", "FangSong", "Noto Serif SC", serif;
+      --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+      --font-display: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
     }
     @media (prefers-color-scheme: dark) {
       :root {

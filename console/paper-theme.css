@@ -17,8 +17,8 @@
   --p-radius: 14px 7px 15px 8px / 8px 15px 7px 14px;
   --p-radius-sm: 9px 5px 10px 6px / 6px 10px 5px 9px;
   --p-shadow: 5px 6px 0 rgba(73, 57, 35, .12);
-  --p-font-body: "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
-  --p-font-display: "LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", "FangSong", "Noto Serif SC", serif;
+  --p-font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --p-font-display: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
 }
 .app-container.dark {
   --p-bg: #0f1011;
@@ -536,3 +536,41 @@ button[type="submit"]:not(:disabled):hover svg:not(.animate-spin) { transform: t
   border-color: var(--p-accent) !important;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--p-accent) 16%, transparent) !important;
 }
+
+/* Server-rendered public site footer (only present when at least one link is set). */
+body.has-site-footer { display: flex; flex-direction: column; min-height: 100vh; }
+body.has-site-footer #app { flex: 1 0 auto; display: flex; flex-direction: column; }
+body.has-site-footer #app > .app-container { flex: 1 0 auto; display: flex; flex-direction: column; min-height: 0; }
+body.has-site-footer #app > .app-container > .min-h-screen { flex: 1 0 auto; min-height: 0; }
+.site-footer {
+  flex: 0 0 auto;
+  width: 100%;
+  padding: 12px 16px;
+  border-top: 1px dashed var(--p-line);
+  color: var(--p-muted);
+  font-family: var(--p-font-body);
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: center;
+  background: transparent;
+}
+.site-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 14px;
+  max-width: 820px;
+  margin: 0 auto;
+  min-width: 0;
+}
+.site-footer a {
+  max-width: 100%;
+  color: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  border-bottom: 1px dotted color-mix(in srgb, var(--p-muted) 55%, transparent);
+}
+.site-footer a:hover { color: var(--p-accent-strong); border-bottom-color: currentColor; }
+html.dark .site-footer { color: #a4a3a0; border-top-color: #2b2c2e; }
+html.dark .site-footer a:hover { color: #f4f4f1; }

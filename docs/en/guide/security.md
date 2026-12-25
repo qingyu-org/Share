@@ -13,7 +13,7 @@ QingyuShare does not ship with a default admin password. Open the site in your b
 Change the admin password through the console:
 
 1. Open `/console/` and sign in with your admin account
-2. Open **Personal → Profile** from the sidebar
+2. Switch to the **User** workspace and open **Personal → Profile** from the sidebar
 3. Use **Password security** with the current and new password (the admin account name is under **Admin account name**; the admin identity always stays bound to the built-in admin account)
 
 The admin password is stored as a scrypt hash. Changing it rotates the JWT secret, so every admin and user session is invalidated immediately. Do not write a plaintext password to the database.
@@ -310,7 +310,7 @@ Before deploying QingyuShare, confirm the following security configurations:
 }
 ```
 
-The admin password is not part of the config file; change it under **Personal → Profile → Password security**.
+The admin password is not part of the config file; change it in the **User** workspace under **Personal → Profile → Password security**.
 
 ### Internal Service Configuration
 

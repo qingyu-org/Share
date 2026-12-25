@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.20.0 (2026-12-26)
+
+### Features
+
+* User accounts are now permanent: account expiry, expiry blocking, and account renewal UI / endpoints / config were removed, and migration clears legacy `expire_at` and renewal timestamps; file shares keep finite expiry, retrieval counts, and file renewal.
+* Email auth switches default to off: `email_login_enabled`, `email_register_verify`, and `email_code_login_enabled` stay forced off and cannot be enabled until SMTP is configured and tested; losing SMTP verification persists them off, and public auth config exposes effective values.
+* Login / registration buttons sync with backend switches; the built-in administrator can bind / unbind OAuth accounts from the user profile and sign into the admin console through a bound OAuth account.
+* Removed **Profile** from the admin menu; old links redirect to the user profile.
+* Long table cells truncate with ellipsis and show full content in a hover tooltip; key columns such as time, status, size, IP / region, and actions stay on one line.
+* Public homepage top-right actions use square icon + text buttons (Login / Console, language, Light / Dark).
+* File renewal settings moved to **Storage → Upload and retrieval policy**.
+
+### Bug Fixes
+
+* Fixed side-by-side form field alignment when only one column has helper text or a label wraps.
+* Fixed sidebar overflow in short windows and the mobile drawer with an independently scrollable nav area.
+* Updated user / admin list columns and removed account expiry and renewal actions.
+* Migration now uses the same config parsing and SMTP signature algorithm as runtime to avoid differences on legacy string switches.
+
 ## 2.19.0 (2026-12-25)
 
 ### Features

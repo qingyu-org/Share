@@ -22,13 +22,13 @@ hero:
 features:
   - icon: 01
     title: Multi-user console
-    details: Admins and users share one interface; site login supports username / email + password
+    details: Admins and users share one interface; accounts are permanent, email auth starts locked until SMTP is tested, and admins configure expiry, file renewal, rate limits, and blacklists
   - icon: 02
     title: Content deduplication
     details: Identical files reuse one stored object via ref_cnt; deleting or expiry only releases references
   - icon: 03
     title: Flexible expiry
-    details: Expire by time or retrieval count, or keep content permanently with automatic cleanup
+    details: Expire by time or finite retrieval count; permanent shares are blocked and expired shares are cleaned up automatically
   - icon: 04
     title: Own your data
     details: Local, S3, OneDrive, WebDAV, and OpenDAL storage backends
@@ -45,7 +45,7 @@ docker run -d --restart unless-stopped \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
   --name qingyu-share \
-  ghcr.io/qingyu-org/share:2.19.0 # x-release-please-version
+  ghcr.io/qingyu-org/share:2.20.0 # x-release-please-version
 ```
 
 Open `http://localhost:12345` and complete the first-run setup.

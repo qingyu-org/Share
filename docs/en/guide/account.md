@@ -7,7 +7,7 @@ First-run setup only asks for the admin account name, password and site name; up
 ## Admin account
 
 - Set the admin account name (default `admin`) and password on the setup page. The admin is not stored in the regular user table.
-- Rename it under **Personal** → **Profile** → **Admin account name** (the admin identity always stays bound to the built-in admin account). Renaming requires the current password and rotates the JWT secret, invalidating every session.
+- Rename it in the **User** workspace under **Personal** → **Profile** → **Admin account name** (the admin identity always stays bound to the built-in admin account). Renaming requires the current password and rotates the JWT secret, invalidating every session. The admin sidebar no longer includes a profile page; switch to the User workspace to edit admin details.
 - Regular users cannot register a name equal to the admin account.
 - Forgot the admin password: stop the service and run `./qingyu-share reset-admin-password`, then enter the new password twice interactively. The command only updates the admin password hash and rotates `jwt_secret`; users, shares and other configuration remain intact, while existing sessions are invalidated. With Docker, stop the service first and run `docker compose stop file-code-box && docker compose run --rm --no-deps file-code-box reset-admin-password`.
 
@@ -23,18 +23,19 @@ Both switches live under **Admin → Login verification → Login policy → Acc
 
 ## User center
 
-Users can view daily and lifetime upload/download traffic and counts, held files, expiry and one-click renewal, recent records, and manage their own shares (copy code/link, renew within the holding ceiling, delete). File renewal requires current-password verification and observes the renewal window, per-share cooldown, and holding ceiling. Account renewal requires password re-verification, respects the renewal window and cooldown, and is capped by `max_user_valid_days`; once the cap is reached the API returns 409. Files are visible only to their owner and the admin; admins also get a personal space under uid 0.
+Users can view daily and lifetime upload/download traffic and counts, held files, recent records, and manage their own shares (copy code/link, renew within the holding ceiling, delete). User accounts are permanent and never expire or require renewal. File renewal requires current-password verification and observes the renewal window, per-share cooldown, and holding ceiling. Files are visible only to their owner and the admin; admins also get a personal space under uid 0.
 
 ## Admin console
 
 The admin console includes:
 
 - **Operations**: overview (users, files, today's uploads/downloads, 7-day trend, top regions, storage overview and access-protection status), user management, and file management.
-- **Site configuration**: site appearance (name, icon, description, public URL and public page appearance), announcements (announcement, SEO keywords and robots.txt), storage (upload/retrieval policy, storage backends and MCP access), and site customization (custom CSS / JS, ICP filing, public security filing, personal homepage and personal blog footer links).
-- **Login verification**: login policy (access, registration, login methods, quotas, sessions, renewal and rate limits), email service (SMTP and test email), OAuth2 / OIDC providers, and human verification (Cap / GeeTest v4).
+- **Site configuration**: site appearance (name, icon, description, public URL and public page appearance), announcements (announcement, SEO keywords and robots.txt), storage (upload/retrieval policy, file renewal policy, storage backends and MCP access), and site customization (custom CSS / JS, ICP filing, public security filing, personal homepage and personal blog footer links).
+- **Login verification**: login policy (access, registration, login methods, quotas, sessions and rate limits), email service (SMTP and test email), OAuth2 / OIDC providers, and human verification (Cap / GeeTest v4).
 - **Security**: access control (auto-ban policy and IP / CIDR blacklist) and geo resolution (embedded ip2region IPv4 / IPv6 status and region logging toggle).
 - **System**: system overview (version, runtime, SQLite, storage, geo, CAPTCHA, Redis status/config, log cleanup state and background tasks) and log audit (retention policy, filters and audit records).
-- **Personal**: profile (avatar, account details, password security, third-party bindings, sessions and admin account name).
+
+The admin sidebar does not include a profile page; switch to the **User** workspace and open **Personal → Profile** to edit the admin avatar, account details, password, third-party bindings, or admin account name.
 
 ## Site customization and footer
 
@@ -55,12 +56,12 @@ Under **Admin → Site configuration → Site customization** you can configure:
 
 Registration can only be enabled when at least one valid method exists:
 
-1. SMTP is enabled and email-code verification is on, or
+1. SMTP is enabled, a test email succeeds, and email-code registration is on, or
 2. OAuth registration is enabled with at least one enabled provider.
 
-Otherwise saving auth settings returns 400. When SMTP is missing, the email registration endpoint is rejected and only OAuth registration is offered.
+Otherwise saving auth settings returns 400. When SMTP is missing or unverified, the email registration endpoint is rejected and only OAuth registration is offered.
 
-Email-code login cannot be enabled without a complete SMTP setup. A site must keep at least one ordinary login method (password, SMTP-backed email code, or OAuth with an enabled provider); the environment administrator can always sign in with the admin password as a recovery path.
+The email registration, email + password login, and email verification-code login switches default to off. Until SMTP is configured and tested successfully they are locked off and cannot be enabled; changing SMTP settings or losing test verification automatically turns them off and persists the change. A site must keep at least one ordinary login method (password, verified SMTP-backed email code, or OAuth with an enabled provider); the environment administrator can always sign in with the admin password as a recovery path.
 
 ## OAuth2 callback
 
@@ -78,8 +79,10 @@ The callback exchanges a one-time ticket for a session, so the long-lived token 
 - Only an address the provider explicitly marks `email_verified: true` may auto-link an existing local account. Unverified or missing markers never merge accounts.
 - A new OAuth account must set a local password first. Until then its session can only read its own profile and set the password; uploads, downloads and other APIs return `PASSWORD_SETUP_REQUIRED`. Setting the password issues a full session.
 - Binding a provider requires a logged-in user, and the callback verifies that the browser session still belongs to the account that started the bind, so a state value cannot be moved to another session.
+- The built-in administrator can also self-service bind and unbind OAuth accounts under the **User** workspace → **Personal** → **Profile** → **Third-party bindings**; after binding, that OAuth account can sign directly into the admin console, and unbinding never affects admin password login.
+- Login / registration pages show buttons only when the effective backend switches are on and at least one provider is enabled.
 
-## Quotas and expiry
+## Quotas and account status
 
 User-level quota values mean:
 
@@ -87,7 +90,7 @@ User-level quota values mean:
 - `0`: unlimited.
 - `>0`: explicit limit.
 
-Daily usage is counted per natural day (UTC+8). Expired accounts can still sign in to view the console and renew, but uploads/downloads are rejected.
+Daily usage is counted per natural day (UTC+8). User accounts are permanent and never expire; file shares still require a finite expiry and retrieval count and fail once expired or exhausted.
 
 Quotas come in three layers:
 
@@ -128,7 +131,7 @@ Console responses carry a strict CSP (same-origin scripts only), `X-Frame-Option
 
 ## Audit and IP region
 
-Uploads, downloads, logins, registrations, renewals and admin actions are written to `access_logs`, retained for 90 days by default (`log_retention_days`, configurable under **System → Log audit**, with automatic batched cleanup). Each record includes user, file, size, IP, User-Agent and region.
+Uploads, downloads, logins, registrations, file renewals and admin actions are written to `access_logs`, retained for 90 days by default (`log_retention_days`, configurable under **System → Log audit**, with automatic batched cleanup). Each record includes user, file, size, IP, User-Agent and region.
 
 IP regions use the embedded ip2region xdb databases (IPv4 + IPv6):
 

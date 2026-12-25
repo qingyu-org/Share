@@ -22,7 +22,7 @@ hero:
 features:
   - icon: 01
     title: 多用户与统一控制台
-    details: 管理界面与用户界面可随时切换；主站支持用户名 / 邮箱 + 密码，管理配置覆盖默认过期、续期、限流与黑名单
+    details: 管理界面与用户界面可随时切换；账号永久有效，邮箱认证需先完成 SMTP 测试，管理配置覆盖默认过期、文件续期、限流与黑名单
   - icon: 02
     title: 文件内容去重
     details: 相同文件通过 ref_cnt 复用存储对象，删除与过期只解除引用
@@ -45,7 +45,7 @@ docker run -d --restart unless-stopped \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
   --name qingyu-share \
-  ghcr.io/qingyu-org/share:2.19.0 # x-release-please-version
+  ghcr.io/qingyu-org/share:2.20.0 # x-release-please-version
 ```
 
 打开 `http://localhost:12345`，按引导完成首次初始化。

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/qingyu-org/Share/internal/config"
 	"github.com/qingyu-org/Share/internal/repo"
 )
 
@@ -126,12 +127,16 @@ INSERT INTO migrates (migration_file) VALUES ('migrations_001.py');
 		}
 	}
 	if settings["max_expire_count"] != float64(100) || settings["max_save_seconds"] != float64(604800) ||
-		settings["max_user_valid_days"] != float64(365) || settings["default_user_valid_days"] != float64(30) ||
 		settings["user_session_expire_days"] != float64(3) || settings["admin_session_expire"] != float64(86400) ||
 		settings["default_expire_value"] != float64(1) || settings["file_renew_days"] != float64(7) ||
 		settings["chunk_expire_hours"] != float64(24) || settings["error_count"] != float64(10) ||
 		settings["login_count"] != float64(5) || settings["default_expire_style"] != "day" {
 		t.Fatalf("unbounded policy settings were not normalized: %v", settings)
+	}
+	for _, retired := range []string{"max_user_valid_days", "default_user_valid_days", "renew_days"} {
+		if _, exists := settings[retired]; exists {
+			t.Fatalf("retired account validity setting %q survived migration: %v", retired, settings)
+		}
 	}
 	// Additive columns created.
 	for _, col := range []struct{ table, name string }{
@@ -237,7 +242,7 @@ func TestMigrateSettingsCanonicalKeysWinConflicts(t *testing.T) {
 	}
 }
 
-func TestMigrateNormalizesLegacyPermanentUsersAndCreatesIPGuardTables(t *testing.T) {
+func TestMigrateClearsLegacyAccountExpiryAndCreatesIPGuardTables(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy-users.db")
 	db, err := Open(path)
 	if err != nil {
@@ -247,18 +252,18 @@ func TestMigrateNormalizesLegacyPermanentUsersAndCreatesIPGuardTables(t *testing
 	if err := Migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO app_users (username, role, status, created_at, updated_at, expire_at) VALUES ('olduser', 'user', 'active', '2024-01-01 00:00:00', '2024-01-01 00:00:00', NULL)`); err != nil {
+	if _, err := db.Exec(`INSERT INTO app_users (username, role, status, created_at, updated_at, expire_at, last_renew_at) VALUES ('olduser', 'user', 'active', '2024-01-01 00:00:00', '2024-01-01 00:00:00', '2024-02-01 00:00:00', '2024-01-20 00:00:00')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := Migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	var expire sql.NullString
-	if err := db.QueryRow(`SELECT expire_at FROM app_users WHERE username = 'olduser'`).Scan(&expire); err != nil {
+	var expire, lastRenew sql.NullString
+	if err := db.QueryRow(`SELECT expire_at, last_renew_at FROM app_users WHERE username = 'olduser'`).Scan(&expire, &lastRenew); err != nil {
 		t.Fatal(err)
 	}
-	if !expire.Valid || strings.TrimSpace(expire.String) == "" {
-		t.Fatal("legacy permanent user was not assigned an expiry")
+	if expire.Valid || lastRenew.Valid {
+		t.Fatalf("legacy account expiry was not cleared: expire=%v renew=%v", expire, lastRenew)
 	}
 	for _, table := range []string{"ip_failures", "ip_blacklist"} {
 		var name string
@@ -282,7 +287,7 @@ func TestMigrateNormalizesInconsistentDefaultSettings(t *testing.T) {
 	if err := Migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	payload := `{"max_save_seconds":43200,"expire_style":["day","hour"],"default_expire_style":"day","default_expire_value":100,"max_user_valid_days":7,"default_user_valid_days":30}`
+	payload := `{"max_save_seconds":43200,"expire_style":["day","hour"],"default_expire_style":"day","default_expire_value":100,"max_user_valid_days":7,"default_user_valid_days":30,"renew_days":30,"email_login_enabled":1,"email_register_verify":1,"email_code_login_enabled":1}`
 	if _, err := db.Exec(`INSERT INTO keyvalue (key, value) VALUES ('settings', ?)`, payload); err != nil {
 		t.Fatal(err)
 	}
@@ -300,8 +305,15 @@ func TestMigrateNormalizesInconsistentDefaultSettings(t *testing.T) {
 	if settings["default_expire_style"] != "hour" || settings["default_expire_value"] != float64(12) {
 		t.Fatalf("default expiry not normalized for 12h cap: %v", settings)
 	}
-	if settings["default_user_valid_days"] != float64(7) || settings["max_user_valid_days"] != float64(7) {
-		t.Fatalf("default user validity not clamped to max: %v", settings)
+	for _, retired := range []string{"max_user_valid_days", "default_user_valid_days", "renew_days"} {
+		if _, exists := settings[retired]; exists {
+			t.Fatalf("retired account validity setting %q survived migration: %v", retired, settings)
+		}
+	}
+	for _, key := range []string{"email_login_enabled", "email_register_verify", "email_code_login_enabled"} {
+		if settings[key] != float64(0) {
+			t.Fatalf("email switch %s was not disabled without verified SMTP: %v", key, settings)
+		}
 	}
 }
 
@@ -351,6 +363,117 @@ func TestMigrateRetiresLegacyLocalRefRowsIdempotently(t *testing.T) {
 	for _, row := range rows {
 		if row.Code == "OLDREF" {
 			t.Fatal("retired local-ref row should not be selected by ExpiredFiles")
+		}
+	}
+}
+
+func TestMigrateRequiresExactSMTPVerificationSignatureForEmailSwitches(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "smtp-sig.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	settings := map[string]any{
+		"smtp_enabled": 1, "smtp_host": "smtp.example.com", "smtp_port": 587,
+		"smtp_username": "noreply@example.com", "smtp_from": "noreply@example.com",
+		"smtp_from_name": "分享", "smtp_use_tls": 1, "smtp_use_ssl": 0,
+		"email_login_enabled": 1, "email_register_verify": 1, "email_code_login_enabled": 1,
+	}
+	writeSettings := func(m map[string]any) {
+		t.Helper()
+		raw, marshalErr := json.Marshal(m)
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		if _, execErr := db.Exec(`INSERT INTO keyvalue (key, value) VALUES ('settings', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(raw)); execErr != nil {
+			t.Fatal(execErr)
+		}
+	}
+	readSettings := func() map[string]any {
+		t.Helper()
+		var raw string
+		if err := db.QueryRow(`SELECT value FROM keyvalue WHERE key = 'settings'`).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	// A non-empty signature from an older SMTP configuration must not keep
+	// email switches enabled after restart.
+	stale := map[string]any{"smtp_verified_sig": "stale-signature"}
+	for k, v := range settings {
+		stale[k] = v
+	}
+	writeSettings(stale)
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	afterStale := readSettings()
+	for _, key := range []string{"email_login_enabled", "email_register_verify", "email_code_login_enabled"} {
+		if afterStale[key] != float64(0) {
+			t.Fatalf("stale signature kept %s = %v", key, afterStale[key])
+		}
+	}
+
+	// A signature matching the current configuration preserves the switches.
+	valid := map[string]any{}
+	for k, v := range settings {
+		valid[k] = v
+	}
+	valid["smtp_verified_sig"] = config.SMTPSignatureFrom(func(key string) any { return valid[key] })
+	writeSettings(valid)
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	afterValid := readSettings()
+	for _, key := range []string{"email_login_enabled", "email_register_verify", "email_code_login_enabled"} {
+		if afterValid[key] != float64(1) {
+			t.Fatalf("valid signature cleared %s = %v", key, afterValid[key])
+		}
+	}
+	// Legacy string-encoded switches must follow runtime Settings parsing:
+	// "1.0" counts as enabled, so a matching signature preserves the values.
+	legacyStrings := map[string]any{
+		"smtp_enabled": "1.0", "smtp_host": "smtp.example.com", "smtp_port": "587",
+		"smtp_username": "noreply@example.com", "smtp_from": "noreply@example.com",
+		"smtp_from_name": "分享", "smtp_use_tls": "1.0", "smtp_use_ssl": "0",
+		"email_login_enabled": "1.0", "email_register_verify": "1.0", "email_code_login_enabled": "1.0",
+	}
+	legacyView := config.NewSettings(legacyStrings)
+	legacyStrings["smtp_verified_sig"] = config.SMTPSignatureFrom(legacyView.Get)
+	writeSettings(legacyStrings)
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	afterLegacyValid := readSettings()
+	for _, key := range []string{"email_login_enabled", "email_register_verify", "email_code_login_enabled"} {
+		if afterLegacyValid[key] != "1.0" {
+			t.Fatalf("matching string-encoded config cleared %s = %v", key, afterLegacyValid[key])
+		}
+	}
+	// With a stale signature, string-encoded "1.0" switches must be persisted off.
+	legacyStale := map[string]any{"smtp_verified_sig": "stale-signature"}
+	for k, v := range legacyStrings {
+		if k != "smtp_verified_sig" {
+			legacyStale[k] = v
+		}
+	}
+	writeSettings(legacyStale)
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	afterLegacyStale := readSettings()
+	for _, key := range []string{"email_login_enabled", "email_register_verify", "email_code_login_enabled"} {
+		if afterLegacyStale[key] != float64(0) {
+			t.Fatalf("stale signature kept string-encoded %s = %v", key, afterLegacyStale[key])
 		}
 	}
 }

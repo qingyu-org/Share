@@ -10,8 +10,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/qingyu-org/Share/internal/repo"
 )
 
 func (e *testEnv) reqFrom(ip, method, path string, body io.Reader, headers map[string]string) *http.Response {
@@ -218,7 +216,7 @@ func TestShareHardLimitsRejectPermanentAndUnbounded(t *testing.T) {
 	}
 }
 
-func TestAccountRenewalRequiresProofWindowCooldownAndCap(t *testing.T) {
+func TestAccountsArePermanentAndFileRenewalStaysBounded(t *testing.T) {
 	env := newEnv(t)
 	env.setup()
 	adminToken := env.loginAdmin()
@@ -246,29 +244,35 @@ func TestAccountRenewalRequiresProofWindowCooldownAndCap(t *testing.T) {
 
 	createResp, createOut := env.jsonReq(http.MethodPost, "/admin/users", map[string]any{
 		"username": "alice", "email": "alice@example.com",
-		"password": "{{SECRET_alicepw1}}", "expire_days": 1,
+		"password": "{{SECRET_alicepw1}}",
 	}, adminAuth)
 	if createResp.StatusCode != 200 {
 		t.Fatalf("create alice: %d %v", createResp.StatusCode, createOut)
 	}
-	uid := int64(createOut["detail"].(map[string]any)["user"].(map[string]any)["id"].(float64))
-
-	// Admin cannot create permanent users or clear expiry.
-	badCreate, _ := env.jsonReq(http.MethodPost, "/admin/users", map[string]any{
-		"username": "forever", "email": "forever@example.com",
-		"password": "{{SECRET_foreverpw}}", "expire_days": 0,
-	}, adminAuth)
-	if badCreate.StatusCode != 400 {
-		t.Fatalf("permanent create status = %d, want 400", badCreate.StatusCode)
-	}
-	badUpdate, _ := env.jsonReq(http.MethodPatch, fmt.Sprintf("/admin/users/%d", uid), map[string]any{
-		"expire_at": nil,
-	}, adminAuth)
-	if badUpdate.StatusCode != 400 {
-		t.Fatalf("clear user expiry status = %d, want 400", badUpdate.StatusCode)
+	createdUser := createOut["detail"].(map[string]any)["user"].(map[string]any)
+	uid := int64(createdUser["id"].(float64))
+	for _, retired := range []string{"expire_at", "is_expired", "last_renew_at", "max_valid_days", "max_expire_at"} {
+		if _, present := createdUser[retired]; present {
+			t.Fatalf("account payload still exposes %q: %v", retired, createdUser)
+		}
 	}
 
-	// User login cookie defaults to 3 days.
+	// Even a legacy expiry timestamp in the database must not expire the account.
+	if _, err := env.app.Store.DB.Exec(`UPDATE app_users SET expire_at = '2000-01-01 00:00:00' WHERE id = ?`, uid); err != nil {
+		t.Fatal(err)
+	}
+	// Account renewal endpoints are retired; accounts are permanently valid.
+	userRenew, _ := env.jsonReq(http.MethodPost, "/user/renew", map[string]any{}, nil)
+	if userRenew.StatusCode != http.StatusUnauthorized && userRenew.StatusCode != http.StatusNotFound {
+		t.Fatalf("retired user renew status = %d", userRenew.StatusCode)
+	}
+	adminRenew, _ := env.jsonReq(http.MethodPost, fmt.Sprintf("/admin/users/%d/renew", uid), map[string]any{"days": 30}, adminAuth)
+	if adminRenew.StatusCode != http.StatusNotFound {
+		t.Fatalf("retired admin renew status = %d, want 404", adminRenew.StatusCode)
+	}
+
+	// User login cookie defaults to 3 days; an expired legacy timestamp does
+	// not block login or authenticated requests.
 	ulogin, uloginOut := env.jsonReq(http.MethodPost, "/auth/login", map[string]any{
 		"account": "alice", "password": "{{SECRET_alicepw1}}",
 	}, nil)
@@ -282,71 +286,15 @@ func TestAccountRenewalRequiresProofWindowCooldownAndCap(t *testing.T) {
 	}
 	aliceToken := uloginOut["detail"].(map[string]any)["token"].(string)
 	aliceAuth := map[string]string{"Authorization": "Bearer " + aliceToken}
-
-	// Missing or wrong password proof fails.
-	renewNoProof, _ := env.jsonReq(http.MethodPost, "/user/renew", map[string]any{}, aliceAuth)
-	if renewNoProof.StatusCode != 400 {
-		t.Fatalf("renew without proof status = %d, want 400", renewNoProof.StatusCode)
+	meResp := env.req(http.MethodGet, "/auth/me", nil, aliceAuth)
+	rawMe, _ := io.ReadAll(meResp.Body)
+	meResp.Body.Close()
+	if meResp.StatusCode != 200 {
+		t.Fatalf("alice me with legacy expiry: %d %s", meResp.StatusCode, rawMe)
 	}
-	renewWrong, _ := env.jsonReq(http.MethodPost, "/user/renew", map[string]any{
-		"password": "wrong-password",
-	}, aliceAuth)
-	if renewWrong.StatusCode != 400 {
-		t.Fatalf("renew with wrong proof status = %d, want 400", renewWrong.StatusCode)
-	}
-	// Correct proof extends within the cap and writes last_renew_at.
-	renewOK, renewOut := env.jsonReq(http.MethodPost, "/user/renew", map[string]any{
-		"password": "{{SECRET_alicepw1}}",
-	}, aliceAuth)
-	if renewOK.StatusCode != 200 {
-		t.Fatalf("renew alice: %d %v", renewOK.StatusCode, renewOut)
-	}
-	result := renewOut["detail"].(map[string]any)
-	if int(result["days_added"].(float64)) != 30 {
-		t.Fatalf("renew days_added = %v, want 30", result["days_added"])
-	}
-	updated, _ := env.app.Store.GetUserByID(uid)
-	if updated == nil || updated.LastRenewAt == nil {
-		t.Fatal("renew did not record last_renew_at")
-	}
-	// Immediate second renewal is rejected by window/cooldown.
-	renewAgain, _ := env.jsonReq(http.MethodPost, "/user/renew", map[string]any{
-		"password": "{{SECRET_alicepw1}}",
-	}, aliceAuth)
-	if renewAgain.StatusCode != 409 {
-		t.Fatalf("immediate second renew status = %d, want 409", renewAgain.StatusCode)
-	}
-
-	// Simulate an account created near its absolute cap but currently inside
-	// the renewal window: the new expiry must not exceed created_at+max days.
-	now := repo.Now()
-	created := now.AddDate(0, 0, -364)
-	capTime := created.AddDate(0, 0, env.app.Cfg.MaxUserValidDays())
-	oldRenew := now.AddDate(0, 0, -10)
-	if _, err := env.app.Store.DB.Exec(`UPDATE app_users SET created_at = ? WHERE id = ?`, repo.FormatDB(created), uid); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := env.app.Store.UpdateUserFields(uid, map[string]any{
-		"expire_at": now.Add(12 * time.Hour), "last_renew_at": oldRenew,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	cappedResp, cappedOut := env.jsonReq(http.MethodPost, "/user/renew", map[string]any{
-		"password": "{{SECRET_alicepw1}}",
-	}, aliceAuth)
-	if cappedResp.StatusCode != 200 {
-		t.Fatalf("capped renew status = %d out=%v", cappedResp.StatusCode, cappedOut)
-	}
-	afterCap, _ := env.app.Store.GetUserByID(uid)
-	if afterCap == nil || afterCap.ExpireAt == nil || afterCap.ExpireAt.After(capTime.Add(time.Second)) {
-		t.Fatalf("renew exceeded absolute cap: expire=%v cap=%v", afterCap.ExpireAt, capTime)
-	}
-	// Further admin renewal cannot exceed the cap either.
-	adminRenew, _ := env.jsonReq(http.MethodPost, fmt.Sprintf("/admin/users/%d/renew", uid), map[string]any{
-		"days": 30,
-	}, adminAuth)
-	if adminRenew.StatusCode != 409 {
-		t.Fatalf("admin renew at cap status = %d, want 409", adminRenew.StatusCode)
+	userRenew, _ = env.jsonReq(http.MethodPost, "/user/renew", map[string]any{"password": "{{SECRET_alicepw1}}"}, aliceAuth)
+	if userRenew.StatusCode != http.StatusNotFound {
+		t.Fatalf("retired user renew with auth status = %d, want 404", userRenew.StatusCode)
 	}
 
 	// File renewal stays within created_at + max_save_seconds and never resets usage.

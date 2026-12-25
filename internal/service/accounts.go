@@ -102,12 +102,7 @@ func (a *App) SerializeUser(user *repo.User, includeAdminFields bool) map[string
 		"status":               user.Status,
 		"must_change_password": user.MustChangepassword,
 		"has_password":         user.PasswordHash != nil && *user.PasswordHash != "",
-		"expire_at":            repo.FormatISO(user.ExpireAt),
-		"is_expired":           a.isUserExpired(user, repo.Now()),
 		"created_at":           repo.FormatISOValue(user.CreatedAt),
-		"last_renew_at":        repo.FormatISO(user.LastRenewAt),
-		"max_valid_days":       a.Cfg.MaxUserValidDays(),
-		"max_expire_at":        func() any { t := user.CreatedAt.AddDate(0, 0, a.Cfg.MaxUserValidDays()); return repo.FormatISO(&t) }(),
 		"last_login_at":        repo.FormatISO(user.LastLoginAt),
 		"last_login_ip":        nullableString(user.LastLoginIP),
 		"last_login_region":    nullableString(user.LastLoginRegion),
@@ -148,8 +143,6 @@ func (a *App) AdminPublicAccount() map[string]any {
 		"is_admin":             true,
 		"must_change_password": false,
 		"has_password":         true,
-		"expire_at":            nil,
-		"is_expired":           false,
 		"quota_overrides": map[string]any{
 			"daily_upload_bytes": nil, "daily_download_bytes": nil,
 			"daily_upload_count": nil, "daily_download_count": nil,
@@ -241,8 +234,8 @@ func (a *App) LoginWithPassword(account, password, ip, region, ua string) (map[s
 	}
 	normalizedEmail := security.NormalizeEmail(account)
 	isEmail := security.IsValidEmail(normalizedEmail)
-	if isEmail && !a.Cfg.Bool("email_login_enabled") {
-		return nil, apperr.Forbidden("邮箱密码登录已关闭，请使用用户名或 OAuth 登录")
+	if isEmail && (!a.Cfg.Bool("email_login_enabled") || !a.SMTPVerified()) {
+		return nil, apperr.Forbidden("邮箱密码登录未开启，请使用用户名或 OAuth 登录")
 	}
 	user, err := a.Store.GetUserByUsername(account)
 	if err != nil {
@@ -355,15 +348,12 @@ func (a *App) RegisterUser(username, email, password, code, ip, region, ua strin
 		return nil, apperr.Conflict("该邮箱已被注册")
 	}
 	now := repo.Now()
-	validDays := a.Cfg.DefaultUserValidDays()
-	expireAtVal := now.AddDate(0, 0, validDays)
-	expireAt := &expireAtVal
 	hash := security.HashPassword(password)
 	regIP := truncateRunes(ip, 64)
 	regRegion := truncateRunes(region, 255)
 	user := &repo.User{
 		Username: username, Email: &email, PasswordHash: &hash, Role: RoleUser, Status: StatusActive,
-		ExpireAt: expireAt, RegisterIP: &regIP, RegisterRegion: nullableStr(regRegion),
+		RegisterIP: &regIP, RegisterRegion: nullableStr(regRegion),
 		LastLoginAt: &now, LastLoginIP: &regIP, LastLoginRegion: nullableStr(regRegion),
 	}
 	if err := a.Store.CreateUser(user); err != nil {
@@ -433,8 +423,8 @@ func (a *App) CreateAndSendEmailCode(ctx context.Context, email, purpose, ip str
 	if !a.SMTPVerified() {
 		return nil, apperr.Unavailable("管理员尚未完成 SMTP 配置与测试，无法发送验证码")
 	}
-	if purpose == "register" && !a.Cfg.Bool("register_enabled") {
-		return nil, apperr.Forbidden("本站未开放注册")
+	if purpose == "register" && (!a.Cfg.Bool("register_enabled") || !a.Cfg.Bool("email_register_verify")) {
+		return nil, apperr.Forbidden("邮箱注册未开启")
 	}
 	if purpose == "login" && !a.Cfg.Bool("email_code_login_enabled") {
 		return nil, apperr.Forbidden("邮箱验证码登录未开启")
@@ -661,82 +651,6 @@ func (a *App) ChangeAdminUsername(currentPassword, newUsername, ip, ua string) (
 	}
 	a.WriteLog("admin_username_change", LogInput{Detail: "管理员账号改为 " + username, IP: ip, UserAgent: ua})
 	return map[string]any{"token": token, "user": a.AdminPublicAccount()}, nil
-}
-
-func (a *App) RenewUser(user *repo.User, days *int, currentPassword, ip, region, ua string) (map[string]any, error) {
-	if !a.Cfg.Bool("self_renew_enabled") {
-		return nil, apperr.Forbidden("管理员已关闭自助续期，请联系管理员")
-	}
-	if user == nil {
-		return nil, apperr.BadRequest("管理员账号无需续期")
-	}
-	if user.ExpireAt == nil {
-		return nil, apperr.Conflict("账号有效期状态异常，请联系管理员")
-	}
-	if user.PasswordHash == nil || *user.PasswordHash == "" {
-		return nil, apperr.Forbidden("请先设置登录密码后再使用自助续期，或联系管理员续期")
-	}
-	if !security.VerifyPassword(currentPassword, *user.PasswordHash) {
-		return nil, apperr.BadRequest("当前密码不正确，无法续期")
-	}
-	now := repo.Now()
-	windowDays := a.Cfg.RenewWindowDays()
-	windowStart := user.ExpireAt.AddDate(0, 0, -windowDays)
-	if now.Before(windowStart) && user.ExpireAt.After(now) {
-		return nil, apperr.Conflict("尚未进入续期窗口，到期前 " + itoaInt(int64(windowDays)) + " 天内才可自助续期")
-	}
-	cooldownHours := a.Cfg.RenewCooldownHours()
-	if cooldownHours > 0 && user.LastRenewAt != nil {
-		nextAllowed := user.LastRenewAt.Add(time.Duration(cooldownHours) * time.Hour)
-		if now.Before(nextAllowed) {
-			return nil, apperr.Conflict("续期过于频繁，请于 " + nextAllowed.Format("2006-01-02 15:04") + " 后再试")
-		}
-	}
-	requested := a.Cfg.RenewDays()
-	if days != nil && *days > 0 {
-		// Self-service renewal is bounded by the configured per-renewal days;
-		// callers cannot inflate the request arbitrarily.
-		if *days < requested {
-			requested = *days
-		}
-	}
-	base := now
-	if user.ExpireAt.After(now) {
-		base = *user.ExpireAt
-	}
-	maxExpire := a.userMaxExpireAt(user, now)
-	newExpire := base.AddDate(0, 0, requested)
-	if newExpire.After(maxExpire) {
-		newExpire = maxExpire
-	}
-	if !newExpire.After(now) || !newExpire.After(*user.ExpireAt) {
-		return nil, apperr.Conflict("账号已达到最大有效期，无法继续续期")
-	}
-	var cutoff *time.Time
-	if cooldownHours > 0 {
-		t := now.Add(-time.Duration(cooldownHours) * time.Hour)
-		cutoff = &t
-	}
-	updated, err := a.Store.UpdateUserRenewal(user.ID, newExpire, now, cutoff)
-	if err != nil {
-		return nil, err
-	}
-	if !updated {
-		return nil, apperr.Conflict("续期状态已变化，请刷新后重试")
-	}
-	a.WriteLog("renew", LogInput{
-		Actor:  &Actor{UserID: &user.ID, Username: user.Username, IP: ip, Region: region},
-		Detail: "有效期延长至 " + newExpire.Format("2006-01-02T15:04:05+08:00"), IP: ip, Region: region, UserAgent: ua,
-	})
-	daysAdded := int(newExpire.Sub(base).Hours() / 24)
-	if daysAdded < 0 {
-		daysAdded = 0
-	}
-	return map[string]any{
-		"expire_at": repo.FormatISO(&newExpire), "days_added": daysAdded,
-		"max_user_valid_days": a.Cfg.MaxUserValidDays(),
-		"max_expire_at":       repo.FormatISO(&maxExpire),
-	}, nil
 }
 
 var _ = logger.Infof

@@ -566,9 +566,9 @@ func bearerToken(r *http.Request) string {
 	return ""
 }
 
-func (s *Server) resolveActor(r *http.Request, allowExpired bool) (*service.Actor, error) {
+func (s *Server) resolveActor(r *http.Request) (*service.Actor, error) {
 	ip, region, _ := s.requestMeta(r)
-	return s.App.ResolveActor(tokenFromRequest(r), ip, region, allowExpired)
+	return s.App.ResolveActor(tokenFromRequest(r), ip, region)
 }
 
 func (s *Server) requiredActor(r *http.Request) (*service.Actor, error) {
@@ -587,7 +587,7 @@ func (s *Server) downloadActor(r *http.Request) (*service.Actor, error) {
 }
 
 func (s *Server) adminActor(r *http.Request) (*service.Actor, error) {
-	actor, err := s.resolveActor(r, false)
+	actor, err := s.resolveActor(r)
 	if err != nil {
 		return nil, err
 	}

@@ -44,7 +44,7 @@ func (a *App) ConsoleOverview() map[string]any {
 	now := repo.Now()
 	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, repo.CST)
 	trendStart := start.AddDate(0, 0, -6)
-	total, active, disabled, expired, _ := a.Store.CountUsers()
+	total, active, disabled, _, _ := a.Store.CountUsers()
 	files, _ := a.Store.ListAllFiles()
 	storageUsed, _ := a.Store.SumOwnedStorage(nil, nil, nil)
 	uploadsToday, _ := a.Store.CountLogs("upload", &start, false)
@@ -130,7 +130,7 @@ func (a *App) ConsoleOverview() map[string]any {
 	}
 	blacklistActive, _ := a.Store.CountActiveIPBlacklist(now)
 	return map[string]any{
-		"users": map[string]any{"total": total, "active": active, "disabled": disabled, "expired": expired},
+		"users": map[string]any{"total": total, "active": active, "disabled": disabled},
 		"files": map[string]any{
 			"total": len(files), "storage_used": storageUsed,
 			"storage_limit": a.Cfg.Int64("storage_limit"), "storage_backend": a.Cfg.String("file_storage"),
@@ -386,22 +386,6 @@ func applyQuotaValue(v any, label string) (*int64, error) {
 	return &parsed, nil
 }
 
-func anyInt64(v any) (int64, bool) {
-	switch t := v.(type) {
-	case float64:
-		return int64(t), true
-	case int:
-		return int64(t), true
-	case int64:
-		return t, true
-	case string:
-		var n int64
-		_, err := fmt.Sscanf(strings.TrimSpace(t), "%d", &n)
-		return n, err == nil
-	}
-	return 0, false
-}
-
 func (a *App) AdminCreateUser(ctx context.Context, body map[string]any) (map[string]any, error) {
 	username, err := a.ValidateUsername(fmt.Sprint(body["username"]))
 	if err != nil {
@@ -428,21 +412,8 @@ func (a *App) AdminCreateUser(ctx context.Context, body map[string]any) (map[str
 		role = r
 	}
 	now := repo.Now()
-	expireDays := int64(a.Cfg.DefaultUserValidDays())
-	if v, ok := body["expire_days"]; ok && v != nil {
-		if n, ok := anyInt64(v); ok {
-			expireDays = n
-		}
-	}
-	maxDays := int64(a.Cfg.MaxUserValidDays())
-	if expireDays < 1 {
-		return nil, apperr.BadRequest("用户有效期必须大于 0 天")
-	}
-	if expireDays > maxDays {
-		return nil, apperr.BadRequest(fmt.Sprintf("用户有效期不能超过 %d 天", maxDays))
-	}
-	expireVal := now.AddDate(0, 0, int(expireDays))
-	expireAt := &expireVal
+	// Accounts are permanent. Legacy expire_days fields in older clients are
+	// ignored rather than stored.
 	quotas := map[string]any{}
 	for _, pair := range [][2]string{
 		{"daily_upload_bytes", "每日上传流量"}, {"daily_download_bytes", "每日下载流量"},
@@ -459,7 +430,7 @@ func (a *App) AdminCreateUser(ctx context.Context, body map[string]any) (map[str
 	remark := truncateRunes(fmt.Sprint(body["remark"]), 500)
 	user := &repo.User{
 		Username: username, Email: nullableStr(email), PasswordHash: &hash, Role: role, Status: StatusActive,
-		ExpireAt: expireAt, Remark: nullableStr(remark),
+		Remark:             nullableStr(remark),
 		DailyUploadBytes:   quotas["daily_upload_bytes"].(*int64),
 		DailyDownloadBytes: quotas["daily_download_bytes"].(*int64),
 		DailyUploadCount:   quotas["daily_upload_count"].(*int64),
@@ -484,25 +455,6 @@ func (a *App) AdminGetUser(id int64) (map[string]any, error) {
 		return nil, apperr.NotFound("用户不存在")
 	}
 	return map[string]any{"user": a.adminUserItem(user, repo.Now())}, nil
-}
-
-func parseAdminDateTime(v any) (*time.Time, error) {
-	if v == nil {
-		return nil, nil
-	}
-	s := strings.TrimSpace(fmt.Sprint(v))
-	if s == "" || s == "<nil>" {
-		return nil, nil
-	}
-	s = strings.ReplaceAll(s, "Z", "+00:00")
-	layouts := []string{time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05.999999", "2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02 15:04:05", "2006-01-02"}
-	for _, layout := range layouts {
-		if t, err := time.ParseInLocation(layout, s, repo.CST); err == nil {
-			t = t.In(repo.CST)
-			return &t, nil
-		}
-	}
-	return nil, apperr.BadRequest("到期时间格式不正确，请使用 ISO 8601")
 }
 
 func (a *App) AdminUpdateUser(id int64, body map[string]any) (map[string]any, error) {
@@ -565,41 +517,6 @@ func (a *App) AdminUpdateUser(id int64, body map[string]any) (map[string]any, er
 	if v, ok := body["must_change_password"]; ok {
 		b, _ := v.(bool)
 		update["must_change_password"] = boolIntValue(b)
-	}
-	now := repo.Now()
-	if v, ok := body["expire_at"]; ok {
-		t, err := parseAdminDateTime(v)
-		if err != nil {
-			return nil, err
-		}
-		if t == nil {
-			return nil, apperr.BadRequest("用户到期时间不能为空，不允许永久有效")
-		}
-		capTime := a.userMaxExpireAt(user, now)
-		if t.After(capTime) {
-			return nil, apperr.BadRequest(fmt.Sprintf("到期时间不能超过最大有效期上限（%d 天）", a.Cfg.MaxUserValidDays()))
-		}
-		update["expire_at"] = *t
-	}
-	if v, ok := body["extend_days"]; ok && v != nil {
-		days, _ := anyInt64(v)
-		if days <= 0 {
-			return nil, apperr.BadRequest("续期天数必须大于 0")
-		}
-		base := now
-		if user.ExpireAt != nil && user.ExpireAt.After(now) {
-			base = *user.ExpireAt
-		}
-		t := base.AddDate(0, 0, int(days))
-		capTime := a.userMaxExpireAt(user, now)
-		if t.After(capTime) {
-			t = capTime
-		}
-		if !t.After(now) || (user.ExpireAt != nil && !t.After(*user.ExpireAt)) {
-			return nil, apperr.Conflict("账号已达到最大有效期，无法继续续期")
-		}
-		update["expire_at"] = t
-		update["last_renew_at"] = now
 	}
 	for _, pair := range [][2]string{
 		{"daily_upload_bytes", "每日上传流量"}, {"daily_download_bytes", "每日下载流量"},
@@ -703,44 +620,6 @@ func (a *App) AdminUnlockUser(id int64) error {
 	}
 	a.WriteLog("admin_user_unlock", LogInput{Detail: fmt.Sprintf("解除用户 %s 的登录锁定", user.Username)})
 	return nil
-}
-
-func (a *App) AdminRenewUser(id int64, days int) (map[string]any, error) {
-	user, err := a.Store.GetUserByID(id)
-	if err != nil {
-		return nil, err
-	}
-	if user == nil {
-		return nil, apperr.NotFound("用户不存在")
-	}
-	if days <= 0 {
-		return nil, apperr.BadRequest("续期天数必须大于 0")
-	}
-	now := repo.Now()
-	base := now
-	if user.ExpireAt != nil && user.ExpireAt.After(now) {
-		base = *user.ExpireAt
-	}
-	newExpire := base.AddDate(0, 0, days)
-	capTime := a.userMaxExpireAt(user, now)
-	if newExpire.After(capTime) {
-		newExpire = capTime
-	}
-	if !newExpire.After(now) || (user.ExpireAt != nil && !newExpire.After(*user.ExpireAt)) {
-		return nil, apperr.Conflict("账号已达到最大有效期，无法继续续期")
-	}
-	if _, err := a.Store.UpdateUserFields(id, map[string]any{"expire_at": newExpire, "last_renew_at": now}); err != nil {
-		return nil, err
-	}
-	a.WriteLog("admin_user_renew", LogInput{Detail: fmt.Sprintf("用户 %s 续期至 %s", user.Username, newExpire.Format(time.RFC3339))})
-	daysAdded := int(newExpire.Sub(base).Hours() / 24)
-	if daysAdded < 0 {
-		daysAdded = 0
-	}
-	return map[string]any{
-		"expire_at": repo.FormatISO(&newExpire), "days_added": daysAdded,
-		"max_expire_at": repo.FormatISO(&capTime),
-	}, nil
 }
 
 func (a *App) AdminForceLogout(id int64) error {

@@ -27,6 +27,7 @@ COPY scripts/theme-2024-home.patch /build/theme-2024-home.patch
 COPY scripts/theme-2024-captcha.patch /build/theme-2024-captcha.patch
 COPY scripts/theme-2024-theme-toggle.patch /build/theme-2024-theme-toggle.patch
 COPY scripts/theme-2024-polish.patch /build/theme-2024-polish.patch
+COPY scripts/theme-2024-top-actions.patch /build/theme-2024-top-actions.patch
 COPY scripts/rebrand-theme.py /build/rebrand-theme.py
 COPY console/favicon.png /build/theme-logo.png
 RUN git clone --filter=blob:none --no-checkout https://github.com/vastsa/FileCodeBoxFronted.git /build/fronted-2024 && \
@@ -45,6 +46,8 @@ RUN git clone --filter=blob:none --no-checkout https://github.com/vastsa/FileCod
     git apply /build/theme-2024-theme-toggle.patch && \
     git apply --check /build/theme-2024-polish.patch && \
     git apply /build/theme-2024-polish.patch && \
+    git apply --check /build/theme-2024-top-actions.patch && \
+    git apply /build/theme-2024-top-actions.patch && \
     pnpm install --frozen-lockfile --prod=false && \
     VITE_GIT_COMMIT="$(git rev-parse HEAD)" pnpm run build && \
     cp /build/theme-logo.png /build/FileCodeBox/themes/2024/assets/logo_small.png

@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/qingyu-org/Share/internal/apperr"
-	"github.com/qingyu-org/Share/internal/repo"
 )
 
 type QuotaReservation struct {
@@ -69,9 +68,6 @@ func (a *App) EnforceUploadQuota(actor *Actor, size int64, reserve bool) (*Quota
 		return nil, nil
 	}
 	isAdmin := actor.IsAdminActor()
-	if !isAdmin && actor.User != nil && a.isUserExpired(actor.User, repo.Now()) {
-		return nil, apperr.Forbidden("账号已到期，请续期后再上传")
-	}
 	userID := actor.EffectiveUserID()
 	if userID == nil {
 		return nil, nil
@@ -120,9 +116,6 @@ func (a *App) EnforceDownloadQuota(actor *Actor, size int64) (*QuotaReservation,
 		return nil, nil
 	}
 	isAdmin := actor.IsAdminActor()
-	if !isAdmin && actor.User != nil && a.isUserExpired(actor.User, repo.Now()) {
-		return nil, apperr.Forbidden("账号已到期，请续期后再下载")
-	}
 	userID := actor.EffectiveUserID()
 	if userID == nil {
 		return nil, nil

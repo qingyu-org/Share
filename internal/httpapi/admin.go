@@ -56,7 +56,6 @@ func (s *Server) registerAdmin(r chi.Router) {
 	r.Delete("/admin/users/{user_id}", s.wrap(s.handleAdminUserDelete))
 	r.Post("/admin/users/{user_id}/reset-password", s.wrap(s.handleAdminUserResetPassword))
 	r.Post("/admin/users/{user_id}/unlock", s.wrap(s.handleAdminUserUnlock))
-	r.Post("/admin/users/{user_id}/renew", s.wrap(s.handleAdminUserRenew))
 	r.Post("/admin/users/{user_id}/logout", s.wrap(s.handleAdminUserLogout))
 	r.Get("/admin/ip-blacklist", s.wrap(s.handleAdminIPBlacklistList))
 	r.Post("/admin/ip-blacklist", s.wrap(s.handleAdminIPBlacklistAdd))
@@ -789,35 +788,6 @@ func (s *Server) handleAdminUserUnlock(w http.ResponseWriter, r *http.Request) e
 		return err
 	}
 	return ok(w, map[string]any{"ok": true})
-}
-
-func (s *Server) handleAdminUserRenew(w http.ResponseWriter, r *http.Request) error {
-	if _, err := s.adminActor(r); err != nil {
-		return err
-	}
-	id, err := pathInt(r, "user_id")
-	if err != nil {
-		return err
-	}
-	days := int64(30)
-	if r.Body != nil && r.ContentLength != 0 {
-		body, berr := decodeBodyMap(r)
-		if berr != nil {
-			return berr
-		}
-		if v, ok := body["days"]; ok && v != nil {
-			n, nerr := requireInt64(map[string]any{"days": v}, "days")
-			if nerr != nil {
-				return nerr
-			}
-			days = n
-		}
-	}
-	result, err := s.App.AdminRenewUser(id, int(days))
-	if err != nil {
-		return err
-	}
-	return ok(w, result)
 }
 
 func (s *Server) handleAdminUserLogout(w http.ResponseWriter, r *http.Request) error {

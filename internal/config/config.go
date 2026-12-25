@@ -3,6 +3,8 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -24,9 +26,6 @@ const (
 	DefaultShareDownloads     = 20
 	MaxSaveSecondsHard        = 30 * 24 * 60 * 60
 	DefaultMaxSaveSeconds     = 7 * 24 * 60 * 60
-	MaxUserValidDaysHard      = 365
-	DefaultMaxUserValidDays   = 365
-	DefaultUserValidDays      = 30
 	RenewWindowDaysMax        = 60
 	RenewCooldownHoursMax     = 720
 	DefaultExpireValueMax     = 100
@@ -133,18 +132,15 @@ var DefaultConfig = map[string]any{
 	"register_enabled":             0,
 	AuthPolicySavedKey:             0,
 	"password_login_enabled":       1,
-	"email_login_enabled":          1,
+	"email_login_enabled":          0,
 	"email_code_login_enabled":     0,
-	"email_register_verify":        1,
+	"email_register_verify":        0,
 	"oauth_login_enabled":          0,
 	"oauth_register_enabled":       0,
 	"oauth_auto_link_email":        1,
 	"user_session_expire_days":     UserSessionExpireDefault,
 	"password_min_length":          8,
-	"default_user_valid_days":      DefaultUserValidDays,
 	"self_renew_enabled":           1,
-	"renew_days":                   30,
-	"max_user_valid_days":          DefaultMaxUserValidDays,
 	"renew_window_days":            7,
 	"renew_cooldown_hours":         24,
 	"default_daily_upload_bytes":   0,
@@ -652,33 +648,10 @@ func (s *Settings) FileRenewDays() int {
 	return v
 }
 
-func (s *Settings) DefaultUserValidDays() int {
-	v := clampInt(s.Int("default_user_valid_days"), 1, MaxUserValidDaysHard, DefaultUserValidDays)
-	if max := s.MaxUserValidDays(); v > max {
-		v = max
-	}
-	return v
-}
-
 // ChunkExpireHours bounds how long unfinished chunk and presign uploads stay
 // alive before cleanup.
 func (s *Settings) ChunkExpireHours() int {
 	return clampInt(s.Int("chunk_expire_hours"), 1, ChunkExpireHoursMax, ChunkExpireHoursDefault)
-}
-
-func (s *Settings) MaxUserValidDays() int {
-	return clampInt(s.Int("max_user_valid_days"), 1, MaxUserValidDaysHard, DefaultMaxUserValidDays)
-}
-
-func (s *Settings) RenewDays() int {
-	v := s.Int("renew_days")
-	if v < 1 {
-		v = 30
-	}
-	if max := s.MaxUserValidDays(); v > max {
-		v = max
-	}
-	return v
 }
 
 func (s *Settings) RenewWindowDays() int {
@@ -691,6 +664,32 @@ func (s *Settings) RenewCooldownHours() int {
 		return 24
 	}
 	return v
+}
+
+// SMTPSignatureFrom fingerprints SMTP transport settings so a successful test
+// only authorizes the exact configuration that was tested. Shared by runtime
+// verification and startup migration so both apply the same rule.
+func SMTPSignatureFrom(get func(string) any) string {
+	str := func(key string) string {
+		v := get(key)
+		if v == nil {
+			return ""
+		}
+		value := strings.TrimSpace(fmt.Sprint(v))
+		if value == "<nil>" {
+			return ""
+		}
+		return value
+	}
+	raw := strings.Join([]string{
+		fmt.Sprint(BoolValue(get("smtp_enabled"))),
+		str("smtp_host"), str("smtp_port"), str("smtp_username"), str("smtp_password"),
+		str("smtp_from"), str("smtp_from_name"),
+		fmt.Sprint(BoolValue(get("smtp_use_tls"))),
+		fmt.Sprint(BoolValue(get("smtp_use_ssl"))),
+	}, "\x00")
+	sum := sha256.Sum256([]byte("qingyushare-smtp-v1\x00" + raw))
+	return hex.EncodeToString(sum[:])
 }
 
 func (s *Settings) SMTPConfigured() bool {

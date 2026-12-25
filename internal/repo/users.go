@@ -177,9 +177,9 @@ func (s *Store) CreateUser(u *User) error {
 
 var userUpdatableColumns = map[string]bool{
 	"username": true, "email": true, "avatar": true, "password_hash": true, "role": true, "status": true, "must_change_password": true,
-	"expire_at": true, "daily_upload_bytes": true, "daily_download_bytes": true,
+	"daily_upload_bytes": true, "daily_download_bytes": true,
 	"daily_upload_count": true, "daily_download_count": true, "download_bytes_limit": true, "storage_bytes_limit": true,
-	"token_version": true, "failed_login_count": true, "locked_until": true, "last_renew_at": true, "remark": true,
+	"token_version": true, "failed_login_count": true, "locked_until": true, "remark": true,
 	"updated_at": true, "last_login_at": true, "last_login_ip": true, "last_login_region": true,
 	"register_ip": true, "register_region": true,
 }
@@ -216,25 +216,6 @@ func (s *Store) UpdateUserFields(id int64, fields map[string]any) (int64, error)
 // IncrementUserTokenVersion atomically bumps the session generation for a user.
 func (s *Store) IncrementUserTokenVersion(id int64) (bool, error) {
 	res, err := s.DB.Exec(`UPDATE app_users SET token_version = token_version + 1, updated_at = ? WHERE id = ?`, FormatDB(Now()), id)
-	if err != nil {
-		return false, err
-	}
-	n, _ := res.RowsAffected()
-	return n > 0, nil
-}
-
-// UpdateUserRenewal atomically updates account expiry and records renewal time.
-// When enforceCooldown is true, the update is skipped if another renewal
-// already happened within the same transaction window.
-func (s *Store) UpdateUserRenewal(id int64, expireAt, renewedAt time.Time, cooldownCutoff *time.Time) (bool, error) {
-	now := Now()
-	q := `UPDATE app_users SET expire_at = ?, last_renew_at = ?, updated_at = ? WHERE id = ?`
-	args := []any{FormatDB(expireAt), FormatDB(renewedAt), FormatDB(now), id}
-	if cooldownCutoff != nil {
-		q += ` AND (last_renew_at IS NULL OR last_renew_at <= ?)`
-		args = append(args, FormatDB(*cooldownCutoff))
-	}
-	res, err := s.DB.Exec(q, args...)
 	if err != nil {
 		return false, err
 	}
@@ -285,14 +266,15 @@ func (s *Store) ListUsers(keyword, status, role string, page, size int) ([]*User
 	return out, total, rows.Err()
 }
 
+// CountUsers returns account totals. Accounts are permanent; the fourth
+// return value is retained for callers that still read the legacy expired
+// slot and is always zero.
 func (s *Store) CountUsers() (total, active, disabled, expired int, err error) {
-	now := FormatDB(Now())
 	err = s.DB.QueryRow(`SELECT COUNT(1),
 		COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN status = 'disabled' THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN expire_at IS NOT NULL AND expire_at <= ? THEN 1 ELSE 0 END), 0)
-		FROM app_users`, now).Scan(&total, &active, &disabled, &expired)
-	return
+		COALESCE(SUM(CASE WHEN status = 'disabled' THEN 1 ELSE 0 END), 0)
+		FROM app_users`).Scan(&total, &active, &disabled)
+	return total, active, disabled, 0, err
 }
 
 func (s *Store) CountUserFiles(ownerID int64) (int, error) {

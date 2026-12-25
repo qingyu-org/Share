@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -17,29 +16,8 @@ import (
 
 func (a *App) SMTPConfigured() bool { return a.Cfg.SMTPConfigured() }
 
-// smtpSignatureFrom fingerprints the current SMTP transport settings so a
-// successful test only authorizes the exact configuration that was tested.
 func smtpSignatureFrom(get func(string) any) string {
-	str := func(key string) string {
-		v := get(key)
-		if v == nil {
-			return ""
-		}
-		value := strings.TrimSpace(fmt.Sprint(v))
-		if value == "<nil>" {
-			return ""
-		}
-		return value
-	}
-	raw := strings.Join([]string{
-		fmt.Sprint(config.BoolValue(get("smtp_enabled"))),
-		str("smtp_host"), str("smtp_port"), str("smtp_username"), str("smtp_password"),
-		str("smtp_from"), str("smtp_from_name"),
-		fmt.Sprint(config.BoolValue(get("smtp_use_tls"))),
-		fmt.Sprint(config.BoolValue(get("smtp_use_ssl"))),
-	}, "\x00")
-	sum := sha256.Sum256([]byte("qingyushare-smtp-v1\x00" + raw))
-	return hexEncode(sum[:])
+	return config.SMTPSignatureFrom(get)
 }
 
 func (a *App) SMTPVerified() bool {

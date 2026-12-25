@@ -21,12 +21,10 @@ func TestConfigurableDefaultsNormalizeAndPresignTTL(t *testing.T) {
 	// become a viable enabled mode instead of breaking share creation.
 	resp, out := env.jsonReq(http.MethodPatch, "/admin/auth-settings", map[string]any{
 		"values": map[string]any{
-			"max_save_seconds":        12 * 3600,
-			"default_expire_style":    "day",
-			"default_expire_value":    1,
-			"default_user_valid_days": 7,
-			"max_user_valid_days":     7,
-			"chunk_expire_hours":      12,
+			"max_save_seconds":     12 * 3600,
+			"default_expire_style": "day",
+			"default_expire_value": 1,
+			"chunk_expire_hours":   12,
 		},
 	}, adminAuth)
 	if resp.StatusCode != 200 {
@@ -37,15 +35,6 @@ func TestConfigurableDefaultsNormalizeAndPresignTTL(t *testing.T) {
 	if pub["default_expire_style"] != "hour" || pub["default_expire_value"].(float64) != 1 {
 		t.Fatalf("public defaults = %v, want hour/1", pub)
 	}
-	// Inconsistent user validity defaults are rejected instead of producing
-	// different registration and admin-create behavior.
-	badUsers, _ := env.jsonReq(http.MethodPatch, "/admin/auth-settings", map[string]any{
-		"values": map[string]any{"max_user_valid_days": 7, "default_user_valid_days": 30},
-	}, adminAuth)
-	if badUsers.StatusCode != 400 {
-		t.Fatalf("default_user_valid_days > max status = %d, want 400", badUsers.StatusCode)
-	}
-
 	shareResp, shareOut := env.formReq(http.MethodPost, "/share/text/", url.Values{"text": {"normalized defaults"}}, adminAuth)
 	if shareResp.StatusCode != 200 {
 		t.Fatalf("share with normalized defaults: %d %v", shareResp.StatusCode, shareOut)
@@ -75,16 +64,18 @@ func TestConfigurableDefaultsNormalizeAndPresignTTL(t *testing.T) {
 		t.Fatalf("presign session expiry = %v, want ~12h", session)
 	}
 
-	// Admin-created users omit expire_days and get the bounded default.
+	// Admin-created users are permanent and never carry account-expiry fields.
 	createResp, createOut := env.jsonReq(http.MethodPost, "/admin/users", map[string]any{
 		"username": "defaultdays", "email": "defaultdays@example.com", "password": "{{SECRET_defaultpw}}",
 	}, adminAuth)
 	if createResp.StatusCode != 200 {
-		t.Fatalf("create user with default validity: %d %v", createResp.StatusCode, createOut)
+		t.Fatalf("create user: %d %v", createResp.StatusCode, createOut)
 	}
 	user := createOut["detail"].(map[string]any)["user"].(map[string]any)
-	if days := user["max_valid_days"].(float64); days != 7 {
-		t.Fatalf("user max_valid_days = %v, want 7", days)
+	for _, retired := range []string{"expire_at", "is_expired", "max_valid_days", "max_expire_at", "last_renew_at"} {
+		if _, present := user[retired]; present {
+			t.Fatalf("account payload exposes retired field %q: %v", retired, user)
+		}
 	}
 }
 

@@ -161,7 +161,7 @@ h1, h2, h3, .text-3xl, .text-2xl, .text-xl {
   border: 1.5px solid var(--p-line-strong) !important;
   background: var(--p-paper) !important;
   color: var(--p-text) !important;
-  border-radius: 999px !important;
+  border-radius: 10px !important;
   box-shadow: 2px 3px 0 rgba(73, 57, 35, .12) !important;
 }
 #app .fixed a.rounded-full:hover { background: var(--p-paper-soft) !important; }
@@ -295,44 +295,77 @@ html.dark body {
 .app-container.dark button[type="submit"]:hover { background: var(--p-accent-strong) !important; }
 .app-container.dark, .app-container.dark .min-h-screen { color: var(--p-text) !important; }
 
-/* Keep all top-right controls on the same 42px baseline. */
+/* Keep all top-right controls as square-ish icon + text buttons, matching
+   the console topbar actions. */
 .app-container > .fixed.top-4.right-4.z-50 a.rounded-full,
 .app-container > .fixed.top-4.right-4.z-50 > button.rounded-full,
 .app-container > .fixed.top-4.right-4.z-50 > div > button.rounded-full {
   box-sizing: border-box;
-  height: 42px;
-  min-height: 42px;
+  width: auto !important;
+  height: 38px;
+  min-height: 38px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding-top: 0 !important;
-  padding-bottom: 0 !important;
+  gap: 6px;
+  padding: 0 11px !important;
   border: 1.5px solid var(--p-line-strong) !important;
-  border-radius: 999px !important;
+  border-radius: 10px !important;
   background: var(--p-paper) !important;
   color: var(--p-text) !important;
   box-shadow: 2px 3px 0 rgba(73, 57, 35, .12) !important;
-}
-.app-container > .fixed.top-4.right-4.z-50 a.rounded-full,
-.app-container > .fixed.top-4.right-4.z-50 > button.rounded-full {
-  width: 42px;
-  padding-left: 0 !important;
-  padding-right: 0 !important;
-}
-.app-container > .fixed.top-4.right-4.z-50 > div > button.rounded-full {
-  gap: 7px;
-  padding-left: 14px !important;
-  padding-right: 14px !important;
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+  transform: none;
 }
 .app-container > .fixed.top-4.right-4.z-50 a.rounded-full:hover,
 .app-container > .fixed.top-4.right-4.z-50 > button.rounded-full:hover,
 .app-container > .fixed.top-4.right-4.z-50 > div > button.rounded-full:hover {
   background: var(--p-paper-soft) !important;
+  transform: none !important;
+}
+.app-container > .fixed.top-4.right-4.z-50 a.rounded-full:active,
+.app-container > .fixed.top-4.right-4.z-50 > button.rounded-full:active,
+.app-container > .fixed.top-4.right-4.z-50 > div > button.rounded-full:active {
+  transform: translateY(1px) !important;
+}
+.app-container > .fixed.top-4.right-4.z-50 .top-action-label {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.app-container > .fixed.top-4.right-4.z-50 .top-action-btn > svg {
+  width: 15px !important;
+  height: 15px !important;
+}
+.app-container > .fixed.top-4.right-4.z-50 .top-action-chevron {
+  width: 13px !important;
+  height: 13px !important;
+  opacity: .65;
 }
 .app-container.dark > .fixed.top-4.right-4.z-50 a.rounded-full,
 .app-container.dark > .fixed.top-4.right-4.z-50 > button.rounded-full,
 .app-container.dark > .fixed.top-4.right-4.z-50 > div > button.rounded-full {
   box-shadow: 2px 3px 0 rgba(0, 0, 0, .35) !important;
+}
+@media (max-width: 420px) {
+  .app-container > .fixed.top-4.right-4.z-50 {
+    top: 12px !important;
+    right: 12px !important;
+    gap: 6px !important;
+  }
+  .app-container > .fixed.top-4.right-4.z-50 a.rounded-full,
+  .app-container > .fixed.top-4.right-4.z-50 > button.rounded-full,
+  .app-container > .fixed.top-4.right-4.z-50 > div > button.rounded-full {
+    height: 36px;
+    min-height: 36px;
+    padding: 0 9px !important;
+    gap: 5px;
+  }
+  .app-container > .fixed.top-4.right-4.z-50 .top-action-label { font-size: 12.5px; }
+  .app-container > .fixed.top-4.right-4.z-50 .top-action-chevron { display: none !important; }
 }
 
 /* --- paper motion & retrieve/send micro-interactions --- */

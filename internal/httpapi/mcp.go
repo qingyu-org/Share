@@ -225,7 +225,7 @@ func argString(arguments map[string]any, key, def string) (string, error) {
 
 func (s *Server) callMCPTool(r *http.Request, toolName string, arguments map[string]any) (map[string]any, error) {
 	ip, region, ua := s.requestMeta(r)
-	actor, err := s.resolveActor(r, false)
+	actor, err := s.resolveActor(r)
 	if err != nil {
 		var ae *apperr.Error
 		if errors.As(err, &ae) {

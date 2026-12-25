@@ -242,15 +242,19 @@ func (a *App) FindOrCreateOAuthUser(provider *repo.OAuthProvider, subject, email
 		return nil, false, err
 	}
 	if account != nil {
+		if !a.Cfg.Bool("oauth_login_enabled") {
+			return nil, false, apperr.Forbidden("OAuth 登录未开启")
+		}
+		if account.UserID == AdminUserID {
+			// Built-in administrator binding: the caller issues an admin ticket.
+			return nil, false, nil
+		}
 		user, err := a.Store.GetUserByID(account.UserID)
 		if err != nil {
 			return nil, false, err
 		}
 		if user == nil || user.Status != StatusActive {
 			return nil, false, apperr.Forbidden("绑定的账号不存在或已被禁用")
-		}
-		if !a.Cfg.Bool("oauth_login_enabled") {
-			return nil, false, apperr.Forbidden("OAuth 登录未开启")
 		}
 		return user, false, nil
 	}
@@ -312,9 +316,6 @@ func (a *App) FindOrCreateOAuthUser(provider *repo.OAuthProvider, subject, email
 		}
 	}
 	now := repo.Now()
-	validDays := a.Cfg.DefaultUserValidDays()
-	expireVal := now.AddDate(0, 0, validDays)
-	expireAt := &expireVal
 	regIP := truncateRunes(ip, 64)
 	regRegion := truncateRunes(region, 255)
 	var emailPtr *string
@@ -323,7 +324,7 @@ func (a *App) FindOrCreateOAuthUser(provider *repo.OAuthProvider, subject, email
 	}
 	user := &repo.User{
 		Username: username, Email: emailPtr, PasswordHash: nil, MustChangepassword: true,
-		Role: RoleUser, Status: StatusActive, ExpireAt: expireAt,
+		Role: RoleUser, Status: StatusActive,
 		RegisterIP: &regIP, RegisterRegion: nullableStr(regRegion),
 		LastLoginAt: &now, LastLoginIP: &regIP, LastLoginRegion: nullableStr(regRegion),
 	}

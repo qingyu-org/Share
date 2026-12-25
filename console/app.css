@@ -2249,3 +2249,101 @@ html.dark .page-tabs button.active {
   overflow: auto;
   resize: vertical;
 }
+
+/* Sidebar scroll layout: keep brand, workspace switch and account footer fixed
+   while the navigation itself scrolls when there are many menu items or the
+   viewport is short (desktop and mobile drawer). */
+.sidebar {
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.sidebar-brand, .workspace-switch, .sidebar-footer { flex: 0 0 auto; }
+.nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 4px 4px 2px;
+  margin: 0 -4px 0 -2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.nav::-webkit-scrollbar { width: 6px; }
+.nav::-webkit-scrollbar-track { background: transparent; }
+.nav::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 999px; }
+@media (max-width: 900px) {
+  body.sidebar-open { overflow: hidden; }
+  .nav { -webkit-overflow-scrolling: touch; }
+}
+
+/* ============================================================
+   v2.20: permanent accounts, aligned forms, truncating tables
+   ============================================================ */
+/* Side-by-side fields keep labels/inputs on the same baseline even when
+   only one column has helper text underneath. */
+.form-grid { align-items: start; }
+.field { align-content: start; }
+
+/* Disabled switches (e.g. email auth switches without verified SMTP). */
+.switch input:disabled + i { cursor: not-allowed; opacity: .45; }
+.switch input:disabled:checked + i { background: #a1a1aa; }
+.switch-row:has(input:disabled) .switch-copy { opacity: .72; }
+
+/* Table cells: long text gets an ellipsis + hover tooltip; key columns
+   (time, status, size, IP/region, actions) stay on one line. */
+.nowrap { white-space: nowrap; }
+.cell-ellipsis {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.cell-truncate { min-width: 0; max-width: 280px; }
+.cell-truncate-compact { max-width: 220px; }
+.cell-truncate .cell-main + .cell-sub { margin-top: 1px; }
+.col-truncate { max-width: 280px; }
+.col-truncate .cell-ellipsis { max-width: 100%; }
+.actions-cell { width: 1%; white-space: nowrap; }
+.actions-cell .actions { flex-wrap: nowrap; }
+.ip-region-cell { flex-wrap: nowrap; max-width: none; white-space: nowrap; }
+.tag-ip { flex: 0 0 auto; white-space: nowrap; overflow-wrap: normal; }
+.tag-region.cell-ellipsis {
+  display: inline-block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.truncate-tooltip {
+  position: fixed;
+  z-index: 1100;
+  max-width: min(420px, calc(100vw - 16px));
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 9px;
+  background: #18181b;
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  box-shadow: 0 14px 36px -14px rgba(0, 0, 0, .5);
+  pointer-events: none;
+}
+html.dark .truncate-tooltip {
+  border-color: var(--line-strong);
+  background: #fafafa;
+  color: #18181b;
+}
+@media (max-width: 720px) {
+  .cell-truncate, .col-truncate { max-width: 210px; }
+  .cell-truncate-compact { max-width: 170px; }
+}

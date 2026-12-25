@@ -50,19 +50,3 @@ func (a *App) validateShareRemaining(n int) error {
 	}
 	return nil
 }
-
-// userMaxExpireAt is the absolute account validity ceiling: the earlier of
-// created_at + max_user_valid_days and now + max_user_valid_days. It prevents
-// rolling self-renewals from keeping an account alive forever.
-func (a *App) userMaxExpireAt(user *repo.User, now time.Time) time.Time {
-	days := a.Cfg.MaxUserValidDays()
-	byNow := now.AddDate(0, 0, days)
-	if user == nil || user.CreatedAt.IsZero() {
-		return byNow
-	}
-	byCreation := user.CreatedAt.AddDate(0, 0, days)
-	if byCreation.Before(byNow) {
-		return byCreation
-	}
-	return byNow
-}

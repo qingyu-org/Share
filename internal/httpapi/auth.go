@@ -41,7 +41,6 @@ func (s *Server) registerUser(r chi.Router) {
 	r.Post("/user/logout-all", s.wrap(s.handleUserLogoutAll))
 	r.Patch("/user/avatar", s.wrap(s.handleUserAvatar))
 	r.Get("/user/records", s.wrap(s.handleUserRecords))
-	r.Post("/user/renew", s.wrap(s.handleUserRenew))
 	r.Get("/user/oauth-accounts", s.wrap(s.handleUserOAuthAccounts))
 	r.Delete("/user/oauth-accounts/{provider_id}", s.wrap(s.handleUserUnbindOAuth))
 }
@@ -332,7 +331,7 @@ func (s *Server) handleOAuthStart(w http.ResponseWriter, r *http.Request) error 
 	if mode == "" {
 		mode = "login"
 	}
-	actor, err := s.resolveActor(r, false)
+	actor, err := s.resolveActor(r)
 	if err != nil {
 		return err
 	}
@@ -342,13 +341,8 @@ func (s *Server) handleOAuthStart(w http.ResponseWriter, r *http.Request) error 
 	if actor != nil && actor.PasswordSetupRequired() {
 		return service.PasswordSetupError()
 	}
-	if mode == "bind" {
-		if actor == nil {
-			return apperr.Unauthorized("请先登录后再绑定第三方账号")
-		}
-		if actor.IsAdmin && actor.User == nil {
-			return apperr.BadRequest("管理员账号不支持绑定第三方登录")
-		}
+	if mode == "bind" && actor == nil {
+		return apperr.Unauthorized("请先登录后再绑定第三方账号")
 	}
 	if mode == "login" && !s.App.Cfg.Bool("oauth_login_enabled") {
 		return apperr.Forbidden("OAuth 登录未开启")
@@ -376,8 +370,7 @@ func (s *Server) handleOAuthStart(w http.ResponseWriter, r *http.Request) error 
 	}
 	var userID *int64
 	if actor != nil {
-		uid := actor.ID
-		userID = &uid
+		userID = actor.EffectiveUserID()
 	}
 	state, err := s.App.CreateOAuthState(provider.ID, mode, userID)
 	if err != nil {
@@ -498,7 +491,7 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) err
 		return nil
 	}
 	if stateRow.Mode == "bind" {
-		bindActor, berr := s.resolveActor(r, false)
+		bindActor, berr := s.resolveActor(r)
 		if berr != nil {
 			s.consoleRedirect(w, map[string]string{"oauth_error": oauthErrorText(berr)}, "login")
 			return nil
@@ -515,17 +508,30 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) err
 			s.consoleRedirect(w, map[string]string{"oauth_error": "请先登录后再绑定第三方账号"}, "login")
 			return nil
 		}
-		user, uerr := s.App.Store.GetUserByID(*stateRow.UserID)
-		if uerr != nil || user == nil {
-			s.consoleRedirect(w, map[string]string{"oauth_error": "待绑定账号不存在"}, "login")
-			return nil
+		targetID := *stateRow.UserID
+		bindUsername := ""
+		if targetID == service.AdminUserID {
+			// Built-in administrator is not stored in app_users; its OAuth
+			// bindings still use user_id 0 so login can resolve them.
+			if !bindActor.IsAdminActor() || bindActor.User != nil {
+				s.consoleRedirect(w, map[string]string{"oauth_error": "待绑定账号不存在"}, "login")
+				return nil
+			}
+			bindUsername = s.App.AdminUsername()
+		} else {
+			user, uerr := s.App.Store.GetUserByID(targetID)
+			if uerr != nil || user == nil {
+				s.consoleRedirect(w, map[string]string{"oauth_error": "待绑定账号不存在"}, "login")
+				return nil
+			}
+			bindUsername = user.Username
 		}
 		existing, eerr := s.App.Store.GetOAuthAccount(provider.ID, subject)
 		if eerr != nil {
 			s.consoleRedirect(w, map[string]string{"oauth_error": oauthErrorText(eerr)}, "login")
 			return nil
 		}
-		if existing != nil && existing.UserID != user.ID {
+		if existing != nil && existing.UserID != targetID {
 			s.consoleRedirect(w, map[string]string{"oauth_error": "该第三方账号已绑定其他用户"}, "login")
 			return nil
 		}
@@ -535,17 +541,23 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) err
 				emailPtr = &email
 			}
 			if cerr := s.App.Store.CreateOAuthAccount(&repo.OAuthAccount{
-				ProviderID: provider.ID, Subject: subject, UserID: user.ID, Email: emailPtr,
+				ProviderID: provider.ID, Subject: subject, UserID: targetID, Email: emailPtr,
 			}); cerr != nil {
 				s.consoleRedirect(w, map[string]string{"oauth_error": oauthErrorText(cerr)}, "login")
 				return nil
 			}
 		}
+		logActor := &service.Actor{Username: bindUsername, IP: ip, Region: region}
+		if targetID == service.AdminUserID {
+			logActor.IsAdmin = true
+		} else {
+			logActor.UserID = &targetID
+		}
 		s.App.WriteLog("oauth_bind", service.LogInput{
-			Actor:  &service.Actor{UserID: &user.ID, Username: user.Username, IP: ip, Region: region},
+			Actor:  logActor,
 			Detail: provider.Name, IP: ip, Region: region, UserAgent: ua,
 		})
-		ticket, terr := s.App.CreateAuthTicket(user.ID)
+		ticket, terr := s.App.CreateAuthTicket(targetID)
 		if terr != nil {
 			s.consoleRedirect(w, map[string]string{"oauth_error": oauthErrorText(terr)}, "login")
 			return nil
@@ -572,11 +584,17 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) err
 		s.consoleRedirect(w, map[string]string{"oauth_error": oauthErrorText(ferr)}, "login")
 		return nil
 	}
+	ticketUID := service.AdminUserID
+	logActor := &service.Actor{Username: s.App.AdminUsername(), IsAdmin: true, IP: ip, Region: region}
+	if user != nil {
+		ticketUID = user.ID
+		logActor = &service.Actor{UserID: &user.ID, Username: user.Username, IP: ip, Region: region}
+	}
 	s.App.WriteLog("login", service.LogInput{
-		Actor:  &service.Actor{UserID: &user.ID, Username: user.Username, IP: ip, Region: region},
+		Actor:  logActor,
 		Detail: "OAuth 登录: " + provider.Name, IP: ip, Region: region, UserAgent: ua,
 	})
-	ticket, terr := s.App.CreateAuthTicket(user.ID)
+	ticket, terr := s.App.CreateAuthTicket(ticketUID)
 	if terr != nil {
 		s.consoleRedirect(w, map[string]string{"oauth_error": oauthErrorText(terr)}, "login")
 		return nil
@@ -696,45 +714,6 @@ func (s *Server) handleUserRecords(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	return ok(w, s.App.UserRecords(actor, page, size, r.URL.Query().Get("kind")))
-}
-
-func (s *Server) handleUserRenew(w http.ResponseWriter, r *http.Request) error {
-	ip, err := s.checkLimit(r, "login")
-	if err != nil {
-		return err
-	}
-	actor, err := s.requiredActor(r)
-	if err != nil {
-		return err
-	}
-	if actor.User == nil {
-		return apperr.BadRequest("管理员账号无需续期")
-	}
-	data := map[string]any{}
-	if r.Body != nil && r.ContentLength != 0 {
-		parsed, perr := parseBodyModel(r)
-		if perr != nil {
-			return perr
-		}
-		data = parsed
-	}
-	currentPassword := stringField(data, "password", "")
-	if currentPassword == "" {
-		currentPassword = stringField(data, "current_password", "")
-	}
-	_, region, ua := s.requestMeta(r)
-	result, err := s.App.RenewUser(actor.User, nil, currentPassword, ip, region, ua)
-	if err != nil {
-		var ae *apperr.Error
-		if asAppErr(err, &ae) && ae.Status == 400 {
-			if strings.Contains(fmt.Sprint(ae.Detail), "当前密码不正确") {
-				s.App.Limiter("login").Add(ip)
-				s.recordIPFailure(r, "续期验证失败", "续期密码错误")
-			}
-		}
-		return err
-	}
-	return ok(w, result)
 }
 
 func (s *Server) handleUserFileRenew(w http.ResponseWriter, r *http.Request) error {

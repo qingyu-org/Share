@@ -37,30 +37,33 @@ func (a *App) AuthPublicConfig() map[string]any {
 	if minLen < 6 {
 		minLen = 6
 	}
-	emailVerify := a.Cfg.Bool("email_register_verify")
+	smtpVerified := a.SMTPVerified()
+	emailLogin := a.Cfg.Bool("email_login_enabled") && smtpVerified
+	emailCodeLogin := a.Cfg.Bool("email_code_login_enabled") && smtpVerified
+	emailVerify := a.Cfg.Bool("email_register_verify") && smtpVerified
+	oauthLogin := a.Cfg.Bool("oauth_login_enabled") && len(list) > 0
+	oauthRegister := a.Cfg.Bool("oauth_register_enabled") && len(list) > 0
+	registerEnabled := a.Cfg.Bool("register_enabled") && (emailVerify || oauthRegister)
 	out := map[string]any{
 		"site": map[string]any{
 			"name": a.Cfg.String("name"), "description": a.Cfg.String("description"), "icon": a.Cfg.String("site_icon"),
 		},
 		"auth": map[string]any{
-			"register_enabled":         a.Cfg.Bool("register_enabled"),
+			"register_enabled":         registerEnabled,
 			"password_login_enabled":   a.Cfg.Bool("password_login_enabled"),
-			"email_login_enabled":      a.Cfg.Bool("email_login_enabled"),
-			"email_code_login_enabled": a.Cfg.Bool("email_code_login_enabled"),
+			"email_login_enabled":      emailLogin,
+			"email_code_login_enabled": emailCodeLogin,
 			"email_register_verify":    emailVerify,
 			"email_register_enabled":   emailVerify,
-			"email_register_available": emailVerify && a.SMTPVerified(),
-			"oauth_login_enabled":      a.Cfg.Bool("oauth_login_enabled"),
-			"oauth_register_enabled":   a.Cfg.Bool("oauth_register_enabled"),
+			"email_register_available": emailVerify,
+			"oauth_login_enabled":      oauthLogin,
+			"oauth_register_enabled":   oauthRegister,
 			"smtp_configured":          a.SMTPConfigured(),
-			"smtp_verified":            a.SMTPVerified(),
+			"smtp_verified":            smtpVerified,
 			"upload_require_login":     !a.Cfg.Bool("open_upload"),
 			"download_require_login":   a.Cfg.Bool("download_require_login"),
 			"password_min_length":      minLen,
-			"default_user_valid_days":  a.Cfg.DefaultUserValidDays(),
 			"self_renew_enabled":       a.Cfg.Bool("self_renew_enabled"),
-			"renew_days":               a.Cfg.RenewDays(),
-			"max_user_valid_days":      a.Cfg.MaxUserValidDays(),
 			"renew_window_days":        a.Cfg.RenewWindowDays(),
 			"renew_cooldown_hours":     a.Cfg.RenewCooldownHours(),
 			"log_retention_days":       a.Cfg.Int("log_retention_days"),
@@ -134,47 +137,6 @@ func userLogItem(l *repo.AccessLog) map[string]any {
 	}
 }
 
-func (a *App) userExpiryInfo(actor *Actor, expireAt any, isExpired bool) map[string]any {
-	now := repo.Now()
-	info := map[string]any{
-		"expire_at": expireAt, "is_expired": isExpired,
-		"self_renew_enabled":   a.Cfg.Bool("self_renew_enabled") && actor != nil && actor.User != nil,
-		"renew_days":           a.Cfg.RenewDays(),
-		"renew_window_days":    a.Cfg.RenewWindowDays(),
-		"renew_cooldown_hours": a.Cfg.RenewCooldownHours(),
-		"max_user_valid_days":  a.Cfg.MaxUserValidDays(),
-		"can_renew":            false,
-		"renew_window_open":    false,
-		"must_verify_password": true,
-	}
-	if actor == nil || actor.User == nil {
-		return info
-	}
-	user := actor.User
-	maxExpire := a.userMaxExpireAt(user, now)
-	info["max_expire_at"] = repo.FormatISO(&maxExpire)
-	info["last_renew_at"] = repo.FormatISO(user.LastRenewAt)
-	info["must_verify_password"] = user.PasswordHash != nil && *user.PasswordHash != ""
-	if user.ExpireAt == nil {
-		return info
-	}
-	windowStart := user.ExpireAt.AddDate(0, 0, -a.Cfg.RenewWindowDays())
-	windowOpen := !user.ExpireAt.After(now) || !now.Before(windowStart)
-	info["renew_window_open"] = windowOpen
-	info["renew_available_at"] = repo.FormatISOValue(windowStart)
-	cooldownOK := true
-	cooldownHours := a.Cfg.RenewCooldownHours()
-	if cooldownHours > 0 && user.LastRenewAt != nil {
-		next := user.LastRenewAt.Add(time.Duration(cooldownHours) * time.Hour)
-		if now.Before(next) {
-			cooldownOK = false
-			info["renew_available_at"] = repo.FormatISOValue(next)
-		}
-	}
-	info["can_renew"] = info["self_renew_enabled"].(bool) && windowOpen && cooldownOK && user.ExpireAt.Before(maxExpire)
-	return info
-}
-
 func (a *App) UserOverview(actor *Actor) map[string]any {
 	uid := actor.EffectiveUserID()
 	var uidVal int64
@@ -201,12 +163,6 @@ func (a *App) UserOverview(actor *Actor) map[string]any {
 		}
 		return out
 	}
-	var expireAt any
-	isExpired := false
-	if actor.User != nil {
-		expireAt = repo.FormatISO(actor.User.ExpireAt)
-		isExpired = a.isUserExpired(actor.User, repo.Now())
-	}
 	return map[string]any{
 		"user":           a.PublicUser(actor),
 		"is_admin":       actor.IsAdmin,
@@ -215,7 +171,6 @@ func (a *App) UserOverview(actor *Actor) map[string]any {
 		"held_files": map[string]any{
 			"count": count, "size": size, "downloads": downloads,
 		},
-		"expiry":           a.userExpiryInfo(actor, expireAt, isExpired),
 		"recent_uploads":   toItems(uploads),
 		"recent_downloads": toItems(downloadLogs),
 	}
@@ -497,10 +452,11 @@ func (a *App) UserRecords(actor *Actor, page, size int, kind string) map[string]
 }
 
 func (a *App) UserOAuthAccounts(actor *Actor) map[string]any {
-	if actor.User == nil {
+	uid := actor.EffectiveUserID()
+	if uid == nil {
 		return map[string]any{"data": []any{}}
 	}
-	rows, _ := a.Store.ListOAuthAccountsByUser(actor.User.ID)
+	rows, _ := a.Store.ListOAuthAccountsByUser(*uid)
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		name := "未知服务商"
@@ -517,10 +473,11 @@ func (a *App) UserOAuthAccounts(actor *Actor) map[string]any {
 }
 
 func (a *App) UnbindOAuth(actor *Actor, providerID int64) error {
-	if actor.User == nil {
-		return apperr.BadRequest("管理员账号不支持解绑")
+	uid := actor.EffectiveUserID()
+	if uid == nil {
+		return apperr.BadRequest("请先登录")
 	}
-	rows, _ := a.Store.ListOAuthAccountsByUser(actor.User.ID)
+	rows, _ := a.Store.ListOAuthAccountsByUser(*uid)
 	var target *repo.OAuthAccount
 	for _, row := range rows {
 		if row.ProviderID == providerID {
@@ -531,7 +488,12 @@ func (a *App) UnbindOAuth(actor *Actor, providerID int64) error {
 	if target == nil {
 		return apperr.NotFound("未绑定该服务商")
 	}
-	hasPassword := actor.User.PasswordHash != nil && *actor.User.PasswordHash != ""
+	// The built-in admin account always has a password managed via the
+	// administrator settings, so unbinding OAuth never locks it out.
+	hasPassword := true
+	if actor.User != nil {
+		hasPassword = actor.User.PasswordHash != nil && *actor.User.PasswordHash != ""
+	}
 	if !hasPassword && len(rows) <= 1 {
 		return apperr.BadRequest("这是账号最后一种登录方式，请先设置密码")
 	}

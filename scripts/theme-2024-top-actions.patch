@@ -1,0 +1,131 @@
+diff --git a/src/App.vue b/src/App.vue
+--- a/src/App.vue
++++ b/src/App.vue
+@@ -42,6 +42,9 @@
+ const adminEntryLabel = computed(() =>
+   t(adminStore.isAuthenticated ? 'admin.session.loggedIn' : 'admin.session.loggedOut')
+ )
++const adminEntryText = computed(() =>
++  t(adminStore.isAuthenticated ? 'common.console' : 'common.signIn')
++)
+ 
+ const refreshSession = () => {
+   void adminStore.refreshSession()
+@@ -67,7 +70,7 @@
+     >
+       <a
+         :href="adminEntryHref"
+-        class="rounded-full border p-2.5 shadow-sm backdrop-blur-xl transition-all duration-300 hover:scale-105 active:scale-95 sm:p-3"
++        class="top-action-btn flex items-center gap-1.5 rounded-full border px-3 py-2.5 shadow-sm backdrop-blur-xl transition-all duration-300 hover:scale-105 active:scale-95 sm:px-3.5 sm:py-3"
+         :class="
+           adminStore.isAuthenticated
+             ? isDarkMode
+@@ -80,8 +83,9 @@
+         :aria-label="adminEntryLabel"
+         :title="adminEntryLabel"
+       >
+-        <LayoutDashboardIcon v-if="adminStore.isAuthenticated" class="h-5 w-5" />
+-        <LogInIcon v-else class="h-5 w-5" />
++        <LayoutDashboardIcon v-if="adminStore.isAuthenticated" class="h-4 w-4" />
++        <LogInIcon v-else class="h-4 w-4" />
++        <span class="top-action-label text-sm font-medium">{{ adminEntryText }}</span>
+       </a>
+       <LanguageSwitcher />
+       <ThemeToggle v-model="isDarkMode" />
+diff --git a/src/components/common/ThemeToggle.vue b/src/components/common/ThemeToggle.vue
+--- a/src/components/common/ThemeToggle.vue
++++ b/src/components/common/ThemeToggle.vue
+@@ -1,9 +1,15 @@
+ <script setup lang="ts">
+-import { inject } from 'vue'
++import { computed, inject } from 'vue'
++import { useI18n } from 'vue-i18n'
+ import { SunIcon, MoonIcon } from 'lucide-vue-next'
+ 
+ const isDarkMode = inject('isDarkMode') as { value: boolean }
+ const toggleTheme = inject('toggleTheme') as () => void
++const { t } = useI18n()
++
++const toggleLabel = computed(() =>
++  t(isDarkMode.value ? 'common.themeLight' : 'common.themeDark')
++)
+ 
+ const toggleColorMode = () => {
+   toggleTheme()
+@@ -13,15 +19,17 @@
+ <template>
+   <button
+     @click="toggleColorMode"
+-    class="rounded-full border p-2.5 shadow-sm backdrop-blur-xl transition-all duration-300 hover:scale-105 active:scale-95 sm:p-3"
++    class="top-action-btn flex items-center gap-1.5 rounded-full border px-3 py-2.5 shadow-sm backdrop-blur-xl transition-all duration-300 hover:scale-105 active:scale-95 sm:px-3.5 sm:py-3"
+     :class="
+       isDarkMode
+         ? 'border-white/10 bg-zinc-800/80 text-zinc-100 hover:bg-zinc-700'
+         : 'border-slate-200/50 bg-white/80 text-slate-500 hover:text-slate-700'
+     "
+-    aria-label="切换主题"
++    :aria-label="toggleLabel"
++    :title="toggleLabel"
+   >
+-    <SunIcon v-if="isDarkMode" class="h-5 w-5" />
+-    <MoonIcon v-else class="h-5 w-5" />
++    <SunIcon v-if="isDarkMode" class="h-4 w-4" />
++    <MoonIcon v-else class="h-4 w-4" />
++    <span class="top-action-label text-sm font-medium">{{ toggleLabel }}</span>
+   </button>
+ </template>
+diff --git a/src/components/common/LanguageSwitcher.vue b/src/components/common/LanguageSwitcher.vue
+--- a/src/components/common/LanguageSwitcher.vue
++++ b/src/components/common/LanguageSwitcher.vue
+@@ -3,16 +3,16 @@
+     <button
+       @click="toggleDropdown"
+       :class="[
+-        'flex items-center gap-2 rounded-full border px-3 py-2 text-sm shadow-sm backdrop-blur-xl transition-all duration-300 hover:scale-105 active:scale-95',
++        'top-action-btn flex items-center gap-1.5 rounded-full border px-3 py-2.5 text-sm shadow-sm backdrop-blur-xl transition-all duration-300 hover:scale-105 active:scale-95 sm:px-3.5 sm:py-3',
+         isDarkMode
+           ? 'border-zinc-700 bg-zinc-800/80 text-zinc-300 hover:bg-zinc-700 hover:text-zinc-100'
+           : 'border-slate-200/50 bg-white/80 text-slate-500 hover:text-slate-700'
+       ]"
+     >
+       <GlobeIcon class="w-4 h-4" />
+-      <span class="text-sm font-medium">{{ currentLanguage.name }}</span>
++      <span class="top-action-label text-sm font-medium">{{ currentLanguage.name }}</span>
+       <ChevronDownIcon
+-        :class="['w-4 h-4 transition-transform duration-200', { 'rotate-180': isDropdownOpen }]"
++        :class="['top-action-chevron h-4 w-4 transition-transform duration-200', { 'rotate-180': isDropdownOpen }]"
+       />
+     </button>
+ 
+diff --git a/src/i18n/locales/zh-CN.ts b/src/i18n/locales/zh-CN.ts
+--- a/src/i18n/locales/zh-CN.ts
++++ b/src/i18n/locales/zh-CN.ts
+@@ -48,7 +48,11 @@
+     day: '天',
+     times: '次',
+     appName: '文件快递柜 - FileCodeBox',
+-    appDescription: '开箱即用的文件快传系统'
++    appDescription: '开箱即用的文件快传系统',
++    console: '控制台',
++    signIn: '登录',
++    themeLight: '亮色',
++    themeDark: '暗色'
+   },
+ 
+   // 管理员模块
+diff --git a/src/i18n/locales/en-US.ts b/src/i18n/locales/en-US.ts
+--- a/src/i18n/locales/en-US.ts
++++ b/src/i18n/locales/en-US.ts
+@@ -48,7 +48,11 @@
+     day: 'day',
+     times: 'times',
+     appName: 'FileCodeBox - File Transfer',
+-    appDescription: 'Ready-to-use file transfer system'
++    appDescription: 'Ready-to-use file transfer system',
++    console: 'Console',
++    signIn: 'Sign in',
++    themeLight: 'Light',
++    themeDark: 'Dark'
+   },
+ 
+   // Admin module

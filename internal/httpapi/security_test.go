@@ -96,7 +96,6 @@ func TestRegularUserCannotAccessAdminEndpointsOrOtherUsersFiles(t *testing.T) {
 		{http.MethodDelete, "/admin/users/1", nil},
 		{http.MethodPost, "/admin/users/1/reset-password", map[string]any{"new_password": "{{SECRET_resetpw1}}"}},
 		{http.MethodPost, "/admin/users/1/unlock", map[string]any{}},
-		{http.MethodPost, "/admin/users/1/renew", map[string]any{"days": 30}},
 		{http.MethodPost, "/admin/users/1/logout", map[string]any{}},
 		{http.MethodGet, "/admin/logs", nil},
 		{http.MethodGet, "/admin/auth-settings", nil},

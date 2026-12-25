@@ -190,3 +190,85 @@ func TestConcurrentConfigUpdatesSerialize(t *testing.T) {
 		t.Fatalf("description = %q, want desc-20 (lost concurrent update)", got)
 	}
 }
+
+func TestEmailSwitchesLockedWithoutVerifiedSMTPAndAutoDisable(t *testing.T) {
+	ctx := context.Background()
+	app := newTaskTestApp(t)
+	if err := app.InitializeSystem(ctx, "AdminPass123", "清羽分享", map[string]any{"open_upload": 1}, "admin"); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	// Defaults are off.
+	for _, key := range []string{"email_login_enabled", "email_register_verify", "email_code_login_enabled"} {
+		if app.Cfg.Bool(key) {
+			t.Fatalf("default %s = true, want false", key)
+		}
+		if err := app.UpdateAdminConfig(ctx, map[string]any{key: 1}); err == nil {
+			t.Fatalf("enabling %s without SMTP unexpectedly succeeded", key)
+		}
+		if err := app.UpdateAuthSettings(ctx, map[string]any{key: 1}); err == nil {
+			t.Fatalf("enabling %s via auth settings without SMTP unexpectedly succeeded", key)
+		}
+	}
+	if err := app.UpdateAdminConfig(ctx, smtpTestSettings()); err != nil {
+		t.Fatalf("configure SMTP: %v", err)
+	}
+	// Configured but untested is still locked.
+	for _, key := range []string{"email_login_enabled", "email_register_verify", "email_code_login_enabled"} {
+		if err := app.UpdateAuthSettings(ctx, map[string]any{key: 1}); err == nil {
+			t.Fatalf("enabling %s with untested SMTP unexpectedly succeeded", key)
+		}
+	}
+	if err := app.markSMTPVerified(ctx); err != nil {
+		t.Fatalf("verify SMTP: %v", err)
+	}
+	if err := app.UpdateAuthSettings(ctx, map[string]any{
+		"register_enabled": 1, "email_register_verify": 1,
+		"email_login_enabled": 1, "email_code_login_enabled": 1,
+	}); err != nil {
+		t.Fatalf("enable verified email features: %v", err)
+	}
+	auth := app.AuthPublicConfig()["auth"].(map[string]any)
+	for _, key := range []string{"email_register_verify", "email_register_available", "email_login_enabled", "email_code_login_enabled", "register_enabled"} {
+		if auth[key] != true {
+			t.Fatalf("public auth[%s] = %v, want true", key, auth[key])
+		}
+	}
+	// Changing SMTP transport invalidates verification and silently turns the
+	// dependent switches (and registration) off rather than leaving them on.
+	if err := app.UpdateAuthSettings(ctx, map[string]any{"smtp_host": "smtp2.example.com"}); err != nil {
+		t.Fatalf("change SMTP host: %v", err)
+	}
+	if app.SMTPVerified() {
+		t.Fatal("SMTPVerified true after changing host")
+	}
+	for _, key := range []string{"email_login_enabled", "email_register_verify", "email_code_login_enabled", "register_enabled"} {
+		if app.Cfg.Bool(key) {
+			t.Fatalf("%s stayed enabled after SMTP verification was lost", key)
+		}
+	}
+	settings := app.GetAuthSettings()["values"].(map[string]any)
+	for _, key := range []string{"email_login_enabled", "email_register_verify", "email_code_login_enabled", "register_enabled"} {
+		if fmt.Sprint(settings[key]) != "0" {
+			t.Fatalf("auth settings[%s] = %v, want 0", key, settings[key])
+		}
+	}
+	auth = app.AuthPublicConfig()["auth"].(map[string]any)
+	for _, key := range []string{"email_register_verify", "email_register_available", "email_login_enabled", "email_code_login_enabled", "register_enabled"} {
+		if auth[key] != false {
+			t.Fatalf("public auth[%s] = %v after losing verification, want false", key, auth[key])
+		}
+	}
+	// Re-testing SMTP does not silently re-enable the switches; they must be
+	// enabled explicitly by the administrator again.
+	if err := app.markSMTPVerified(ctx); err != nil {
+		t.Fatalf("re-verify SMTP: %v", err)
+	}
+	for _, key := range []string{"email_login_enabled", "email_register_verify", "email_code_login_enabled"} {
+		if app.Cfg.Bool(key) {
+			t.Fatalf("%s auto-restored after re-verification", key)
+		}
+	}
+	if err := app.UpdateAuthSettings(ctx, map[string]any{"email_login_enabled": 1}); err != nil {
+		t.Fatalf("enable email login after re-verification: %v", err)
+	}
+}

@@ -534,14 +534,13 @@ func migrateSettingsKeys(tx *sql.Tx) error {
 	return nil
 }
 
-// normalizeHardPolicyData migrates legacy unlimited/permanent values in place.
-// It is idempotent and only ever tightens legacy rows: active shares must keep
-// a finite expiry and a finite remaining download counter, and ordinary user
-// accounts must have an expiry timestamp.
+// normalizeHardPolicyData migrates legacy unlimited/permanent share values in
+// place. It is idempotent and only ever tightens legacy shares: active shares
+// must keep a finite expiry and a finite remaining download counter. User
+// accounts are permanent, so legacy account-expiry timestamps are cleared.
 func normalizeHardPolicyData(tx *sql.Tx) error {
 	now := time.Now().In(time.FixedZone("CST", 8*3600))
 	fallbackExpiry := now.Add(time.Duration(config.DefaultMaxSaveSeconds) * time.Second).Format("2006-01-02 15:04:05.999999")
-	fallbackUserExpiry := now.AddDate(0, 0, config.DefaultUserValidDays).Format("2006-01-02 15:04:05.999999")
 
 	// Legacy time-limited rows used -1 as an unlimited-download sentinel. Give
 	// them a bounded remaining count instead, and make sure nothing has a NULL
@@ -558,9 +557,10 @@ func normalizeHardPolicyData(tx *sql.Tx) error {
 	if err := clampLegacyShareExpiry(tx); err != nil {
 		return err
 	}
-	// Legacy users with no expiry were treated as permanent.
-	if _, err := tx.Exec(`UPDATE app_users SET expire_at = ? WHERE expire_at IS NULL`, fallbackUserExpiry); err != nil {
-		return fmt.Errorf("normalize app_users expire_at: %w", err)
+	// Accounts are permanent; clear legacy expiry/renewal timestamps so old
+	// installations do not carry a stale account-expiry concept forward.
+	if _, err := tx.Exec(`UPDATE app_users SET expire_at = NULL, last_renew_at = NULL WHERE expire_at IS NOT NULL OR last_renew_at IS NOT NULL`); err != nil {
+		return fmt.Errorf("clear legacy app_users expire_at: %w", err)
 	}
 
 	return normalizePolicySettingsTx(tx)
@@ -779,9 +779,6 @@ func readPolicySettingsUpdates(tx *sql.Tx) ([]policySettingsUpdate, error) {
 		intClamp("register_minute", 1, config.RateLimitWindowMax, 60)
 		intClamp("upload_count", 1, config.RateLimitCountMax, 10)
 		intClamp("upload_minute", 1, config.RateLimitWindowMax, 1)
-		intClamp("max_user_valid_days", 1, config.MaxUserValidDaysHard, config.DefaultMaxUserValidDays)
-		intClamp("default_user_valid_days", 1, config.MaxUserValidDaysHard, config.DefaultUserValidDays)
-		intClamp("renew_days", 1, config.MaxUserValidDaysHard, 30)
 		intClamp("renew_window_days", 1, config.RenewWindowDaysMax, 7)
 		intClamp("renew_cooldown_hours", 0, config.RenewCooldownHoursMax, 24)
 		intClamp("user_session_expire_days", 1, config.UserSessionExpireMaxDays, config.UserSessionExpireDefault)
@@ -825,13 +822,29 @@ func readPolicySettingsUpdates(tx *sql.Tx) ([]policySettingsUpdate, error) {
 				changed = true
 			}
 		}
-		maxUserDays := int64(config.DefaultMaxUserValidDays)
-		if n, ok := numberFromAny(m["max_user_valid_days"]); ok && n > 0 {
-			maxUserDays = n
+		// Accounts are permanent; drop retired account-validity settings.
+		for _, obsolete := range []string{"max_user_valid_days", "default_user_valid_days", "renew_days"} {
+			if _, exists := m[obsolete]; exists {
+				delete(m, obsolete)
+				changed = true
+			}
 		}
-		if n, ok := numberFromAny(m["default_user_valid_days"]); ok && n > maxUserDays {
-			m["default_user_valid_days"] = maxUserDays
-			changed = true
+		// Email-based login/registration/code login can only stay enabled while
+		// SMTP is configured and its saved verification signature matches the
+		// current transport settings exactly. Build a merged Settings view and
+		// reuse the runtime helpers so legacy string/float boolean encodings are
+		// interpreted identically at migration and request time.
+		policySettings := config.NewSettings(m)
+		savedSig := strings.TrimSpace(policySettings.String("smtp_verified_sig"))
+		smtpVerified := policySettings.SMTPConfigured() && savedSig != "" &&
+			savedSig == config.SMTPSignatureFrom(policySettings.Get)
+		if !smtpVerified {
+			for _, key := range []string{"email_login_enabled", "email_register_verify", "email_code_login_enabled"} {
+				if policySettings.Bool(key) {
+					m[key] = 0
+					changed = true
+				}
+			}
 		}
 		if changed {
 			updates = append(updates, policySettingsUpdate{id: id, value: m})

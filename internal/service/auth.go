@@ -16,17 +16,16 @@ import (
 
 // Actor is the authenticated (or guest) identity for one request.
 type Actor struct {
-	ID        int64
-	UserID    *int64
-	Username  string
-	Role      string
-	IsAdmin   bool
-	IsGuest   bool
-	IsExpired bool
-	Scope     string
-	User      *repo.User
-	IP        string
-	Region    string
+	ID       int64
+	UserID   *int64
+	Username string
+	Role     string
+	IsAdmin  bool
+	IsGuest  bool
+	Scope    string
+	User     *repo.User
+	IP       string
+	Region   string
 }
 
 func (a *Actor) PasswordSetupRequired() bool {
@@ -61,10 +60,6 @@ func PasswordSetupError() *apperr.Error {
 
 func LoginRequiredError(message string) *apperr.Error {
 	return apperr.New(403, map[string]any{"code": "LOGIN_REQUIRED", "message": message})
-}
-
-func AccountExpiredError() *apperr.Error {
-	return apperr.New(403, map[string]any{"code": "ACCOUNT_EXPIRED", "message": "账号已到期，请续期后再操作"})
 }
 
 func (a *App) CreateToken(data map[string]any, expiresIn int64) (string, error) {
@@ -174,13 +169,6 @@ func (a *App) LookupRegion(ip string) string {
 	return a.IP.Lookup(ip)
 }
 
-func (a *App) isUserExpired(user *repo.User, now time.Time) bool {
-	if user == nil || user.ExpireAt == nil {
-		return false
-	}
-	return !user.ExpireAt.After(now)
-}
-
 func (a *App) actorFromPayload(payload map[string]any, ip, region string) (*Actor, error) {
 	uidVal, hasUID := payload["uid"]
 	scope := ScopeFull
@@ -229,9 +217,6 @@ func (a *App) actorFromPayload(payload map[string]any, ip, region string) (*Acto
 	if int64(ver) != user.TokenVersion {
 		return nil, apperr.Unauthorized("登录状态已失效，请重新登录")
 	}
-	if a.isUserExpired(user, repo.Now()) {
-		return nil, AccountExpiredError()
-	}
 	if user.MustChangepassword {
 		scope = ScopePasswordSetup
 	}
@@ -249,7 +234,7 @@ func (a *App) actorFromPayload(payload map[string]any, ip, region string) (*Acto
 }
 
 // ResolveActor resolves an optional token; empty token yields (nil, nil).
-func (a *App) ResolveActor(token, ip, region string, allowExpired bool) (*Actor, error) {
+func (a *App) ResolveActor(token, ip, region string) (*Actor, error) {
 	if token == "" {
 		return nil, nil
 	}
@@ -257,51 +242,7 @@ func (a *App) ResolveActor(token, ip, region string, allowExpired bool) (*Actor,
 	if err != nil {
 		return nil, apperr.Unauthorized(err.Error())
 	}
-	actor, err := a.actorFromPayload(payload, ip, region)
-	if err != nil && allowExpired {
-		var ae *apperr.Error
-		if errors.As(err, &ae) && ae.Status == 403 {
-			if m, ok := ae.Detail.(map[string]any); ok && m["code"] == "ACCOUNT_EXPIRED" {
-				var uid int64
-				if v, ok := payload["uid"]; ok {
-					switch t := v.(type) {
-					case float64:
-						uid = int64(t)
-					case string:
-						if _, serr := fmt.Sscanf(t, "%d", &uid); serr != nil {
-							uid = 0
-						}
-					}
-				}
-				var user *repo.User
-				if uid > 0 {
-					user, _ = a.Store.GetUserByID(uid)
-				}
-				scope := ScopeFull
-				if s, ok := payload["scope"].(string); ok && s != "" {
-					scope = s
-				}
-				if user != nil && user.MustChangepassword {
-					scope = ScopePasswordSetup
-				}
-				return &Actor{
-					ID: uid, UserID: &uid, Username: func() string {
-						if user != nil {
-							return user.Username
-						}
-						return ""
-					}(), Role: func() string {
-						if user != nil {
-							return user.Role
-						}
-						return RoleUser
-					}(), IsAdmin: user != nil && user.Role == RoleAdmin, IsExpired: true, Scope: scope,
-					User: user, IP: ip, Region: region,
-				}, nil
-			}
-		}
-	}
-	return actor, err
+	return a.actorFromPayload(payload, ip, region)
 }
 
 func (a *App) GuestActor(ip, region string) *Actor {
@@ -313,7 +254,7 @@ var passwordSetupAllowedPaths = map[string]bool{
 }
 
 func (a *App) RequiredActor(token, ip, region, path string) (*Actor, error) {
-	actor, err := a.ResolveActor(token, ip, region, true)
+	actor, err := a.ResolveActor(token, ip, region)
 	if err != nil {
 		return nil, err
 	}
@@ -333,7 +274,7 @@ func (a *App) RequiredActor(token, ip, region, path string) (*Actor, error) {
 }
 
 func (a *App) ShareRequiredLogin(token, ip, region string) (*Actor, error) {
-	actor, err := a.ResolveActor(token, ip, region, false)
+	actor, err := a.ResolveActor(token, ip, region)
 	if err != nil {
 		open := a.Cfg.Bool("open_upload")
 		if !open {
@@ -359,7 +300,7 @@ func (a *App) ShareRequiredLogin(token, ip, region string) (*Actor, error) {
 }
 
 func (a *App) DownloadActor(token, ip, region string) (*Actor, error) {
-	actor, err := a.ResolveActor(token, ip, region, false)
+	actor, err := a.ResolveActor(token, ip, region)
 	if err != nil {
 		if a.Cfg.Bool("download_require_login") {
 			return nil, err

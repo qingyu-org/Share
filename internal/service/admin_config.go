@@ -25,8 +25,7 @@ var configIntFields = map[string]bool{
 	"email_login_enabled": true, "email_code_login_enabled": true, "email_register_verify": true,
 	"oauth_login_enabled": true, "oauth_register_enabled": true, "oauth_auto_link_email": true,
 	"download_require_login": true, "user_session_expire_days": true, "password_min_length": true,
-	"default_user_valid_days": true, "self_renew_enabled": true, "renew_days": true,
-	"max_user_valid_days": true, "default_daily_upload_bytes": true, "default_daily_download_bytes": true,
+	"self_renew_enabled": true, "default_daily_upload_bytes": true, "default_daily_download_bytes": true,
 	"default_daily_upload_count": true, "default_daily_download_count": true,
 	"default_download_bytes_limit": true, "default_storage_bytes_limit": true,
 	"max_expire_count": true, "default_download_limit": true, "default_expire_value": true,
@@ -52,6 +51,85 @@ func (a *App) GetAdminConfig() map[string]any {
 		delete(out, k)
 	}
 	return out
+}
+
+var emailAuthSwitchFields = []struct {
+	Key, Label string
+}{
+	{"email_login_enabled", "邮箱密码登录"},
+	{"email_register_verify", "邮箱注册"},
+	{"email_code_login_enabled", "邮箱验证码登录"},
+}
+
+func smtpFieldStringFrom(get func(string) any, key string) string {
+	v := get(key)
+	if v == nil {
+		return ""
+	}
+	s := strings.TrimSpace(fmt.Sprint(v))
+	if s == "<nil>" {
+		return ""
+	}
+	return s
+}
+
+func smtpReadyFrom(get func(string) any) bool {
+	return config.BoolValue(get("smtp_enabled")) && smtpFieldStringFrom(get, "smtp_host") != "" && smtpFieldStringFrom(get, "smtp_from") != ""
+}
+
+func (a *App) smtpVerifiedFrom(get func(string) any) bool {
+	if !smtpReadyFrom(get) {
+		return false
+	}
+	saved := strings.TrimSpace(a.Cfg.String("smtp_verified_sig"))
+	return saved != "" && saved == smtpSignatureFrom(get)
+}
+
+// enforceEmailAuthSwitches forces the three email-dependent switches off
+// whenever SMTP is not configured and verified. Explicitly trying to enable
+// one without verified SMTP is rejected; carried-over legacy values are
+// silently disabled so unrelated settings updates still succeed.
+func (a *App) enforceEmailAuthSwitches(next, explicit map[string]any, get func(string) any) (bool, error) {
+	ready := smtpReadyFrom(get)
+	verified := a.smtpVerifiedFrom(get)
+	for _, field := range emailAuthSwitchFields {
+		if !config.BoolValue(next[field.Key]) {
+			continue
+		}
+		if verified {
+			continue
+		}
+		if _, sent := explicit[field.Key]; sent && config.BoolValue(explicit[field.Key]) {
+			if !ready {
+				return false, apperr.BadRequest("开启" + field.Label + "前必须先启用并完整配置 SMTP")
+			}
+			return false, apperr.BadRequest("开启" + field.Label + "前必须先发送 SMTP 测试邮件并确认测试成功")
+		}
+		next[field.Key] = int64(0)
+	}
+	return verified, nil
+}
+
+// enforceAuthDependencies keeps registration and login policies internally
+// consistent after SMTP/provider availability changes.
+func (a *App) enforceAuthDependencies(next, explicit map[string]any, smtpVerified, oauthReady bool) error {
+	if config.BoolValue(next["register_enabled"]) {
+		emailReady := smtpVerified && config.BoolValue(next["email_register_verify"])
+		oauthReg := config.BoolValue(next["oauth_register_enabled"]) && oauthReady
+		if !emailReady && !oauthReg {
+			if _, sent := explicit["register_enabled"]; sent && config.BoolValue(explicit["register_enabled"]) {
+				return apperr.BadRequest("开启注册前必须至少配置一种有效认证：完成 SMTP 配置并通过测试后开启邮箱注册，或启用 OAuth 注册并至少启用一个服务商")
+			}
+			next["register_enabled"] = int64(0)
+		}
+	}
+	passwordLogin := config.BoolValue(next["password_login_enabled"])
+	emailCodeLogin := config.BoolValue(next["email_code_login_enabled"]) && smtpVerified
+	oauthLogin := config.BoolValue(next["oauth_login_enabled"]) && oauthReady
+	if !passwordLogin && !emailCodeLogin && !oauthLogin {
+		return apperr.BadRequest("至少保留一种可用的普通用户登录方式：密码登录、已配置 SMTP 的邮箱验证码登录，或已启用服务商的 OAuth 登录")
+	}
+	return nil
 }
 
 // UpdateAdminConfig implements PATCH /admin/config/update validation + write.
@@ -278,15 +356,6 @@ func (a *App) UpdateAdminConfig(ctx context.Context, data map[string]any) error 
 			return apperr.BadRequest(fmt.Sprintf("%s 必须在 1-%d 之间", key, max))
 		}
 	}
-	if n := intAt("max_user_valid_days"); n < 1 || n > config.MaxUserValidDaysHard {
-		return apperr.BadRequest(fmt.Sprintf("max_user_valid_days 必须在 1-%d 之间", config.MaxUserValidDaysHard))
-	}
-	if n := intAt("default_user_valid_days"); n < 1 || n > config.MaxUserValidDaysHard {
-		return apperr.BadRequest(fmt.Sprintf("default_user_valid_days 必须在 1-%d 之间", config.MaxUserValidDaysHard))
-	}
-	if intAt("default_user_valid_days") > intAt("max_user_valid_days") {
-		return apperr.BadRequest("新用户默认有效期不能超过用户最大有效期")
-	}
 	if err := normalizeDefaultExpireInConfig(next); err != nil {
 		return err
 	}
@@ -329,36 +398,16 @@ func (a *App) UpdateAdminConfig(ctx context.Context, data map[string]any) error 
 			return apperr.BadRequest("STARTTLS 与 SSL 直连只能选择一种")
 		}
 	}
-	smtpReady := intAt("smtp_enabled") != 0 && strings.TrimSpace(fmt.Sprint(next["smtp_host"])) != "" && strings.TrimSpace(fmt.Sprint(next["smtp_from"])) != ""
 	oldSMTP := smtpSignatureFrom(a.Cfg.Get)
 	newSMTP := smtpSignatureFrom(func(k string) any { return next[k] })
-	smtpVerified := smtpReady && a.Cfg.String("smtp_verified_sig") != "" && a.Cfg.String("smtp_verified_sig") == newSMTP
+	getNext := func(k string) any { return next[k] }
+	smtpVerified, verr := a.enforceEmailAuthSwitches(next, updateData, getNext)
+	if verr != nil {
+		return verr
+	}
 	oauthEnabled, _ := a.Store.HasEnabledOAuthProvider(0)
-	if intAt("email_code_login_enabled") != 0 {
-		// An already-enabled email login stays suspended until the new SMTP
-		// configuration is tested (including while SMTP is disabled). Explicitly
-		// enabling it on an untested/disabled configuration is still rejected.
-		suspended := a.Cfg.Bool("email_code_login_enabled") && !smtpVerified
-		if !smtpReady && !suspended {
-			return apperr.BadRequest("开启邮箱验证码登录前必须先启用并完整配置 SMTP")
-		}
-		if smtpReady && !smtpVerified && !suspended {
-			return apperr.BadRequest("开启邮箱验证码登录前必须先发送 SMTP 测试邮件并确认测试成功")
-		}
-	}
-	if intAt("register_enabled") != 0 {
-		emailReady := smtpReady && smtpVerified && intAt("email_register_verify") != 0
-		oauthReady := intAt("oauth_register_enabled") != 0 && oauthEnabled
-		suspended := a.Cfg.Bool("register_enabled") && a.Cfg.Bool("email_register_verify") && !emailReady
-		if !emailReady && !oauthReady && !suspended {
-			return apperr.BadRequest("开启注册前必须配置一种有效认证：完成 SMTP 配置并通过测试后开启邮箱验证码，或启用 OAuth 注册服务商")
-		}
-	}
-	passwordLogin := intAt("password_login_enabled") != 0
-	emailCodeLogin := intAt("email_code_login_enabled") != 0 && smtpReady && smtpVerified
-	oauthLogin := intAt("oauth_login_enabled") != 0 && oauthEnabled
-	if !passwordLogin && !emailCodeLogin && !oauthLogin {
-		return apperr.BadRequest("至少保留一种可用的普通用户登录方式")
+	if err := a.enforceAuthDependencies(next, updateData, smtpVerified, oauthEnabled); err != nil {
+		return err
 	}
 	currentBackground := a.Cfg.String("background")
 	candidateBackground := fmt.Sprint(next["background"])
@@ -405,7 +454,7 @@ var authSettingKeys = []string{
 	"password_login_enabled", "email_login_enabled", "email_code_login_enabled",
 	"email_register_verify", "oauth_login_enabled", "oauth_register_enabled", "oauth_auto_link_email",
 	"download_require_login", "open_upload", "user_session_expire_days", "admin_session_expire", "password_min_length",
-	"default_user_valid_days", "self_renew_enabled", "renew_days", "max_user_valid_days",
+	"self_renew_enabled",
 	"default_daily_upload_bytes", "default_daily_download_bytes", "default_daily_upload_count",
 	"default_daily_download_count", "default_download_bytes_limit", "default_storage_bytes_limit",
 	"max_expire_count", "default_download_limit", "default_expire_style", "default_expire_value",
@@ -431,8 +480,7 @@ var authIntKeys = map[string]bool{
 	"email_code_login_enabled": true, "email_register_verify": true, "oauth_login_enabled": true,
 	"oauth_register_enabled": true, "oauth_auto_link_email": true, "download_require_login": true,
 	"open_upload": true, "user_session_expire_days": true, "admin_session_expire": true, "password_min_length": true,
-	"default_user_valid_days": true, "self_renew_enabled": true, "renew_days": true,
-	"max_user_valid_days": true, "default_daily_upload_bytes": true, "default_daily_download_bytes": true,
+	"self_renew_enabled": true, "default_daily_upload_bytes": true, "default_daily_download_bytes": true,
 	"default_daily_upload_count": true, "default_daily_download_count": true,
 	"default_download_bytes_limit": true, "default_storage_bytes_limit": true,
 	"max_expire_count": true, "default_download_limit": true, "default_expire_value": true,
@@ -466,12 +514,22 @@ func (a *App) GetAuthSettings() map[string]any {
 	for _, key := range authSettingKeys {
 		values[key] = a.Cfg.Get(key)
 	}
+	smtpVerified := a.SMTPVerified()
+	if !smtpVerified {
+		for _, field := range emailAuthSwitchFields {
+			values[field.Key] = int64(0)
+		}
+	}
+	oauthReady, _ := a.Store.HasEnabledOAuthProvider(0)
+	emailReady := smtpVerified && config.BoolValue(values["email_register_verify"])
+	if config.BoolValue(values["register_enabled"]) && !emailReady && (!config.BoolValue(values["oauth_register_enabled"]) || !oauthReady) {
+		values["register_enabled"] = int64(0)
+	}
 	for _, key := range []string{"smtp_password", "cap_secret", "geetest_captcha_key", "redis_url"} {
 		if v, _ := values[key].(string); v != "" {
 			values[key] = "••••••••"
 		}
 	}
-	oauthReady, _ := a.Store.HasEnabledOAuthProvider(0)
 	env := a.Cfg.EnvOverrides()
 	redisEnv := map[string]any{}
 	for _, key := range []string{"redis_enabled", "redis_url", "redis_prefix", "redis_timeout_seconds"} {
@@ -480,7 +538,7 @@ func (a *App) GetAuthSettings() map[string]any {
 	return map[string]any{
 		"values":             values,
 		"smtp_configured":    a.SMTPConfigured(),
-		"smtp_verified":      a.SMTPVerified(),
+		"smtp_verified":      smtpVerified,
 		"oauth_ready":        oauthReady,
 		"oauth_callback_url": "/auth/oauth/callback",
 		"captcha_ready":      a.CaptchaEnabled(),
@@ -661,10 +719,8 @@ func coerceAuthSettings(values map[string]any) (map[string]any, error) {
 	}
 	checks := map[string][2]int64{
 		"password_min_length": {6, 64}, "user_session_expire_days": {1, config.UserSessionExpireMaxDays},
-		"admin_session_expire":    {config.AdminSessionExpireMin, config.AdminSessionExpireMax},
-		"default_user_valid_days": {1, config.MaxUserValidDaysHard}, "renew_days": {1, config.MaxUserValidDaysHard},
-		"max_user_valid_days": {1, config.MaxUserValidDaysHard},
-		"renew_window_days":   {1, config.RenewWindowDaysMax}, "renew_cooldown_hours": {0, config.RenewCooldownHoursMax},
+		"admin_session_expire": {config.AdminSessionExpireMin, config.AdminSessionExpireMax},
+		"renew_window_days":    {1, config.RenewWindowDaysMax}, "renew_cooldown_hours": {0, config.RenewCooldownHoursMax},
 		"log_retention_days": {1, config.LogRetentionDaysMax}, "smtp_port": {1, 65535}, "email_code_ttl_seconds": {60, 3600},
 		"redis_timeout_seconds":       {1, 30},
 		"email_code_cooldown_seconds": {0, 3600}, "email_code_daily_limit": {1, 1000},
@@ -757,11 +813,6 @@ func (a *App) UpdateAuthSettings(ctx context.Context, values map[string]any) err
 	if config.BoolValue(merged["redis_enabled"]) && strings.TrimSpace(fmt.Sprint(merged["redis_url"])) == "" {
 		return apperr.BadRequest("开启 Redis 前必须填写连接地址")
 	}
-	defaultUserDays, _ := config.IntValue(merged["default_user_valid_days"])
-	maxUserDays, _ := config.IntValue(merged["max_user_valid_days"])
-	if defaultUserDays > maxUserDays {
-		return apperr.BadRequest("新用户默认有效期不能超过用户最大有效期")
-	}
 	captchaProvider := strings.ToLower(strings.TrimSpace(fmt.Sprint(merged["captcha_provider"])))
 	if captchaProvider != CaptchaProviderCap && captchaProvider != CaptchaProviderGeetest {
 		return apperr.BadRequest("人机验证方式仅支持 Cap 或极验")
@@ -775,36 +826,19 @@ func (a *App) UpdateAuthSettings(ctx context.Context, values map[string]any) err
 			return apperr.BadRequest("启用极验人机验证前必须填写 Captcha ID 与 Captcha Key")
 		}
 	}
-	smtpReady := config.BoolValue(merged["smtp_enabled"]) && strings.TrimSpace(fmt.Sprint(merged["smtp_host"])) != "" && strings.TrimSpace(fmt.Sprint(merged["smtp_from"])) != ""
-	if smtpReady && config.BoolValue(merged["smtp_use_tls"]) && config.BoolValue(merged["smtp_use_ssl"]) {
+	getMerged := func(k string) any { return merged[k] }
+	if smtpReadyFrom(getMerged) && config.BoolValue(merged["smtp_use_tls"]) && config.BoolValue(merged["smtp_use_ssl"]) {
 		return apperr.BadRequest("STARTTLS 与 SSL 直连只能选择一种")
 	}
 	oldSMTP := smtpSignatureFrom(a.Cfg.Get)
-	newSMTP := smtpSignatureFrom(func(k string) any { return merged[k] })
-	smtpVerified := smtpReady && a.Cfg.String("smtp_verified_sig") != "" && a.Cfg.String("smtp_verified_sig") == newSMTP
+	newSMTP := smtpSignatureFrom(getMerged)
+	smtpVerified, verr := a.enforceEmailAuthSwitches(merged, nextValues, getMerged)
+	if verr != nil {
+		return verr
+	}
 	oauthReady, _ := a.Store.HasEnabledOAuthProvider(0)
-	if config.BoolValue(merged["email_code_login_enabled"]) {
-		suspended := a.Cfg.Bool("email_code_login_enabled") && !smtpVerified
-		if !smtpReady && !suspended {
-			return apperr.BadRequest("开启邮箱验证码登录前必须先启用并完整配置 SMTP")
-		}
-		if smtpReady && !smtpVerified && !suspended {
-			return apperr.BadRequest("开启邮箱验证码登录前必须先发送 SMTP 测试邮件并确认测试成功")
-		}
-	}
-	if config.BoolValue(merged["register_enabled"]) {
-		emailReady := smtpReady && smtpVerified && config.BoolValue(merged["email_register_verify"])
-		oauthReg := config.BoolValue(merged["oauth_register_enabled"]) && oauthReady
-		suspended := a.Cfg.Bool("register_enabled") && a.Cfg.Bool("email_register_verify") && !emailReady
-		if !emailReady && !oauthReg && !suspended {
-			return apperr.BadRequest("开启注册前必须至少配置一种有效认证：完成 SMTP 配置并通过测试后开启邮箱验证码，或启用 OAuth 注册并至少启用一个服务商")
-		}
-	}
-	passwordLogin := config.BoolValue(merged["password_login_enabled"])
-	emailCodeLogin := config.BoolValue(merged["email_code_login_enabled"]) && smtpReady && smtpVerified
-	oauthLogin := config.BoolValue(merged["oauth_login_enabled"]) && oauthReady
-	if !passwordLogin && !emailCodeLogin && !oauthLogin {
-		return apperr.BadRequest("至少保留一种可用的普通用户登录方式：密码登录、已配置 SMTP 的邮箱验证码登录，或已启用服务商的 OAuth 登录")
+	if err := a.enforceAuthDependencies(merged, nextValues, smtpVerified, oauthReady); err != nil {
+		return err
 	}
 	raw, _, err := a.Store.GetKV("settings")
 	if err != nil {
@@ -821,6 +855,9 @@ func (a *App) UpdateAuthSettings(ctx context.Context, values map[string]any) err
 			}
 		}
 		stored[key] = value
+	}
+	for _, key := range []string{"email_login_enabled", "email_register_verify", "email_code_login_enabled", "register_enabled"} {
+		stored[key] = merged[key]
 	}
 	if oldSMTP != newSMTP {
 		stored["smtp_verified_sig"] = ""

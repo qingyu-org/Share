@@ -121,26 +121,30 @@ func (a *App) GenerateCode() (string, error) {
 	return "", errors.New("无法生成唯一取件码")
 }
 
-// GetExpireInfo validates expiry parameters and returns (expired_at, expired_count, used_count, code).
-// Every share always receives a non-null bounded expiry and a finite positive
-// remaining download counter; time-based shares use the configured default
-// download limit while count-based shares use expireValue directly.
-func (a *App) GetExpireInfo(expireValue int64, expireStyle string) (*time.Time, int, int, string, error) {
+// GetExpireInfo validates expiry parameters and returns (expired_at, hard_expire_at, expired_count, used_count, code).
+// Every share always receives a non-null bounded expiry, a storage hard
+// lifetime ceiling, and a finite positive remaining download counter.
+// Time-based shares use the configured default download limit while
+// count-based shares use expireValue directly and remain retrievable until the
+// storage hard ceiling even if never downloaded.
+func (a *App) GetExpireInfo(expireValue int64, expireStyle string) (*time.Time, *time.Time, int, int, string, error) {
 	usedCount := 0
 	now := repo.Now()
 	maxSave := a.Cfg.MaxSaveSeconds()
 	maxDuration := time.Duration(maxSave) * time.Second
+	hardExpire := a.storageHardExpiry(now)
 	if expireStyle == "forever" {
-		return nil, 0, 0, "", apperr.BadRequest("已禁用永久分享，请选择有限有效期")
+		return nil, nil, 0, 0, "", apperr.BadRequest("已禁用永久分享，请选择有限有效期")
 	}
 	if err := a.ValidateExpireStyle(expireStyle); err != nil {
-		return nil, 0, 0, "", err
+		return nil, nil, 0, 0, "", err
 	}
 	if expireValue <= 0 {
-		return nil, 0, 0, "", apperr.BadRequest("有效期数值必须大于 0")
+		return nil, nil, 0, 0, "", apperr.BadRequest("有效期数值必须大于 0")
 	}
 	var expiredAt time.Time
 	expiredCount := a.Cfg.DefaultDownloadLimit()
+	timed := true
 	switch expireStyle {
 	case "day":
 		expiredAt = now.Add(time.Duration(expireValue) * 24 * time.Hour)
@@ -151,26 +155,27 @@ func (a *App) GetExpireInfo(expireValue int64, expireStyle string) (*time.Time, 
 	case "count":
 		maxCount := a.Cfg.MaxExpireCount()
 		if expireValue > maxCount {
-			return nil, 0, 0, "", apperr.BadRequest(fmt.Sprintf("单次分享的取件次数不能超过 %d 次", maxCount))
+			return nil, nil, 0, 0, "", apperr.BadRequest(fmt.Sprintf("单次分享的取件次数不能超过 %d 次", maxCount))
 		}
-		ttl := 24 * time.Hour
-		if ttl > maxDuration {
-			ttl = maxDuration
-		}
-		expiredAt = now.Add(ttl)
+		expiredAt = hardExpire
 		expiredCount = int(expireValue)
+		timed = false
 	default:
-		return nil, 0, 0, "", apperr.BadRequest("过期时间类型错误")
+		return nil, nil, 0, 0, "", apperr.BadRequest("过期时间类型错误")
 	}
-	if expiredAt.Sub(now) > maxDuration {
-		return nil, 0, 0, "", apperr.New(403, maxSaveTimesDesc(maxSave)+"，可换用其他方式")
+	if timed && expiredAt.Sub(now) > maxDuration {
+		return nil, nil, 0, 0, "", apperr.New(403, maxSaveTimesDesc(maxSave)+"，可换用其他方式")
+	}
+	if expiredAt.After(hardExpire) {
+		expiredAt = hardExpire
 	}
 	expiredPtr := expiredAt
+	hardPtr := hardExpire
 	code, err := a.GenerateCode()
 	if err != nil {
-		return nil, 0, 0, "", err
+		return nil, nil, 0, 0, "", err
 	}
-	return &expiredPtr, expiredCount, usedCount, code, nil
+	return &expiredPtr, &hardPtr, expiredCount, usedCount, code, nil
 }
 func splitExt(name string) (string, string) {
 	idx := strings.LastIndex(name, ".")
@@ -242,12 +247,12 @@ func (a *App) CreateTextShare(text string, expireValue int64, expireStyle string
 		return "", err
 	}
 	defer a.ReleaseStorage(token)
-	expiredAt, expiredCount, usedCount, code, err := a.GetExpireInfo(expireValue, expireStyle)
+	expiredAt, hardExpireAt, expiredCount, usedCount, code, err := a.GetExpireInfo(expireValue, expireStyle)
 	if err != nil {
 		return "", err
 	}
 	fc := &repo.FileCode{
-		Code: code, Text: &text, Size: textSize, Prefix: "Text", ExpiredAt: expiredAt,
+		Code: code, Text: &text, Size: textSize, Prefix: "Text", ExpiredAt: expiredAt, HardExpireAt: hardExpireAt,
 		ExpiredCount: expiredCount, UsedCount: usedCount, OwnerID: ownerID,
 	}
 	if err := a.Store.CreateFileCode(fc); err != nil {
@@ -406,7 +411,7 @@ func (a *App) CreateFileShare(in UploadInput, expireValue int64, expireStyle str
 			a.ReleaseStorage(token)
 		}
 	}()
-	expiredAt, expiredCount, usedCount, generatedCode, err := a.GetExpireInfo(expireValue, expireStyle)
+	expiredAt, hardExpireAt, expiredCount, usedCount, generatedCode, err := a.GetExpireInfo(expireValue, expireStyle)
 	if err != nil {
 		return nil, err
 	}
@@ -416,7 +421,7 @@ func (a *App) CreateFileShare(in UploadInput, expireValue int64, expireStyle str
 	dirPtr := dir
 	record = &repo.FileCode{
 		Code: code, Prefix: prefix, Suffix: suffix, UUIDFileName: &namePtr, FilePath: &dirPtr,
-		Size: in.Size, ExpiredAt: &placeholderExpiry, ExpiredCount: 0, UsedCount: 0, OwnerID: ownerID,
+		Size: in.Size, ExpiredAt: &placeholderExpiry, HardExpireAt: hardExpireAt, ExpiredCount: 0, UsedCount: 0, OwnerID: ownerID,
 	}
 	if err := a.Store.CreateFileCode(record); err != nil {
 		return nil, err
@@ -434,7 +439,7 @@ func (a *App) CreateFileShare(in UploadInput, expireValue int64, expireStyle str
 	}
 	fileHash := hr.sumHex()
 	updated, reused, err := a.Store.FinalizeFileCodePlaceholder(record.ID, map[string]any{
-		"expired_at": expiredAt, "expired_count": expiredCount, "used_count": usedCount,
+		"expired_at": expiredAt, "hard_expire_at": hardExpireAt, "expired_count": expiredCount, "used_count": usedCount,
 		"file_hash": fileHash,
 	}, repo.Now())
 	if err != nil || !updated {
@@ -551,7 +556,7 @@ func (a *App) CompleteChunkedUpload(uploadID string, session *repo.UploadChunk, 
 		safeName = pathBasePosix(savePath)
 	}
 	prefix, suffix := splitExt(safeName)
-	expiredAt, expiredCount, usedCount, code, err := a.GetExpireInfo(expireValue, expireStyle)
+	expiredAt, hardExpireAt, expiredCount, usedCount, code, err := a.GetExpireInfo(expireValue, expireStyle)
 	if err != nil {
 		return nil, err
 	}
@@ -599,7 +604,7 @@ func (a *App) CompleteChunkedUpload(uploadID string, session *repo.UploadChunk, 
 				dirPtr, namePtr := pathDir, safeName
 				record := &repo.FileCode{
 					Code: code, Prefix: prefix, Suffix: suffix, UUIDFileName: &namePtr, FilePath: &dirPtr,
-					OwnerID: effectiveOwner, Size: session.FileSize, ExpiredAt: expiredAt, ExpiredCount: expiredCount,
+					OwnerID: effectiveOwner, Size: session.FileSize, ExpiredAt: expiredAt, HardExpireAt: hardExpireAt, ExpiredCount: expiredCount,
 					UsedCount: usedCount, FileHash: &fileHash, IsChunked: true, UploadID: &uploadID,
 				}
 				if txDeduped, err = a.Store.CreateFileCodeWithDedupTx(tx, record, repo.Now()); err != nil {
@@ -898,7 +903,7 @@ func (a *App) DiscardPresignedUpload(session *repo.PresignSession, st storage.St
 }
 
 func (a *App) createFileRecord(fileName string, fileSize int64, dir string, expireValue int64, expireStyle string, ownerID *int64, extra map[string]any) (string, bool, error) {
-	expiredAt, expiredCount, usedCount, code, err := a.GetExpireInfo(expireValue, expireStyle)
+	expiredAt, hardExpireAt, expiredCount, usedCount, code, err := a.GetExpireInfo(expireValue, expireStyle)
 	if err != nil {
 		return "", false, err
 	}
@@ -906,7 +911,7 @@ func (a *App) createFileRecord(fileName string, fileSize int64, dir string, expi
 	dirPtr, namePtr := dir, fileName
 	fc := &repo.FileCode{
 		Code: code, Prefix: prefix, Suffix: suffix, UUIDFileName: &namePtr, FilePath: &dirPtr,
-		Size: fileSize, ExpiredAt: expiredAt, ExpiredCount: expiredCount, UsedCount: usedCount, OwnerID: ownerID,
+		Size: fileSize, ExpiredAt: expiredAt, HardExpireAt: hardExpireAt, ExpiredCount: expiredCount, UsedCount: usedCount, OwnerID: ownerID,
 	}
 	if extra != nil {
 		if v, ok := extra["file_hash"].(string); ok {

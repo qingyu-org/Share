@@ -64,8 +64,7 @@ func (a *App) AuthPublicConfig() map[string]any {
 			"download_require_login":   a.Cfg.Bool("download_require_login"),
 			"password_min_length":      minLen,
 			"self_renew_enabled":       a.Cfg.Bool("self_renew_enabled"),
-			"renew_window_days":        a.Cfg.RenewWindowDays(),
-			"renew_cooldown_hours":     a.Cfg.RenewCooldownHours(),
+			"storage_hard_days":        a.Cfg.StorageHardDays(),
 			"log_retention_days":       a.Cfg.Int("log_retention_days"),
 		},
 		"oauth_providers": list,
@@ -106,15 +105,14 @@ func (a *App) userFileItem(fc *repo.FileCode, now time.Time) map[string]any {
 	if remaining < 0 {
 		remaining = 0
 	}
-	maxExpire := a.shareMaxExpireFromCreation(fc, now)
-	windowOpen := fc.ExpiredAt != nil && !fc.ExpiredAt.After(now.AddDate(0, 0, a.Cfg.RenewWindowDays()))
+	maxExpire := a.shareHardCap(fc, now)
 	canRenew := a.Cfg.Bool("self_renew_enabled") && !isExpired && fc.ExpiredAt != nil &&
-		windowOpen && fc.ExpiredAt.Before(maxExpire) && remaining > 0 &&
-		(fc.OwnerID == nil || *fc.OwnerID != AdminUserID)
+		remaining > 0 && (fc.OwnerID == nil || *fc.OwnerID != AdminUserID)
 	return map[string]any{
 		"id": fc.ID, "code": fc.Code, "name": name, "size": fc.Size,
 		"is_text": fc.Text != nil, "is_chunked": fc.IsChunked,
-		"expired_at": repo.FormatISO(fc.ExpiredAt), "expired_count": fc.ExpiredCount,
+		"expired_at": repo.FormatISO(fc.ExpiredAt), "hard_expire_at": repo.FormatISO(fc.HardExpireAt),
+		"expired_count":       fc.ExpiredCount,
 		"remaining_downloads": remaining, "used_count": fc.UsedCount,
 		"created_at":    repo.FormatISOValue(fc.CreatedAt),
 		"max_expire_at": repo.FormatISO(&maxExpire), "can_renew": canRenew,
@@ -234,10 +232,13 @@ func (a *App) DeleteUserFile(actor *Actor, fileID int64) error {
 	return nil
 }
 
-// RenewUserFile extends one owned, still-active share up to its absolute
-// holding ceiling (created_at + max_save_seconds). It requires re-verifying
-// the current account password, observes the renewal window and per-share
-// cooldown, and never resets used_count or restores a download counter.
+// RenewUserFile extends one owned, still-active share by a bounded number of
+// days. Renewal never resets used_count or restores a download counter. The
+// storage hard ceiling is refreshed from the renewal moment (now +
+// storage_hard_days), and the resulting expiry is capped to that ceiling so
+// repeated immediate renewals cannot pre-accumulate lifetime. Renewal days
+// only need to stay within the configured hard storage limit; there is no
+// separate renewal window or cooldown.
 func (a *App) RenewUserFile(actor *Actor, fileID int64, days *int, currentPassword, ip, region, ua string) (map[string]any, error) {
 	if !a.Cfg.Bool("self_renew_enabled") {
 		return nil, apperr.Forbidden("管理员已关闭自助续期，请联系管理员")
@@ -266,33 +267,14 @@ func (a *App) RenewUserFile(actor *Actor, fileID int64, days *int, currentPasswo
 	if shareExpired(fc, now) || fc.ExpiredAt == nil {
 		return nil, apperr.Conflict("分享已过期或取件次数已用尽，无法续期")
 	}
-	windowDays := a.Cfg.RenewWindowDays()
-	windowStart := fc.ExpiredAt.AddDate(0, 0, -windowDays)
-	if now.Before(windowStart) && fc.ExpiredAt.After(now) {
-		return nil, apperr.Conflict("尚未进入续期窗口，到期前 " + itoaInt(int64(windowDays)) + " 天内才可自助续期")
-	}
-	cooldownHours := a.Cfg.RenewCooldownHours()
-	if cooldownHours > 0 {
-		since := now.Add(-time.Duration(cooldownHours) * time.Hour)
-		recent, rerr := a.Store.HasRecentFileRenewal(uidVal, fc.Code, since)
-		if rerr != nil {
-			return nil, rerr
-		}
-		if recent {
-			return nil, apperr.Conflict("该分享续期过于频繁，请 " + itoaInt(int64(cooldownHours)) + " 小时后再试")
-		}
-	}
-	maxExpire := a.shareMaxExpireFromCreation(fc, now)
-	if !maxExpire.After(now) {
-		return nil, apperr.Conflict("分享已达到最大持有期限，无法继续续期")
-	}
+	hardDays := int(a.Cfg.StorageHardDays())
 	requested := a.Cfg.FileRenewDays()
 	if days != nil {
 		if *days < 1 {
 			return nil, apperr.BadRequest("续期天数必须大于 0")
 		}
-		if *days > 365 {
-			return nil, apperr.BadRequest("单次续期天数不能超过 365 天")
+		if *days > hardDays {
+			return nil, apperr.BadRequest("续期天数不能超过存储时间硬上限（" + itoaInt(int64(hardDays)) + " 天）")
 		}
 		requested = *days
 	}
@@ -300,28 +282,32 @@ func (a *App) RenewUserFile(actor *Actor, fileID int64, days *int, currentPasswo
 	if fc.ExpiredAt.After(now) {
 		base = *fc.ExpiredAt
 	}
+	// Hard ceiling refreshes from this renewal moment; pre-accumulating many
+	// renewals at once cannot move expiry beyond now + storage_hard_days.
+	hardExpire := now.AddDate(0, 0, hardDays)
 	newExpire := base.AddDate(0, 0, requested)
-	if newExpire.After(maxExpire) {
-		newExpire = maxExpire
+	if newExpire.After(hardExpire) {
+		newExpire = hardExpire
 	}
-	if !newExpire.After(*fc.ExpiredAt) {
-		return nil, apperr.Conflict("分享已达到最大持有期限，无法继续续期")
+	if newExpire.Sub(*fc.ExpiredAt) < time.Minute {
+		return nil, apperr.Conflict("已达到存储时间硬上限，无法继续延长有效期")
 	}
-	if _, err := a.Store.UpdateFileFields(fc.ID, map[string]any{"expired_at": newExpire}); err != nil {
+	fields := map[string]any{"expired_at": newExpire, "hard_expire_at": hardExpire}
+	if _, err := a.Store.UpdateFileFields(fc.ID, fields); err != nil {
 		return nil, err
 	}
 	a.WriteLog("file_renew", LogInput{
 		Actor: actor, FileCode: fc.Code, FileName: fc.Prefix + fc.Suffix, FileSize: fc.Size,
-		Detail: "分享续期至 " + newExpire.Format("2006-01-02T15:04:05+08:00"), IP: ip, Region: region, UserAgent: ua,
+		Detail: fmt.Sprintf("分享续期至 %s，硬上限刷新至 %s", newExpire.Format("2006-01-02T15:04:05+08:00"), hardExpire.Format("2006-01-02T15:04:05+08:00")),
+		IP:     ip, Region: region, UserAgent: ua,
 	})
 	added := int(newExpire.Sub(base).Hours() / 24)
 	if added < 0 {
 		added = 0
 	}
 	return map[string]any{
-		"expire_at": repo.FormatISO(&newExpire), "days_added": added,
-		"max_expire_at":  repo.FormatISO(&maxExpire),
-		"cooldown_hours": cooldownHours,
+		"expire_at": repo.FormatISO(&newExpire), "hard_expire_at": repo.FormatISO(&hardExpire),
+		"days_added": added, "max_expire_at": repo.FormatISO(&hardExpire),
 	}, nil
 }
 
@@ -423,6 +409,15 @@ func (a *App) RenameUserFile(actor *Actor, fileID int64, name string) (map[strin
 	return a.userFileItem(fc, now), nil
 }
 
+// userRecordKinds are operations a user performs in their own workspace.
+// System and administrative audit events are intentionally excluded so the
+// user log page never leaks other users' actions or site/system logs.
+var userRecordKinds = []string{
+	"upload", "download", "login", "logout", "register", "oauth_bind",
+	"file_delete", "file_renew", "file_update", "profile_update",
+	"password_reset",
+}
+
 func (a *App) UserRecords(actor *Actor, page, size int, kind string) map[string]any {
 	if page < 1 {
 		page = 1
@@ -438,12 +433,15 @@ func (a *App) UserRecords(actor *Actor, page, size int, kind string) map[string]
 	if uid != nil {
 		uidVal = *uid
 	}
-	filterKind := ""
-	switch kind {
-	case "upload", "download", "login", "register", "renew", "file_renew":
-		filterKind = kind
+	filter := repo.LogFilter{UserID: &uidVal, Kinds: userRecordKinds, Page: page, Size: size}
+	for _, allowed := range userRecordKinds {
+		if kind == allowed {
+			filter.Kinds = nil
+			filter.Kind = kind
+			break
+		}
 	}
-	rows, total, _ := a.Store.ListLogs(repo.LogFilter{UserID: &uidVal, Kind: filterKind, Page: page, Size: size})
+	rows, total, _ := a.Store.ListLogs(filter)
 	data := make([]map[string]any, 0, len(rows))
 	for _, l := range rows {
 		data = append(data, userLogItem(l))

@@ -134,7 +134,8 @@ Through file expiration mechanisms, you can automatically clean up expired files
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
 | `expire_style` | list | `["day","hour","minute","count"]` | Available expiration methods |
-| `max_save_seconds` | int | `604800` | Maximum file retention time (seconds), 1 hour to 30 days |
+| `max_save_seconds` | int | `604800` | Maximum single-share lifetime (seconds), 1 hour to 30 days |
+| `storage_hard_days` | int | `60` | Hard storage lifetime ceiling in days; files are always cleaned after it, including undownloaded count shares |
 
 **Expiration methods explained:**
 - `day` - Expire by days

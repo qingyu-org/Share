@@ -8,22 +8,30 @@ import (
 )
 
 // shareExpired reports whether a share can no longer be retrieved. Every
-// active share must have a non-null expiry and positive remaining downloads.
+// active share must have a non-null expiry, positive remaining downloads, and
+// must not have passed its storage hard lifetime ceiling.
 func shareExpired(fc *repo.FileCode, now time.Time) bool {
 	if fc == nil || fc.ExpiredAt == nil || fc.ExpiredCount <= 0 {
+		return true
+	}
+	if fc.HardExpireAt != nil && !fc.HardExpireAt.After(now) {
 		return true
 	}
 	return !fc.ExpiredAt.After(now)
 }
 
-// shareMaxExpireFromCreation is the absolute holding cap for renewing a share
-// owned by a user: created_at + configured max_save_seconds.
-func (a *App) shareMaxExpireFromCreation(fc *repo.FileCode, now time.Time) time.Time {
-	maxSave := time.Duration(a.Cfg.MaxSaveSeconds()) * time.Second
-	if fc == nil || fc.CreatedAt.IsZero() {
-		return now.Add(maxSave)
+// storageHardExpiry is the absolute lifetime ceiling for a newly stored share.
+func (a *App) storageHardExpiry(now time.Time) time.Time {
+	return now.AddDate(0, 0, int(a.Cfg.StorageHardDays()))
+}
+
+// shareHardCap returns the current hard ceiling for an existing share, falling
+// back to a fresh hard window for legacy rows that predate hard_expire_at.
+func (a *App) shareHardCap(fc *repo.FileCode, now time.Time) time.Time {
+	if fc != nil && fc.HardExpireAt != nil && fc.HardExpireAt.After(now) {
+		return *fc.HardExpireAt
 	}
-	return fc.CreatedAt.Add(maxSave)
+	return a.storageHardExpiry(now)
 }
 
 func (a *App) shareMaxExpireFromNow(now time.Time) time.Time {

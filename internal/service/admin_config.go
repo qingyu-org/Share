@@ -16,7 +16,7 @@ import (
 
 var configIntFields = map[string]bool{
 	"admin_session_expire": true, "enable_chunk": true, "error_count": true, "error_minute": true,
-	"login_count": true, "login_minute": true, "register_count": true, "register_minute": true, "max_save_seconds": true, "onedrive_proxy": true,
+	"login_count": true, "login_minute": true, "register_count": true, "register_minute": true, "max_save_seconds": true, "storage_hard_days": true, "onedrive_proxy": true,
 	"open_upload": true, "mcp_require_token": true, "port": true, "s3_proxy": true,
 	"server_port": true, "server_workers": true, "show_admin_addr": true, "storage_limit": true,
 	"upload_count": true, "upload_minute": true, "upload_size": true, "max_chunk_count": true,
@@ -36,7 +36,6 @@ var configIntFields = map[string]bool{
 	"ip2region_enabled": true, "ip2region_auto_download": true,
 	"captcha_enabled": true,
 	"redis_enabled":   true, "redis_timeout_seconds": true,
-	"renew_window_days": true, "renew_cooldown_hours": true,
 	"ip_blacklist_enabled": true, "ip_blacklist_threshold": true,
 	"ip_blacklist_window_minutes": true, "ip_blacklist_duration_minutes": true,
 }
@@ -335,11 +334,21 @@ func (a *App) UpdateAdminConfig(ctx context.Context, data map[string]any) error 
 	if n := intAt("max_save_seconds"); n < 3600 || n > config.MaxSaveSecondsHard {
 		return apperr.BadRequest(fmt.Sprintf("max_save_seconds 必须在 1 小时到 %d 天之间", config.MaxSaveSecondsHard/86400))
 	}
+	if n := intAt("storage_hard_days"); n < 1 || n > config.StorageHardDaysMax {
+		return apperr.BadRequest(fmt.Sprintf("storage_hard_days 必须在 1-%d 天之间", config.StorageHardDaysMax))
+	}
+	hardSeconds := intAt("storage_hard_days") * 86400
+	if intAt("max_save_seconds") > hardSeconds {
+		return apperr.BadRequest("单次分享时间上限不能超过存储时间硬上限")
+	}
 	if n := intAt("default_expire_value"); n < 1 || n > config.DefaultExpireValueMax {
 		return apperr.BadRequest(fmt.Sprintf("default_expire_value 必须在 1-%d 之间", config.DefaultExpireValueMax))
 	}
 	if n := intAt("file_renew_days"); n < 1 || n > config.FileRenewDaysMax {
 		return apperr.BadRequest(fmt.Sprintf("file_renew_days 必须在 1-%d 之间", config.FileRenewDaysMax))
+	}
+	if intAt("file_renew_days") > intAt("storage_hard_days") {
+		return apperr.BadRequest("文件续期默认天数不能超过存储时间硬上限")
 	}
 	if n := intAt("chunk_expire_hours"); n < 1 || n > config.ChunkExpireHoursMax {
 		return apperr.BadRequest(fmt.Sprintf("chunk_expire_hours 必须在 1-%d 之间", config.ChunkExpireHoursMax))
@@ -361,12 +370,6 @@ func (a *App) UpdateAdminConfig(ctx context.Context, data map[string]any) error 
 	}
 	if n := intAt("user_session_expire_days"); n < 1 || n > config.UserSessionExpireMaxDays {
 		return apperr.BadRequest(fmt.Sprintf("user_session_expire_days 必须在 1-%d 之间", config.UserSessionExpireMaxDays))
-	}
-	if n := intAt("renew_window_days"); n < 1 || n > config.RenewWindowDaysMax {
-		return apperr.BadRequest(fmt.Sprintf("renew_window_days 必须在 1-%d 之间", config.RenewWindowDaysMax))
-	}
-	if n := intAt("renew_cooldown_hours"); n < 0 || n > config.RenewCooldownHoursMax {
-		return apperr.BadRequest(fmt.Sprintf("renew_cooldown_hours 必须在 0-%d 之间", config.RenewCooldownHoursMax))
 	}
 	if n := intAt("ip_blacklist_threshold"); n < 3 || n > 100 {
 		return apperr.BadRequest("ip_blacklist_threshold 必须在 3-100 之间")
@@ -458,7 +461,7 @@ var authSettingKeys = []string{
 	"default_daily_upload_bytes", "default_daily_download_bytes", "default_daily_upload_count",
 	"default_daily_download_count", "default_download_bytes_limit", "default_storage_bytes_limit",
 	"max_expire_count", "default_download_limit", "default_expire_style", "default_expire_value",
-	"file_renew_days", "max_save_seconds", "chunk_expire_hours", "log_retention_days",
+	"file_renew_days", "max_save_seconds", "storage_hard_days", "chunk_expire_hours", "log_retention_days",
 	"error_count", "error_minute", "login_count", "login_minute", "register_count", "register_minute",
 	"upload_count", "upload_minute",
 	"smtp_enabled", "smtp_host", "smtp_port",
@@ -466,7 +469,6 @@ var authSettingKeys = []string{
 	"smtp_use_ssl", "email_code_ttl_seconds", "email_code_cooldown_seconds",
 	"email_code_daily_limit", "ip2region_enabled", "ip2region_auto_download",
 	"ip2region_xdb_path", "ip2region_download_url",
-	"renew_window_days", "renew_cooldown_hours",
 	"ip_blacklist_enabled", "ip_blacklist_threshold",
 	"ip_blacklist_window_minutes", "ip_blacklist_duration_minutes",
 	"captcha_enabled", "captcha_provider", "cap_api_endpoint", "cap_secret",
@@ -484,7 +486,7 @@ var authIntKeys = map[string]bool{
 	"default_daily_upload_count": true, "default_daily_download_count": true,
 	"default_download_bytes_limit": true, "default_storage_bytes_limit": true,
 	"max_expire_count": true, "default_download_limit": true, "default_expire_value": true,
-	"file_renew_days": true, "max_save_seconds": true, "chunk_expire_hours": true,
+	"file_renew_days": true, "max_save_seconds": true, "storage_hard_days": true, "chunk_expire_hours": true,
 	"error_count": true, "error_minute": true, "login_count": true, "login_minute": true,
 	"register_count": true, "register_minute": true,
 	"upload_count": true, "upload_minute": true,
@@ -496,7 +498,6 @@ var authIntKeys = map[string]bool{
 	"ip2region_enabled": true, "ip2region_auto_download": true,
 	"captcha_enabled": true,
 	"redis_enabled":   true, "redis_timeout_seconds": true,
-	"renew_window_days": true, "renew_cooldown_hours": true,
 	"ip_blacklist_enabled": true, "ip_blacklist_threshold": true,
 	"ip_blacklist_window_minutes": true, "ip_blacklist_duration_minutes": true,
 }
@@ -720,8 +721,7 @@ func coerceAuthSettings(values map[string]any) (map[string]any, error) {
 	checks := map[string][2]int64{
 		"password_min_length": {6, 64}, "user_session_expire_days": {1, config.UserSessionExpireMaxDays},
 		"admin_session_expire": {config.AdminSessionExpireMin, config.AdminSessionExpireMax},
-		"renew_window_days":    {1, config.RenewWindowDaysMax}, "renew_cooldown_hours": {0, config.RenewCooldownHoursMax},
-		"log_retention_days": {1, config.LogRetentionDaysMax}, "smtp_port": {1, 65535}, "email_code_ttl_seconds": {60, 3600},
+		"log_retention_days":   {1, config.LogRetentionDaysMax}, "smtp_port": {1, 65535}, "email_code_ttl_seconds": {60, 3600},
 		"redis_timeout_seconds":       {1, 30},
 		"email_code_cooldown_seconds": {0, 3600}, "email_code_daily_limit": {1, 1000},
 		"max_expire_count": {1, config.MaxShareDownloads}, "default_download_limit": {1, config.MaxShareDownloads},
@@ -733,6 +733,7 @@ func coerceAuthSettings(values map[string]any) (map[string]any, error) {
 		"register_count": {1, config.RateLimitCountMax}, "register_minute": {1, config.RateLimitWindowMax},
 		"upload_count": {1, config.RateLimitCountMax}, "upload_minute": {1, config.RateLimitWindowMax},
 		"max_save_seconds":       {3600, config.MaxSaveSecondsHard},
+		"storage_hard_days":      {1, config.StorageHardDaysMax},
 		"ip_blacklist_threshold": {3, 100}, "ip_blacklist_window_minutes": {1, 1440},
 		"ip_blacklist_duration_minutes": {1, 10080},
 		"max_chunk_count":               {0, 100000},
@@ -809,6 +810,16 @@ func (a *App) UpdateAuthSettings(ctx context.Context, values map[string]any) err
 	}
 	if err := normalizeDefaultExpireInConfig(merged); err != nil {
 		return err
+	}
+	if maxSave, _ := config.IntValue(merged["max_save_seconds"]); maxSave > 0 {
+		if hardDays, _ := config.IntValue(merged["storage_hard_days"]); hardDays > 0 && maxSave > hardDays*86400 {
+			return apperr.BadRequest("单次分享时间上限不能超过存储时间硬上限")
+		}
+	}
+	if renewDays, _ := config.IntValue(merged["file_renew_days"]); renewDays > 0 {
+		if hardDays, _ := config.IntValue(merged["storage_hard_days"]); hardDays > 0 && renewDays > hardDays {
+			return apperr.BadRequest("文件续期默认天数不能超过存储时间硬上限")
+		}
 	}
 	if config.BoolValue(merged["redis_enabled"]) && strings.TrimSpace(fmt.Sprint(merged["redis_url"])) == "" {
 		return apperr.BadRequest("开启 Redis 前必须填写连接地址")

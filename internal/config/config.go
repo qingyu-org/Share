@@ -26,8 +26,8 @@ const (
 	DefaultShareDownloads     = 20
 	MaxSaveSecondsHard        = 30 * 24 * 60 * 60
 	DefaultMaxSaveSeconds     = 7 * 24 * 60 * 60
-	RenewWindowDaysMax        = 60
-	RenewCooldownHoursMax     = 720
+	StorageHardDaysDefault    = 60
+	StorageHardDaysMax        = 365
 	DefaultExpireValueMax     = 100
 	FileRenewDaysDefault      = 7
 	FileRenewDaysMax          = 365
@@ -75,6 +75,7 @@ var DefaultConfig = map[string]any{
 	"s3_addressing_style":  "auto",
 	"s3_proxy":             0,
 	"max_save_seconds":     DefaultMaxSaveSeconds,
+	"storage_hard_days":    StorageHardDaysDefault,
 	"aws_session_token":    "",
 
 	"onedrive_domain":    "",
@@ -141,8 +142,6 @@ var DefaultConfig = map[string]any{
 	"user_session_expire_days":     UserSessionExpireDefault,
 	"password_min_length":          8,
 	"self_renew_enabled":           1,
-	"renew_window_days":            7,
-	"renew_cooldown_hours":         24,
 	"default_daily_upload_bytes":   0,
 	"default_daily_download_bytes": 0,
 	"default_daily_upload_count":   0,
@@ -493,6 +492,12 @@ func (s *Settings) MaxSaveSeconds() int64 {
 	return v
 }
 
+// StorageHardDays is the absolute lifetime ceiling for stored files, counted
+// from creation or the latest renewal, regardless of remaining downloads.
+func (s *Settings) StorageHardDays() int64 {
+	return int64(clampInt(s.Int("storage_hard_days"), 1, StorageHardDaysMax, StorageHardDaysDefault))
+}
+
 // MaxExpireCount returns the hard-bounded maximum number of downloads.
 func (s *Settings) MaxExpireCount() int64 {
 	v := s.Int64("max_expire_count")
@@ -632,13 +637,13 @@ func (s *Settings) DefaultExpireValue() int64 {
 }
 
 // FileRenewDays returns the default number of days filled in when a user
-// renews their own share; it never exceeds the maximum holding period.
+// renews their own share; it never exceeds the storage hard lifetime ceiling.
 func (s *Settings) FileRenewDays() int {
 	v := s.Int("file_renew_days")
 	if v < 1 || v > FileRenewDaysMax {
 		v = FileRenewDaysDefault
 	}
-	maxDays := int((s.MaxSaveSeconds() + 86399) / 86400)
+	maxDays := int(s.StorageHardDays())
 	if maxDays < 1 {
 		maxDays = 1
 	}
@@ -652,18 +657,6 @@ func (s *Settings) FileRenewDays() int {
 // alive before cleanup.
 func (s *Settings) ChunkExpireHours() int {
 	return clampInt(s.Int("chunk_expire_hours"), 1, ChunkExpireHoursMax, ChunkExpireHoursDefault)
-}
-
-func (s *Settings) RenewWindowDays() int {
-	return clampInt(s.Int("renew_window_days"), 1, RenewWindowDaysMax, 7)
-}
-
-func (s *Settings) RenewCooldownHours() int {
-	v := s.Int("renew_cooldown_hours")
-	if v < 0 || v > RenewCooldownHoursMax {
-		return 24
-	}
-	return v
 }
 
 // SMTPSignatureFrom fingerprints SMTP transport settings so a successful test
@@ -869,6 +862,7 @@ func (s *Settings) PublicConfig() map[string]any {
 		"default_expire_style":   s.DefaultExpireStyle(),
 		"default_expire_value":   s.DefaultExpireValue(),
 		"file_renew_days":        s.FileRenewDays(),
+		"storage_hard_days":      s.StorageHardDays(),
 		"background":             s.String("background"),
 		"footer": map[string]any{
 			"icp_number":            s.String("icp_number"),

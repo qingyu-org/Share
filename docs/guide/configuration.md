@@ -6,7 +6,7 @@
 
 清羽分享 支持两种配置方式：
 
-1. **控制台配置**（推荐）：访问 `/console/`，在管理后台「站点配置」「登录验证」「安全防护」「系统信息」中修改配置（可选的 Redis 缓存也在「系统信息 → 系统概览」配置，或通过部署环境变量设置）
+1. **控制台配置**（推荐）：访问 `/console/`，在管理后台「站点配置」「登录验证」「日志审计」「运营概览」中修改配置（可选的 Redis 缓存也在「运营概览 → 系统配置」配置，或通过部署环境变量设置）
 2. **数据库配置**：配置存储在 `data/filecodebox.db` 数据库中
 
 ::: tip 提示
@@ -71,17 +71,20 @@
 | `expire_style` | list | `["day","hour","minute","count"]` | 可选的过期方式 |
 | `default_expire_style` | string | `"day"` | 创建分享时默认选中的过期方式，必须属于 `expire_style` |
 | `default_expire_value` | int | `1` | 创建分享时默认填入的有效期数值（1-100，仍受上限夹紧） |
-| `max_save_seconds` | int | `604800` | 分享最大保存时间（秒），范围 1 小时到 30 天 |
+| `max_save_seconds` | int | `604800` | 单次分享时间上限（秒），范围 1 小时到 30 天；限时分享的到期时间不能超过该值 |
+| `storage_hard_days` | int | `60` | 存储文件时间硬上限（天，1-365）；文件自创建或续期起超过该天数自动清理，按次分享即使从未下载也会清理；不能小于 `max_save_seconds` 换算天数 |
 | `max_expire_count` | int | `100` | 次数式分享的取件次数硬上限（1-100） |
 | `default_download_limit` | int | `20` | 限时分享默认允许的最大取件次数（1-100） |
-| `file_renew_days` | int | `7` | 用户续期自己分享时默认填入的天数（1-365，并受 `max_save_seconds` 限制） |
+| `file_renew_days` | int | `7` | 用户续期自己分享时默认填入的天数（1-365，不能超过 `storage_hard_days`） |
 | `chunk_expire_hours` | int | `24` | 预签名与未完成分片上传会话保留小时数（1-168） |
 
 过期方式说明：
 - `day` - 按天过期
 - `hour` - 按小时过期
 - `minute` - 按分钟过期
-- `count` - 按取件次数过期
+- `count` - 按取件次数过期；未达到次数时保留至 `storage_hard_days` 存储时间硬上限
+
+文件续期：`self_renew_enabled` 开启后，用户可对仍有效的自有分享续期；单次续期天数只需不超过存储时间硬上限（`storage_hard_days`），不再有单独的续期窗口或冷却。续期成功后硬上限从续期时刻重新计算（续期时刻 + `storage_hard_days`），新的到期时间不会超过刷新后的硬上限，也不会重置已用取件次数。管理端快捷续期使用相同规则。
 
 已移除 `forever`，所有新分享都有有限的到期时间与取件次数。
 
@@ -138,7 +141,7 @@
 
 此外还可在控制台配置 `login_count` / `login_minute`、`upload_count` / `upload_minute`，以及 IP 自动拉黑阈值 `ip_blacklist_enabled`、`ip_blacklist_threshold`、`ip_blacklist_window_minutes`、`ip_blacklist_duration_minutes`。
 
-## 站点定制与页脚
+## 站点外观与页脚
 
 | 配置项 | 类型 | 默认值 | 说明 |
 |--------|------|--------|------|
@@ -152,7 +155,7 @@
 - 页脚四项均可独立留空；全部留空时公开页不渲染页脚。页脚直接由服务端写入公开页 HTML，不产生额外请求。
 - 自定义 CSS / JS 使用内容哈希作为版本号：版本匹配时返回长期 `immutable` 缓存，页面 HTML 保持 `no-cache` 以立即指向新版本；未带版本或版本不匹配时返回 `no-cache`，并支持 `ETag` / `304`。
 - 仅配置自定义 CSS 时控制台 CSP 才放宽 `style-src` / `font-src` 到 `https:`；`script-src` / `connect-src` 始终同源，不随自定义 JS 放宽。请只粘贴可信代码。
-- 安全恢复模式：访问 `/console/?safe=1`（或 `?safe=true`）可跳过自定义 CSS / JS 加载，使用现有管理员账号登录后清空「站点定制」配置。
+- 安全恢复模式：访问 `/console/?safe=1`（或 `?safe=true`）可跳过自定义 CSS / JS 加载，使用现有管理员账号登录后清空「站点外观」配置。
 - 控制台与公开页默认使用系统字体栈，不内置或引用外部网络字体；自定义字体可通过 `custom_css` 的 `@font-face` 设置并覆盖 `--font-body` / `--font-display`（控制台）或 `--p-font-body` / `--p-font-display`（公开页）。`<head>` 提前加载的是样式表，远程字体仍受 `font-display` 控制，必要时使用 `font-display: block` 并预加载字体。
 
 ## 日志与可选 Redis
@@ -161,7 +164,7 @@
 
 | 配置项 | 类型 | 默认值 | 说明 |
 |--------|------|--------|------|
-| `log_retention_days` | int | `90` | 审计日志保留天数（1-3650）；超出保留期的日志由后台任务每小时自动分批清理，可在「系统信息 → 日志审计」调整并立即触发一次清理 |
+| `log_retention_days` | int | `90` | 审计日志保留天数（1-3650）；超出保留期的日志由后台任务每小时自动分批清理，可在「日志审计 → 保存策略」调整并立即触发一次清理 |
 
 ### Redis 缓存（可选）
 

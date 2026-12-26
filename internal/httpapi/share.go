@@ -33,6 +33,9 @@ func fileExpired(fc *repo.FileCode, now time.Time) bool {
 	if fc == nil || fc.ExpiredAt == nil || fc.ExpiredCount <= 0 {
 		return true
 	}
+	if fc.HardExpireAt != nil && !fc.HardExpireAt.After(now) {
+		return true
+	}
 	return !fc.ExpiredAt.After(now)
 }
 

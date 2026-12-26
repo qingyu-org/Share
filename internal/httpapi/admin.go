@@ -62,6 +62,8 @@ func (s *Server) registerAdmin(r chi.Router) {
 	r.Delete("/admin/ip-blacklist/{rule_id}", s.wrap(s.handleAdminIPBlacklistDelete))
 	r.Post("/admin/ip-blacklist/delete", s.wrap(s.handleAdminIPBlacklistDelete))
 	r.Get("/admin/logs", s.wrap(s.handleAdminLogs))
+	r.Get("/admin/access-logs", s.wrap(s.handleAdminAccessLogs))
+	r.Get("/admin/access-logs/download", s.wrap(s.handleAdminAccessDownload))
 	r.Get("/admin/auth-settings", s.wrap(s.handleAdminAuthSettingsGet))
 	r.Patch("/admin/auth-settings", s.wrap(s.handleAdminAuthSettingsUpdate))
 	r.Post("/admin/smtp/test", s.wrap(s.handleAdminSMTPTest))
@@ -822,6 +824,50 @@ func (s *Server) handleAdminLogs(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return ok(w, result)
+}
+
+func (s *Server) handleAdminAccessLogs(w http.ResponseWriter, r *http.Request) error {
+	if _, err := s.adminActor(r); err != nil {
+		return err
+	}
+	q := r.URL.Query()
+	page, err := queryInt(r, "page", 1)
+	if err != nil {
+		return err
+	}
+	size, err := queryInt(r, "size", 20)
+	if err != nil {
+		return err
+	}
+	result, err := s.App.AdminAccessLogs(page, size, q.Get("kind"), q.Get("status"), q.Get("keyword"), q.Get("ip"), q.Get("region"), q.Get("date_from"), q.Get("date_to"))
+	if err != nil {
+		return err
+	}
+	return ok(w, result)
+}
+
+func (s *Server) handleAdminAccessDownload(w http.ResponseWriter, r *http.Request) error {
+	if _, err := s.adminActor(r); err != nil {
+		return err
+	}
+	raw := r.URL.Query().Get("id")
+	if raw == "" {
+		return validationError("id", "Field required", "missing")
+	}
+	id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	if err != nil {
+		return validationError("id", "Input should be a valid integer", "int_parsing")
+	}
+	dl, text, err := s.App.AdminAccessDownload(id)
+	if err != nil {
+		return err
+	}
+	if text != nil {
+		closeDownload(dl)
+		return ok(w, *text)
+	}
+	defer closeDownload(dl)
+	return serveDownload(w, r, dl)
 }
 
 func (s *Server) handleAdminAuthSettingsGet(w http.ResponseWriter, r *http.Request) error {

@@ -13,6 +13,7 @@ type AccessLog struct {
 	UserID    *int64
 	Username  *string
 	FileCode  *string
+	FileID    *int64
 	FileName  *string
 	FileSize  int64
 	FileType  *string
@@ -24,19 +25,20 @@ type AccessLog struct {
 	CreatedAt time.Time
 }
 
-const logColumns = `id, kind, user_id, username, file_code, file_name, file_size, file_type, ip, region, user_agent, status, detail, created_at`
+const logColumns = `id, kind, user_id, username, file_code, file_id, file_name, file_size, file_type, ip, region, user_agent, status, detail, created_at`
 
 func scanLog(sc interface{ Scan(...any) error }) (*AccessLog, error) {
 	var l AccessLog
-	var uid sql.NullInt64
+	var uid, fileID sql.NullInt64
 	var username, code, name, ftype, ip, region, ua, detail, created sql.NullString
-	err := sc.Scan(&l.ID, &l.Kind, &uid, &username, &code, &name, &l.FileSize, &ftype, &ip, &region, &ua, &l.Status, &detail, &created)
+	err := sc.Scan(&l.ID, &l.Kind, &uid, &username, &code, &fileID, &name, &l.FileSize, &ftype, &ip, &region, &ua, &l.Status, &detail, &created)
 	if err != nil {
 		return nil, err
 	}
 	l.UserID = NullIntPtr(uid)
 	l.Username = NullStringPtr(username)
 	l.FileCode = NullStringPtr(code)
+	l.FileID = NullIntPtr(fileID)
 	l.FileName = NullStringPtr(name)
 	l.FileType = NullStringPtr(ftype)
 	l.IP = NullStringPtr(ip)
@@ -57,9 +59,9 @@ func (s *Store) InsertLog(l *AccessLog) error {
 		l.Status = "ok"
 	}
 	res, err := s.DB.Exec(`INSERT INTO access_logs
-		(kind, user_id, username, file_code, file_name, file_size, file_type, ip, region, user_agent, status, detail, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		l.Kind, PtrInt(l.UserID), PtrString(l.Username), PtrString(l.FileCode), PtrString(l.FileName),
+		(kind, user_id, username, file_code, file_id, file_name, file_size, file_type, ip, region, user_agent, status, detail, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		l.Kind, PtrInt(l.UserID), PtrString(l.Username), PtrString(l.FileCode), PtrInt(l.FileID), PtrString(l.FileName),
 		l.FileSize, PtrString(l.FileType), PtrString(l.IP), PtrString(l.Region), PtrString(l.UserAgent),
 		l.Status, PtrString(l.Detail), FormatDB(l.CreatedAt))
 	if err != nil {
@@ -71,6 +73,7 @@ func (s *Store) InsertLog(l *AccessLog) error {
 
 type LogFilter struct {
 	Kind      string
+	Kinds     []string
 	Status    string
 	AdminOnly bool
 	UserID    *int64
@@ -91,6 +94,13 @@ func (s *Store) ListLogs(f LogFilter) ([]*AccessLog, int, error) {
 	} else if f.Kind != "" {
 		where = append(where, "kind = ?")
 		args = append(args, f.Kind)
+	} else if len(f.Kinds) > 0 {
+		placeholders := make([]string, len(f.Kinds))
+		for i, kind := range f.Kinds {
+			placeholders[i] = "?"
+			args = append(args, kind)
+		}
+		where = append(where, "kind IN ("+strings.Join(placeholders, ",")+")")
 	}
 	if st := strings.TrimSpace(f.Status); st != "" {
 		where = append(where, "status = ?")

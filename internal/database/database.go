@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS filecodes (
     size BIGINT NOT NULL DEFAULT 0,
     text TEXT,
     expired_at TIMESTAMP,
+    hard_expire_at TIMESTAMP,
     expired_count INTEGER NOT NULL DEFAULT 20,
     used_count INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -199,6 +200,7 @@ CREATE TABLE IF NOT EXISTS access_logs (
     user_id INTEGER,
     username VARCHAR(64),
     file_code VARCHAR(255),
+    file_id INTEGER,
     file_name VARCHAR(255),
     file_size BIGINT NOT NULL DEFAULT 0,
     file_type VARCHAR(32),
@@ -292,6 +294,7 @@ CREATE TABLE IF NOT EXISTS ip_blacklist (
 const baselineIndexes = `
 CREATE INDEX IF NOT EXISTS idx_filecodes_code_1c7ee7 ON filecodes (code);
 CREATE INDEX IF NOT EXISTS idx_filecodes_expired_at ON filecodes (expired_at);
+CREATE INDEX IF NOT EXISTS idx_filecodes_hard_expire_at ON filecodes (hard_expire_at);
 CREATE INDEX IF NOT EXISTS idx_filecodes_created_at ON filecodes (created_at);
 CREATE INDEX IF NOT EXISTS idx_filecodes_owner_id ON filecodes (owner_id);
 CREATE INDEX IF NOT EXISTS idx_filecodes_hash_size ON filecodes (file_hash, size);
@@ -315,6 +318,7 @@ CREATE INDEX IF NOT EXISTS idx_access_logs_kind ON access_logs (kind);
 CREATE INDEX IF NOT EXISTS idx_access_logs_user_id ON access_logs (user_id);
 CREATE INDEX IF NOT EXISTS idx_access_logs_username ON access_logs (username);
 CREATE INDEX IF NOT EXISTS idx_access_logs_file_code ON access_logs (file_code);
+CREATE INDEX IF NOT EXISTS idx_access_logs_file_id ON access_logs (file_id);
 CREATE INDEX IF NOT EXISTS idx_access_logs_ip ON access_logs (ip);
 CREATE INDEX IF NOT EXISTS idx_email_codes_email ON email_codes (email);
 CREATE INDEX IF NOT EXISTS idx_email_codes_purpose ON email_codes (purpose);
@@ -339,6 +343,8 @@ var columnUpgrades = []struct{ table, column, ddl string }{
 	{"filecodes", "is_chunked", "ALTER TABLE filecodes ADD COLUMN is_chunked BOOL NOT NULL DEFAULT 0"},
 	{"filecodes", "upload_id", "ALTER TABLE filecodes ADD COLUMN upload_id VARCHAR(128)"},
 	{"filecodes", "owner_id", "ALTER TABLE filecodes ADD COLUMN owner_id INTEGER"},
+	{"filecodes", "hard_expire_at", "ALTER TABLE filecodes ADD COLUMN hard_expire_at TIMESTAMP"},
+	{"access_logs", "file_id", "ALTER TABLE access_logs ADD COLUMN file_id INTEGER"},
 	{"uploadchunk", "save_path", "ALTER TABLE uploadchunk ADD COLUMN save_path VARCHAR(512) NULL"},
 	{"uploadchunk", "owner_id", "ALTER TABLE uploadchunk ADD COLUMN owner_id INTEGER"},
 	{"presignuploadsession", "owner_id", "ALTER TABLE presignuploadsession ADD COLUMN owner_id INTEGER"},
@@ -585,10 +591,15 @@ func clampLegacyShareExpiry(tx *sql.Tx) error {
 	type expiryUpdate struct {
 		id        int64
 		expiredAt string
+		hardAt    string
 	}
 	updates := []expiryUpdate{}
 	err := func() error {
-		rows, err := tx.Query(`SELECT id, created_at, expired_at FROM filecodes WHERE expired_at IS NOT NULL`)
+		// Only legacy rows predating hard_expire_at are normalized here. New
+		// rows already carry an explicit hard ceiling and their expiry may
+		// legitimately exceed the old 30-day legacy cap (e.g. 60 days).
+		rows, err := tx.Query(`SELECT id, created_at, expired_at FROM filecodes
+			WHERE expired_at IS NOT NULL AND hard_expire_at IS NULL`)
 		if err != nil {
 			return fmt.Errorf("read filecodes expiry for normalization: %w", err)
 		}
@@ -604,10 +615,15 @@ func clampLegacyShareExpiry(tx *sql.Tx) error {
 			if !okCreated || !okExpired {
 				continue
 			}
-			hardCap := created.Add(time.Duration(config.MaxSaveSecondsHard) * time.Second)
-			if expired.After(hardCap) {
-				updates = append(updates, expiryUpdate{id: id, expiredAt: hardCap.In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05.999999")})
+			legacyCap := created.Add(time.Duration(config.MaxSaveSecondsHard) * time.Second)
+			if expired.After(legacyCap) {
+				expired = legacyCap
 			}
+			updates = append(updates, expiryUpdate{
+				id:        id,
+				expiredAt: expired.In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05.999999"),
+				hardAt:    legacyCap.In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05.999999"),
+			})
 		}
 		return rows.Err()
 	}()
@@ -615,7 +631,7 @@ func clampLegacyShareExpiry(tx *sql.Tx) error {
 		return err
 	}
 	for _, u := range updates {
-		if _, err := tx.Exec(`UPDATE filecodes SET expired_at = ? WHERE id = ?`, u.expiredAt, u.id); err != nil {
+		if _, err := tx.Exec(`UPDATE filecodes SET expired_at = ?, hard_expire_at = ? WHERE id = ?`, u.expiredAt, u.hardAt, u.id); err != nil {
 			return fmt.Errorf("clamp filecodes expired_at: %w", err)
 		}
 	}
@@ -770,6 +786,7 @@ func readPolicySettingsUpdates(tx *sql.Tx) ([]policySettingsUpdate, error) {
 		intClamp("default_expire_value", 1, config.DefaultExpireValueMax, 1)
 		intClamp("file_renew_days", 1, config.FileRenewDaysMax, config.FileRenewDaysDefault)
 		intClamp("max_save_seconds", 3600, config.MaxSaveSecondsHard, config.DefaultMaxSaveSeconds)
+		intClamp("storage_hard_days", 1, config.StorageHardDaysMax, config.StorageHardDaysDefault)
 		intClamp("chunk_expire_hours", 1, config.ChunkExpireHoursMax, config.ChunkExpireHoursDefault)
 		intClamp("error_count", 1, config.RateLimitCountMax, 10)
 		intClamp("error_minute", 1, config.RateLimitWindowMax, 1)
@@ -779,8 +796,6 @@ func readPolicySettingsUpdates(tx *sql.Tx) ([]policySettingsUpdate, error) {
 		intClamp("register_minute", 1, config.RateLimitWindowMax, 60)
 		intClamp("upload_count", 1, config.RateLimitCountMax, 10)
 		intClamp("upload_minute", 1, config.RateLimitWindowMax, 1)
-		intClamp("renew_window_days", 1, config.RenewWindowDaysMax, 7)
-		intClamp("renew_cooldown_hours", 0, config.RenewCooldownHoursMax, 24)
 		intClamp("user_session_expire_days", 1, config.UserSessionExpireMaxDays, config.UserSessionExpireDefault)
 		intClamp("admin_session_expire", config.AdminSessionExpireMin, config.AdminSessionExpireMax, config.AdminSessionExpireDefault)
 		intClamp("ip_blacklist_threshold", 3, 100, 10)
@@ -794,11 +809,19 @@ func readPolicySettingsUpdates(tx *sql.Tx) ([]policySettingsUpdate, error) {
 		if n, ok := numberFromAny(m["max_expire_count"]); ok && n > 0 {
 			maxCount = n
 		}
-		if maxDays := (maxSave + 86399) / 86400; maxDays > 0 {
-			if n, ok := numberFromAny(m["file_renew_days"]); ok && n > maxDays {
-				m["file_renew_days"] = maxDays
-				changed = true
-			}
+		maxSaveDays := (maxSave + 86399) / 86400
+		hardDays := int64(config.StorageHardDaysDefault)
+		if n, ok := numberFromAny(m["storage_hard_days"]); ok && n > 0 {
+			hardDays = n
+		}
+		if maxSaveDays > 0 && hardDays < maxSaveDays {
+			hardDays = maxSaveDays
+			m["storage_hard_days"] = hardDays
+			changed = true
+		}
+		if n, ok := numberFromAny(m["file_renew_days"]); ok && n > hardDays {
+			m["file_renew_days"] = hardDays
+			changed = true
 		}
 		effectiveStyles := []string{"day", "hour", "minute", "count"}
 		if styles, ok := m["expire_style"].([]any); ok && len(styles) > 0 {
@@ -823,7 +846,7 @@ func readPolicySettingsUpdates(tx *sql.Tx) ([]policySettingsUpdate, error) {
 			}
 		}
 		// Accounts are permanent; drop retired account-validity settings.
-		for _, obsolete := range []string{"max_user_valid_days", "default_user_valid_days", "renew_days"} {
+		for _, obsolete := range []string{"max_user_valid_days", "default_user_valid_days", "renew_days", "renew_window_days", "renew_cooldown_hours"} {
 			if _, exists := m[obsolete]; exists {
 				delete(m, obsolete)
 				changed = true

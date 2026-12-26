@@ -607,3 +607,18 @@ body.has-site-footer #app > .app-container > .min-h-screen { flex: 1 0 auto; min
 .site-footer a:hover { color: var(--p-accent-strong); border-bottom-color: currentColor; }
 html.dark .site-footer { color: #a4a3a0; border-top-color: #2b2c2e; }
 html.dark .site-footer a:hover { color: #f4f4f1; }
+
+/* Global thin scrollbars aligned with the paper theme light/dark palette. */
+:root { --p-scroll-thumb: #c9bda4; }
+html.dark, .app-container.dark { --p-scroll-thumb: #45464a; }
+* { scrollbar-width: thin; scrollbar-color: var(--p-scroll-thumb) transparent; }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--p-scroll-thumb);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--p-muted); background-clip: padding-box; }
+::-webkit-scrollbar-corner { background: transparent; }

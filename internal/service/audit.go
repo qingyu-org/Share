@@ -9,6 +9,7 @@ import (
 type LogInput struct {
 	Actor     *Actor
 	FileCode  string
+	FileID    *int64
 	FileName  string
 	FileSize  int64
 	FileType  string
@@ -56,6 +57,7 @@ func (a *App) WriteLog(kind string, in LogInput) {
 		UserID:    uid,
 		Username:  trunc(username, 64),
 		FileCode:  trunc(in.FileCode, 255),
+		FileID:    in.FileID,
 		FileName:  trunc(in.FileName, 255),
 		FileSize:  in.FileSize,
 		FileType:  trunc(in.FileType, 32),
@@ -75,8 +77,23 @@ func (a *App) WriteLog(kind string, in LogInput) {
 	}
 }
 
+// logFileIDForCode resolves the immutable file row ID at log-write time so a
+// later reuse of the same share code cannot make old records point at a
+// different file.
+func (a *App) logFileIDForCode(code string) *int64 {
+	if strings.TrimSpace(code) == "" {
+		return nil
+	}
+	fc, err := a.Store.GetFileByCode(code)
+	if err != nil || fc == nil {
+		return nil
+	}
+	id := fc.ID
+	return &id
+}
+
 func (a *App) RecordUpload(actor *Actor, fileCode, fileName string, size int64, fileType string, res *QuotaReservation, ip, region, ua string) {
-	a.WriteLog("upload", LogInput{Actor: actor, FileCode: fileCode, FileName: fileName, FileSize: size, FileType: fileType, IP: ip, Region: region, UserAgent: ua})
+	a.WriteLog("upload", LogInput{Actor: actor, FileCode: fileCode, FileID: a.logFileIDForCode(fileCode), FileName: fileName, FileSize: size, FileType: fileType, IP: ip, Region: region, UserAgent: ua})
 	if actor == nil || actor.IsGuest {
 		return
 	}
@@ -95,7 +112,7 @@ func (a *App) RecordUpload(actor *Actor, fileCode, fileName string, size int64, 
 }
 
 func (a *App) RecordDownload(actor *Actor, fileCode, fileName string, size int64, fileType, status string, res *QuotaReservation, ip, region, ua string) {
-	a.WriteLog("download", LogInput{Actor: actor, FileCode: fileCode, FileName: fileName, FileSize: size, FileType: fileType, Status: status, IP: ip, Region: region, UserAgent: ua})
+	a.WriteLog("download", LogInput{Actor: actor, FileCode: fileCode, FileID: a.logFileIDForCode(fileCode), FileName: fileName, FileSize: size, FileType: fileType, Status: status, IP: ip, Region: region, UserAgent: ua})
 	if actor == nil || actor.IsGuest {
 		return
 	}

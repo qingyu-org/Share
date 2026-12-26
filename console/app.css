@@ -2347,3 +2347,57 @@ html.dark .truncate-tooltip {
   .cell-truncate, .col-truncate { max-width: 210px; }
   .cell-truncate-compact { max-width: 170px; }
 }
+
+/* ============================================================
+   v2.21: navigation layout, thin theme-aligned scrollbars and
+   storage overview spacing
+   ============================================================ */
+/* Keep navigation rows packed at their natural height when the sidebar is
+   taller than the number of menu items (CSS Grid otherwise stretches rows). */
+.nav { align-content: start; grid-auto-rows: max-content; }
+.nav-group { align-content: start; }
+
+/* Global thin scrollbars follow the active light/dark palette. */
+* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--muted); background-clip: padding-box; }
+::-webkit-scrollbar-corner { background: transparent; }
+
+/* Give the storage progress bar clear breathing room before the fact cards. */
+.overview-storage-card .progress { margin-bottom: 18px; }
+
+/* Collapsible advanced upload options on the storage policy page. */
+.settings-details {
+  margin-top: 16px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--panel-soft);
+}
+.settings-details > summary {
+  padding: 12px 14px;
+  cursor: pointer;
+  color: var(--text);
+  font-weight: 600;
+  font-size: 13px;
+}
+.settings-details-body { padding: 2px 14px 14px; }
+.settings-details .switch-row:last-child { border-bottom: none; }
+
+/* Access log quick-download state text under the file cell. */
+.col-truncate > .cell-sub { display: block; margin-top: 2px; }
+a.btn { text-decoration: none; }
+/* Unavailable quick actions (expired / deleted files) read as clearly grey. */
+.btn:disabled, .btn[disabled] {
+  background: var(--panel-soft) !important;
+  border-color: var(--line) !important;
+  color: var(--faint) !important;
+  opacity: .9;
+  box-shadow: none !important;
+}

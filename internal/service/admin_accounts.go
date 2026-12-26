@@ -28,6 +28,7 @@ func LogItem(l *repo.AccessLog) map[string]any {
 		"user_id":    nullableInt(l.UserID),
 		"username":   nullableString(l.Username),
 		"file_code":  nullableString(l.FileCode),
+		"file_id":    nullableInt(l.FileID),
 		"file_name":  nullableString(l.FileName),
 		"file_size":  l.FileSize,
 		"file_type":  nullableString(l.FileType),
@@ -690,6 +691,73 @@ func (a *App) AdminLogs(page, size int, kind, status, userIDRaw, keyword, ip, re
 	data := make([]map[string]any, 0, len(rows))
 	for _, l := range rows {
 		data = append(data, LogItem(l))
+	}
+	return map[string]any{"page": page, "size": size, "total": total, "data": data}, nil
+}
+
+// AdminAccessLogs lists storage (upload) and retrieval (download) records
+// with a quick-download eligibility snapshot for the current file row.
+func (a *App) AdminAccessLogs(page, size int, kind, status, keyword, ip, region, dateFrom, dateTo string) (map[string]any, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 {
+		size = 1
+	}
+	if size > 100 {
+		size = 100
+	}
+	filter := repo.LogFilter{
+		Status: status, Keyword: keyword, IP: ip, Region: region, Page: page, Size: size,
+	}
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "upload", "download":
+		filter.Kind = strings.ToLower(strings.TrimSpace(kind))
+	case "":
+		filter.Kinds = []string{"upload", "download"}
+	default:
+		return nil, apperr.BadRequest("存取类型只能为 upload 或 download")
+	}
+	if t, err := parseDayRange(dateFrom); err != nil {
+		return nil, err
+	} else if t != nil {
+		filter.DateFrom = t
+	}
+	if t, err := parseDayRange(dateTo); err != nil {
+		return nil, err
+	} else if t != nil {
+		end := time.Date(t.Year(), t.Month(), t.Day(), 23, 59, 59, 999999000, repo.CST)
+		filter.DateTo = &end
+	}
+	rows, total, err := a.Store.ListLogs(filter)
+	if err != nil {
+		return nil, err
+	}
+	now := repo.Now()
+	data := make([]map[string]any, 0, len(rows))
+	for _, l := range rows {
+		item := LogItem(l)
+		item["file_exists"] = false
+		item["file_active"] = false
+		item["file_tracked"] = l.FileID != nil
+		item["file_id"] = nil
+		// Quick download is only offered when the log carries the immutable
+		// file row ID recorded at write time. Historical logs without an ID
+		// stay read-only disabled because a reused share code may now point
+		// at an unrelated file.
+		if l.FileID != nil {
+			fc, ferr := a.Store.GetFileByID(*l.FileID)
+			if ferr == nil && fc != nil {
+				active := !a.fileIsExpired(fc, now) && !isUploadPlaceholder(fc, now) && !isRetiredLocalRef(fc)
+				item["file_exists"] = true
+				item["file_active"] = active
+				item["file_id"] = fc.ID
+				item["is_text"] = fc.Text != nil
+				item["file_expired_at"] = repo.FormatISO(fc.ExpiredAt)
+				item["hard_expire_at"] = repo.FormatISO(fc.HardExpireAt)
+			}
+		}
+		data = append(data, item)
 	}
 	return map[string]any{"page": page, "size": size, "total": total, "data": data}, nil
 }

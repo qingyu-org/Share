@@ -6,7 +6,7 @@ QingyuShare provides rich configuration options. Prefer the admin panel; directl
 
 QingyuShare supports two configuration methods:
 
-1. **Console Settings** (Recommended): Open `/console/` and use **Site configuration / Login verification / System**
+1. **Console Settings** (Recommended): Open `/console/` and use **Site configuration / Login verification / Log audit / Operations overview**
 2. **Database Configuration**: Configuration is stored in the `data/filecodebox.db` database
 
 ::: tip Note
@@ -72,17 +72,20 @@ Example: Default configuration allows up to 10 uploads per minute.
 | `expire_style` | list | `["day","hour","minute","count"]` | Available expiration methods |
 | `default_expire_style` | string | `"day"` | Default expiration mode selected when creating a share; must be enabled in `expire_style` |
 | `default_expire_value` | int | `1` | Default expiration value filled in when creating a share (1-100, clamped to limits) |
-| `max_save_seconds` | int | `604800` | Maximum share retention time (seconds), 1 hour to 30 days |
+| `max_save_seconds` | int | `604800` | Maximum selectable share lifetime (seconds), 1 hour to 30 days |
+| `storage_hard_days` | int | `60` | Hard storage lifetime ceiling in days (1-365); files are cleaned automatically after this many days from creation or renewal, including count-based shares that were never downloaded; cannot be lower than `max_save_seconds` in days |
 | `max_expire_count` | int | `100` | Hard cap for count-based downloads (1-100) |
 | `default_download_limit` | int | `20` | Default download limit for time-based shares (1-100) |
-| `file_renew_days` | int | `7` | Default days filled in when users renew their own share (1-365, bounded by `max_save_seconds`) |
+| `file_renew_days` | int | `7` | Default days filled in when users renew their own share (1-365, cannot exceed `storage_hard_days`) |
 | `chunk_expire_hours` | int | `24` | Retention hours for presigned and unfinished chunk uploads (1-168) |
 
 Expiration methods explained:
 - `day` - Expire by days
 - `hour` - Expire by hours
 - `minute` - Expire by minutes
-- `count` - Expire by download count
+- `count` - Expire by download count; remains available until the `storage_hard_days` ceiling if downloads are not exhausted
+
+File renewal: with `self_renew_enabled` on, users can renew their own still-active shares. Renewal days only need to stay within the storage hard ceiling (`storage_hard_days`); there is no separate renewal window or cooldown. A successful renewal refreshes the hard ceiling from the renewal moment (`now + storage_hard_days`) and caps the new expiry to that refreshed ceiling without resetting the used download count. Admin quick renewal follows the same rule.
 
 `forever` is removed: every new share has a finite expiry and finite pickup count.
 
@@ -139,7 +142,7 @@ The setup page is shown automatically while the system is uninitialized. Complet
 
 This setting prevents brute-force attacks on extraction codes.
 
-## Site Customization and Footer
+## Site Appearance and Footer
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
@@ -153,7 +156,7 @@ This setting prevents brute-force attacks on extraction codes.
 - Each footer field is optional; when all four are empty no footer is rendered. The footer is written into public HTML server-side with no extra request.
 - Custom CSS / JS use a content hash as the version: matching versions are cached long-term as `immutable`, while HTML stays `no-cache` so it immediately points at the new version; requests without or with a mismatched version return `no-cache` and support `ETag` / `304`.
 - Only when custom CSS is configured does the console CSP relax `style-src` / `font-src` to `https:`; `script-src` / `connect-src` always stay same-origin and are not relaxed by custom JS. Only paste trusted code.
-- Safe recovery mode: `/console/?safe=1` (or `?safe=true`) skips custom CSS / JS; sign in with the existing admin account and clear **Site customization**.
+- Safe recovery mode: `/console/?safe=1` (or `?safe=true`) skips custom CSS / JS; sign in with the existing admin account and clear **Site appearance**.
 - The console and public pages use system font stacks by default; no webfonts are bundled or fetched from external networks. Define custom fonts via `@font-face` in `custom_css` and override `--font-body` / `--font-display` (console) or `--p-font-body` / `--p-font-display` (public pages). `<head>` preloads the stylesheet, while the remote font still follows `font-display`; use `font-display: block` and preload the font if fallback text must not show first.
 
 ## Logs and Optional Redis
@@ -162,7 +165,7 @@ This setting prevents brute-force attacks on extraction codes.
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `log_retention_days` | int | `90` | Audit log retention in days (1-3650); expired rows are removed hourly in batches by a background task. Configurable under **System → Log audit**, which also triggers a cleanup immediately |
+| `log_retention_days` | int | `90` | Audit log retention in days (1-3650); expired rows are removed hourly in batches by a background task. Configurable under **Log audit → Retention policy**, which also triggers a cleanup immediately |
 
 ### Redis Cache (Optional)
 

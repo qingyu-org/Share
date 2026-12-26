@@ -141,7 +141,7 @@ INSERT INTO migrates (migration_file) VALUES ('migrations_001.py');
 	// Additive columns created.
 	for _, col := range []struct{ table, name string }{
 		{"filecodes", "file_hash"}, {"filecodes", "ref_cnt"}, {"filecodes", "is_chunked"}, {"filecodes", "upload_id"},
-		{"filecodes", "owner_id"}, {"uploadchunk", "save_path"}, {"uploadchunk", "owner_id"},
+		{"filecodes", "owner_id"}, {"filecodes", "hard_expire_at"}, {"access_logs", "file_id"}, {"uploadchunk", "save_path"}, {"uploadchunk", "owner_id"},
 	} {
 		ok, err := columnExistsQuery(db, col.table, col.name)
 		if err != nil || !ok {
@@ -314,6 +314,104 @@ func TestMigrateNormalizesInconsistentDefaultSettings(t *testing.T) {
 		if settings[key] != float64(0) {
 			t.Fatalf("email switch %s was not disabled without verified SMTP: %v", key, settings)
 		}
+	}
+}
+
+func TestMigrateNormalizesHardStorageDaysAndDropsRenewalWindowSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hardcap.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	payload := `{"max_save_seconds":2592000,"storage_hard_days":10,"file_renew_days":365,"renew_window_days":1,"renew_cooldown_hours":24}`
+	if _, err := db.Exec(`INSERT INTO keyvalue (key, value) VALUES ('settings', ?)`, payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	if err := db.QueryRow(`SELECT value FROM keyvalue WHERE key = 'settings'`).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var settings map[string]any
+	if err := json.Unmarshal([]byte(raw), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings["storage_hard_days"] != float64(30) {
+		t.Fatalf("storage_hard_days = %v, want raised to 30 to cover max_save_seconds: %v", settings["storage_hard_days"], settings)
+	}
+	if settings["file_renew_days"] != float64(30) {
+		t.Fatalf("file_renew_days = %v, want clamped to hard cap 30: %v", settings["file_renew_days"], settings)
+	}
+	for _, retired := range []string{"renew_window_days", "renew_cooldown_hours"} {
+		if _, exists := settings[retired]; exists {
+			t.Fatalf("retired renewal setting %q survived migration: %v", retired, settings)
+		}
+	}
+	ok, err := columnExistsQuery(db, "filecodes", "hard_expire_at")
+	if err != nil || !ok {
+		t.Fatalf("missing filecodes.hard_expire_at: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestMigratePreservesNewHardCapExpiryAndBackfillsLegacyRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hardcap-restart.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().In(time.FixedZone("CST", 8*3600))
+	newExpiry := now.Add(60 * 24 * time.Hour)
+	newExpiryText := newExpiry.Format("2006-01-02 15:04:05")
+	// A new v2.21 row already has hard_expire_at and a 60-day expiry.
+	if _, err := db.Exec(`INSERT INTO filecodes (code, prefix, suffix, uuid_file_name, file_path, size, expired_at, hard_expire_at, expired_count, used_count, created_at)
+		VALUES ('NEW60', 'new', '.txt', 'new.txt', 'share/data/new', 10, ?, ?, 3, 0, ?)`,
+		newExpiryText, newExpiryText, now.Format("2006-01-02 15:04:05")); err != nil {
+		t.Fatal(err)
+	}
+	// A legacy row has no hard cap and an oversized old expiry.
+	createdText := "2026-01-01 00:00:00"
+	if _, err := db.Exec(`INSERT INTO filecodes (code, prefix, suffix, uuid_file_name, file_path, size, expired_at, expired_count, used_count, created_at)
+		VALUES ('LEGACY', 'old', '.txt', 'old.txt', 'share/data/old', 10, '2026-04-01 00:00:00', 5, 0, ?)`, createdText); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatalf("restart migration: %v", err)
+	}
+	var gotExpired, gotHard string
+	if err := db.QueryRow(`SELECT expired_at, hard_expire_at FROM filecodes WHERE code = 'NEW60'`).Scan(&gotExpired, &gotHard); err != nil {
+		t.Fatal(err)
+	}
+	expired, ok := parsePolicyTimeText(gotExpired, time.FixedZone("CST", 8*3600))
+	if !ok || expired.Before(newExpiry.Add(-2*time.Second)) {
+		t.Fatalf("new row expiry shortened by restart migration: got %q want ~%q", gotExpired, newExpiryText)
+	}
+	hard, ok := parsePolicyTimeText(gotHard, time.FixedZone("CST", 8*3600))
+	if !ok || hard.Before(newExpiry.Add(-2*time.Second)) {
+		t.Fatalf("new row hard expiry shortened by restart migration: got %q want ~%q", gotHard, newExpiryText)
+	}
+	var legacyExpired, legacyHard string
+	if err := db.QueryRow(`SELECT expired_at, hard_expire_at FROM filecodes WHERE code = 'LEGACY'`).Scan(&legacyExpired, &legacyHard); err != nil {
+		t.Fatal(err)
+	}
+	legacyCreated, _ := parsePolicyTimeText(createdText, time.FixedZone("CST", 8*3600))
+	legacyCap := legacyCreated.Add(30 * 24 * time.Hour)
+	legacyExp, ok := parsePolicyTimeText(legacyExpired, time.FixedZone("CST", 8*3600))
+	if !ok || legacyExp.After(legacyCap.Add(time.Second)) {
+		t.Fatalf("legacy row expiry = %q, want <= created+30d %v", legacyExpired, legacyCap)
+	}
+	legacyHardTime, ok := parsePolicyTimeText(legacyHard, time.FixedZone("CST", 8*3600))
+	if !ok || legacyHardTime.Before(legacyCap.Add(-time.Second)) || legacyHardTime.After(legacyCap.Add(time.Second)) {
+		t.Fatalf("legacy row hard expiry = %q, want backfilled to created+30d %v", legacyHard, legacyCap)
 	}
 }
 

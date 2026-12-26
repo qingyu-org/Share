@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/qingyu-org/Share/internal/repo"
 )
 
 func (e *testEnv) reqFrom(ip, method, path string, body io.Reader, headers map[string]string) *http.Response {
@@ -297,7 +299,7 @@ func TestAccountsArePermanentAndFileRenewalStaysBounded(t *testing.T) {
 		t.Fatalf("retired user renew with auth status = %d, want 404", userRenew.StatusCode)
 	}
 
-	// File renewal stays within created_at + max_save_seconds and never resets usage.
+	// Count-based files live until the storage hard cap and renewals never reset usage.
 	uploadResp, uploadOut := env.multipartShareFile(aliceToken, "renew.txt", []byte("renew me"), map[string]string{
 		"expire_value": "3", "expire_style": "count",
 	})
@@ -319,6 +321,13 @@ func TestAccountsArePermanentAndFileRenewalStaysBounded(t *testing.T) {
 		t.Fatalf("file row can_renew=%v remaining_downloads=%v, want true/3", row["can_renew"], row["remaining_downloads"])
 	}
 	fileID := int64(row["id"].(float64))
+	if fileRecord.HardExpireAt == nil || fileRecord.ExpiredAt == nil || !fileRecord.HardExpireAt.Equal(*fileRecord.ExpiredAt) {
+		t.Fatalf("count share expiry/hard cap = %v/%v, want equal", fileRecord.ExpiredAt, fileRecord.HardExpireAt)
+	}
+	wantFirstCap := time.Now().AddDate(0, 0, int(env.app.Cfg.StorageHardDays()))
+	if diff := fileRecord.HardExpireAt.Sub(wantFirstCap); diff < -2*time.Minute || diff > 2*time.Minute {
+		t.Fatalf("count share hard cap = %v, want about %v", fileRecord.HardExpireAt, wantFirstCap)
+	}
 
 	// Bob cannot renew Alice's file.
 	createBob, _ := env.jsonReq(http.MethodPost, "/admin/users", map[string]any{
@@ -342,23 +351,47 @@ func TestAccountsArePermanentAndFileRenewalStaysBounded(t *testing.T) {
 	if wrongFileRenew.StatusCode != 400 {
 		t.Fatalf("file renew with wrong proof status = %d, want 400", wrongFileRenew.StatusCode)
 	}
-	// Alice renews her own file; expiry is clamped to max_save_seconds from creation.
-	fileRenew, fileRenewOut := env.jsonReq(http.MethodPost, fmt.Sprintf("/user/files/%d/renew", fileID), map[string]any{"days": 365, "password": "{{SECRET_alicepw1}}"}, aliceAuth)
+	// Renewal days cannot exceed the hard storage cap.
+	tooLongRenew, _ := env.jsonReq(http.MethodPost, fmt.Sprintf("/user/files/%d/renew", fileID), map[string]any{"days": 365, "password": "{{SECRET_alicepw1}}"}, aliceAuth)
+	if tooLongRenew.StatusCode != 400 {
+		t.Fatalf("file renew beyond hard cap status = %d, want 400", tooLongRenew.StatusCode)
+	}
+	// Alice renews her own file after moving near expiry; the hard ceiling is
+	// refreshed from the renewal moment and the expiry is capped to it.
+	renewNow := repo.Now()
+	nearExpiry := renewNow.Add(12 * time.Hour)
+	if _, err := env.app.Store.DB.Exec(`UPDATE filecodes SET expired_at = ?, hard_expire_at = ? WHERE id = ?`,
+		repo.FormatDB(nearExpiry), repo.FormatDB(nearExpiry), fileID); err != nil {
+		t.Fatal(err)
+	}
+	beforeRenew := nearExpiry
+	fileRenew, fileRenewOut := env.jsonReq(http.MethodPost, fmt.Sprintf("/user/files/%d/renew", fileID), map[string]any{"days": 60, "password": "{{SECRET_alicepw1}}"}, aliceAuth)
 	if fileRenew.StatusCode != 200 {
 		t.Fatalf("alice file renew: %d %v", fileRenew.StatusCode, fileRenewOut)
 	}
-	// The per-share cooldown blocks a second immediate renewal.
-	cooldownRenew, _ := env.jsonReq(http.MethodPost, fmt.Sprintf("/user/files/%d/renew", fileID), map[string]any{"days": 1, "password": "{{SECRET_alicepw1}}"}, aliceAuth)
-	if cooldownRenew.StatusCode != 409 {
-		t.Fatalf("repeat file renew status = %d, want 409", cooldownRenew.StatusCode)
-	}
 	renewedRecord, _ := env.app.Store.GetFileByID(fileID)
-	maxFileExpire := fileRecord.CreatedAt.Add(time.Duration(env.app.Cfg.MaxSaveSeconds()) * time.Second)
-	if renewedRecord == nil || renewedRecord.ExpiredAt == nil || renewedRecord.ExpiredAt.After(maxFileExpire.Add(time.Second)) {
-		t.Fatalf("file renewal exceeded holding cap: expire=%v cap=%v", renewedRecord.ExpiredAt, maxFileExpire)
+	if renewedRecord == nil || renewedRecord.ExpiredAt == nil || renewedRecord.HardExpireAt == nil {
+		t.Fatalf("renewed record missing expiry: %+v", renewedRecord)
+	}
+	wantHard := renewNow.AddDate(0, 0, 60)
+	if diff := renewedRecord.HardExpireAt.Sub(wantHard); diff < -2*time.Minute || diff > 2*time.Minute {
+		t.Fatalf("refreshed hard cap = %v, want about %v", renewedRecord.HardExpireAt, wantHard)
+	}
+	if diff := renewedRecord.ExpiredAt.Sub(wantHard); diff < -2*time.Minute || diff > 2*time.Minute {
+		t.Fatalf("renewed expiry = %v, want capped near %v (old %v)", renewedRecord.ExpiredAt, wantHard, beforeRenew)
 	}
 	if renewedRecord.ExpiredCount <= 0 {
 		t.Fatalf("file renewal reset or lost download counter: %d", renewedRecord.ExpiredCount)
+	}
+	// A second immediate renewal cannot pre-accumulate beyond the refreshed hard cap.
+	repeatRenew, repeatOut := env.jsonReq(http.MethodPost, fmt.Sprintf("/user/files/%d/renew", fileID), map[string]any{"days": 1, "password": "{{SECRET_alicepw1}}"}, aliceAuth)
+	if repeatRenew.StatusCode == 200 {
+		t.Fatalf("repeat file renew unexpectedly succeeded: %v", repeatOut)
+	}
+	repeatRecord, _ := env.app.Store.GetFileByID(fileID)
+	if repeatRecord == nil || repeatRecord.ExpiredAt == nil || repeatRecord.HardExpireAt == nil ||
+		repeatRecord.ExpiredAt.After(wantHard.Add(2*time.Minute)) || repeatRecord.HardExpireAt.After(wantHard.Add(2*time.Minute)) {
+		t.Fatalf("repeat renewal pre-accumulated beyond hard cap: %+v", repeatRecord)
 	}
 }
 

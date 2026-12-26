@@ -116,7 +116,7 @@ func TestSuccessfulMetadataPreviewsDoNotTriggerBlacklist(t *testing.T) {
 	}
 }
 
-func TestAdminFileRenewalStaysWithinCreationCap(t *testing.T) {
+func TestAdminFileRenewalRefreshesHardCap(t *testing.T) {
 	env := newEnv(t)
 	env.setup()
 	adminToken := env.loginAdmin()
@@ -133,9 +133,9 @@ func TestAdminFileRenewalStaysWithinCreationCap(t *testing.T) {
 		t.Fatal("share missing")
 	}
 	now := repo.Now()
-	created := now.Add(-6 * 24 * time.Hour) // cap = created + 7d = now + 1d
-	if _, err := env.app.Store.DB.Exec(`UPDATE filecodes SET created_at = ?, expired_at = ? WHERE id = ?`,
-		repo.FormatDB(created), repo.FormatDB(now.Add(12*time.Hour)), fc.ID); err != nil {
+	created := now.Add(-6 * 24 * time.Hour) // old 7-day creation cap would be now + 1d
+	if _, err := env.app.Store.DB.Exec(`UPDATE filecodes SET created_at = ?, expired_at = ?, hard_expire_at = ? WHERE id = ?`,
+		repo.FormatDB(created), repo.FormatDB(now.Add(12*time.Hour)), repo.FormatDB(now.Add(12*time.Hour)), fc.ID); err != nil {
 		t.Fatal(err)
 	}
 	extResp, extOut := env.jsonReq(http.MethodPost, "/admin/file/policy-action", map[string]any{
@@ -145,16 +145,27 @@ func TestAdminFileRenewalStaysWithinCreationCap(t *testing.T) {
 		t.Fatalf("extend action: %d %v", extResp.StatusCode, extOut)
 	}
 	updated, _ := env.app.Store.GetFileByID(fc.ID)
-	capTime := created.Add(time.Duration(env.app.Cfg.MaxSaveSeconds()) * time.Second)
-	if updated == nil || updated.ExpiredAt == nil || updated.ExpiredAt.After(capTime.Add(time.Second)) {
-		t.Fatalf("extended expiry = %v, exceeds creation cap %v", updated.ExpiredAt, capTime)
+	if updated == nil || updated.ExpiredAt == nil || updated.HardExpireAt == nil {
+		t.Fatalf("updated share missing expiry: %+v", updated)
 	}
-	// Direct admin edit cannot exceed the same cap either.
+	want := now.Add(12*time.Hour + 7*24*time.Hour)
+	if diff := updated.ExpiredAt.Sub(want); diff < -2*time.Minute || diff > 2*time.Minute {
+		t.Fatalf("extended expiry = %v, want about %v", updated.ExpiredAt, want)
+	}
+	wantHard := now.AddDate(0, 0, int(env.app.Cfg.StorageHardDays()))
+	if diff := updated.HardExpireAt.Sub(wantHard); diff < -2*time.Minute || diff > 2*time.Minute {
+		t.Fatalf("refreshed hard expiry = %v, want about %v", updated.HardExpireAt, wantHard)
+	}
+	oldCap := created.Add(time.Duration(env.app.Cfg.MaxSaveSeconds()) * time.Second)
+	if !updated.ExpiredAt.After(oldCap) {
+		t.Fatalf("extension did not move past old creation cap: expiry=%v oldCap=%v", updated.ExpiredAt, oldCap)
+	}
+	// Direct admin edit beyond the single-share time limit is rejected.
 	badEdit, _ := env.jsonReq(http.MethodPatch, "/admin/file/update", map[string]any{
-		"id": fc.ID, "expired_at": capTime.Add(48 * time.Hour).Format("2006-01-02T15:04:05+08:00"),
+		"id": fc.ID, "expired_at": now.Add(30 * 24 * time.Hour).Format("2006-01-02T15:04:05+08:00"),
 	}, adminAuth)
 	if badEdit.StatusCode != 400 {
-		t.Fatalf("admin edit beyond creation cap status = %d, want 400", badEdit.StatusCode)
+		t.Fatalf("admin edit beyond share time limit status = %d, want 400", badEdit.StatusCode)
 	}
 }
 
@@ -199,16 +210,21 @@ func TestAdminLifetimeDownloadAndSessionAge(t *testing.T) {
 	}
 }
 
-func TestFileRenewalWindowIsEnforced(t *testing.T) {
+func TestFileRenewalUsesHardLimitAndRefreshesCap(t *testing.T) {
+	now := repo.Now()
 	env := newEnv(t)
 	env.setup()
 	adminToken := env.loginAdmin()
 	adminAuth := map[string]string{"Authorization": "Bearer " + adminToken}
 	patchResp, patchOut := env.jsonReq(http.MethodPatch, "/admin/auth-settings", map[string]any{
-		"values": map[string]any{"renew_window_days": 1, "renew_cooldown_hours": 24},
+		"values": map[string]any{
+			"max_save_seconds":  86400,
+			"storage_hard_days": 2,
+			"file_renew_days":   2,
+		},
 	}, adminAuth)
 	if patchResp.StatusCode != 200 {
-		t.Fatalf("set renewal window: %d %v", patchResp.StatusCode, patchOut)
+		t.Fatalf("set hard storage limit: %d %v", patchResp.StatusCode, patchOut)
 	}
 	createAlice, _ := env.jsonReq(http.MethodPost, "/admin/users", map[string]any{
 		"username": "windowuser", "email": "windowuser@example.com",
@@ -223,26 +239,87 @@ func TestFileRenewalWindowIsEnforced(t *testing.T) {
 	loginToken := loginOut["detail"].(map[string]any)["token"].(string)
 	auth := map[string]string{"Authorization": "Bearer " + loginToken}
 	upResp, upOut := env.multipartShareFile(loginToken, "window.txt", []byte("window"), map[string]string{
-		"expire_style": "day", "expire_value": "3",
+		"expire_style": "day", "expire_value": "1",
 	})
 	if upResp.StatusCode != 200 {
 		t.Fatalf("upload: %d %v", upResp.StatusCode, upOut)
 	}
 	code := upOut["detail"].(map[string]any)["code"].(string)
 	fc, _ := env.app.Store.GetFileByCode(code)
-	if fc == nil {
-		t.Fatal("file missing")
+	if fc == nil || fc.HardExpireAt == nil {
+		t.Fatalf("file missing hard expiry: %+v", fc)
 	}
 	_, filesOut := env.jsonReq(http.MethodGet, "/user/files", nil, auth)
 	row := filesOut["detail"].(map[string]any)["data"].([]any)[0].(map[string]any)
-	if row["can_renew"] != false {
-		t.Fatalf("file outside renewal window still reports can_renew=true: %v", row)
+	if row["can_renew"] != true {
+		t.Fatalf("active file should be renewable immediately: %v", row)
 	}
-	renewResp, _ := env.jsonReq(http.MethodPost, fmt.Sprintf("/user/files/%d/renew", fc.ID), map[string]any{
+	tooLong, _ := env.jsonReq(http.MethodPost, fmt.Sprintf("/user/files/%d/renew", fc.ID), map[string]any{
+		"days": 3, "password": "{{SECRET_windowpw}}",
+	}, auth)
+	if tooLong.StatusCode != 400 {
+		t.Fatalf("renew beyond hard limit status = %d, want 400", tooLong.StatusCode)
+	}
+	firstRenew, firstOut := env.jsonReq(http.MethodPost, fmt.Sprintf("/user/files/%d/renew", fc.ID), map[string]any{
+		"days": 2, "password": "{{SECRET_windowpw}}",
+	}, auth)
+	if firstRenew.StatusCode != 200 {
+		t.Fatalf("renew within hard limit: %d %v", firstRenew.StatusCode, firstOut)
+	}
+	renewed, _ := env.app.Store.GetFileByID(fc.ID)
+	if renewed == nil || renewed.ExpiredAt == nil || renewed.HardExpireAt == nil || !renewed.HardExpireAt.Equal(*renewed.ExpiredAt) {
+		t.Fatalf("renewal did not refresh hard cap: %+v", renewed)
+	}
+	// Immediate repeated renewal cannot pre-accumulate lifetime past the
+	// refreshed storage hard ceiling.
+	secondRenew, secondOut := env.jsonReq(http.MethodPost, fmt.Sprintf("/user/files/%d/renew", fc.ID), map[string]any{
 		"days": 1, "password": "{{SECRET_windowpw}}",
 	}, auth)
-	if renewResp.StatusCode != 409 {
-		t.Fatalf("renew outside window status = %d, want 409", renewResp.StatusCode)
+	if secondRenew.StatusCode == 200 {
+		t.Fatalf("immediate repeat renewal unexpectedly succeeded: %v", secondOut)
+	}
+	again, _ := env.app.Store.GetFileByID(fc.ID)
+	if again == nil || again.ExpiredAt == nil || again.HardExpireAt == nil {
+		t.Fatalf("record missing expiry after rejected renewal: %+v", again)
+	}
+	if again.ExpiredAt.After(now.AddDate(0, 0, 2).Add(2 * time.Minute)) {
+		t.Fatalf("renewal pre-accumulated beyond refreshed hard cap: expiry=%v hard=%v", again.ExpiredAt, again.HardExpireAt)
+	}
+	if !again.ExpiredAt.Equal(*renewed.ExpiredAt) || !again.HardExpireAt.Equal(*renewed.HardExpireAt) {
+		t.Fatalf("rejected repeat renewal changed expiry: before=%v/%v after=%v/%v", renewed.ExpiredAt, renewed.HardExpireAt, again.ExpiredAt, again.HardExpireAt)
+	}
+
+	// Admin policy extensions share the same renewal-day and hard-ceiling checks.
+	adminText, adminTextOut := env.formReq(http.MethodPost, "/share/text/", url.Values{
+		"text": {"admin renewal cap"}, "expire_style": {"day"}, "expire_value": {"1"},
+	}, adminAuth)
+	if adminText.StatusCode != 200 {
+		t.Fatalf("create admin text share: %d %v", adminText.StatusCode, adminTextOut)
+	}
+	adminCode := adminTextOut["detail"].(map[string]any)["code"].(string)
+	adminFile, _ := env.app.Store.GetFileByCode(adminCode)
+	if adminFile == nil {
+		t.Fatal("admin share missing")
+	}
+	extendTooLong, _ := env.jsonReq(http.MethodPost, "/admin/file/policy-action", map[string]any{
+		"id": adminFile.ID, "action": "extend_7d",
+	}, adminAuth)
+	if extendTooLong.StatusCode != 400 {
+		t.Fatalf("admin extend_7d beyond 2-day hard limit status = %d, want 400", extendTooLong.StatusCode)
+	}
+	extendWithin, extendOut := env.jsonReq(http.MethodPost, "/admin/file/policy-action", map[string]any{
+		"id": adminFile.ID, "action": "extend_24h",
+	}, adminAuth)
+	if extendWithin.StatusCode != 200 {
+		t.Fatalf("admin extend_24h within hard limit: %d %v", extendWithin.StatusCode, extendOut)
+	}
+	adminUpdated, _ := env.app.Store.GetFileByID(adminFile.ID)
+	if adminUpdated == nil || adminUpdated.ExpiredAt == nil || adminUpdated.HardExpireAt == nil {
+		t.Fatalf("admin extended file missing expiry: %+v", adminUpdated)
+	}
+	if adminUpdated.ExpiredAt.After(now.AddDate(0, 0, 2).Add(2*time.Minute)) ||
+		adminUpdated.HardExpireAt.After(now.AddDate(0, 0, 2).Add(2*time.Minute)) {
+		t.Fatalf("admin extension exceeded refreshed hard cap: expiry=%v hard=%v", adminUpdated.ExpiredAt, adminUpdated.HardExpireAt)
 	}
 }
 

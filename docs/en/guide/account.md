@@ -23,23 +23,22 @@ Both switches live under **Admin → Login verification → Login policy → Acc
 
 ## User center
 
-Users can view daily and lifetime upload/download traffic and counts, held files, recent records, and manage their own shares (copy code/link, renew within the holding ceiling, delete). User accounts are permanent and never expire or require renewal. File renewal requires current-password verification and observes the renewal window, per-share cooldown, and holding ceiling. Files are visible only to their owner and the admin; admins also get a personal space under uid 0.
+Users can view daily and lifetime upload/download traffic and counts, held files, recent records, and manage their own shares (copy code/link, renew within the holding ceiling, delete). User accounts are permanent and never expire or require renewal. File renewal requires current-password verification; renewal days only need to stay within the storage hard lifetime ceiling (`storage_hard_days`). A successful renewal refreshes the hard ceiling from the renewal moment (`now + storage_hard_days`) and caps the new expiry to it without resetting the used download count. There is no separate renewal window or cooldown. Files are visible only to their owner and the admin; admins also get a personal space under uid 0.
 
 ## Admin console
 
 The admin console includes:
 
-- **Operations**: overview (users, files, today's uploads/downloads, 7-day trend, top regions, storage overview and access-protection status), user management, and file management.
-- **Site configuration**: site appearance (name, icon, description, public URL and public page appearance), announcements (announcement, SEO keywords and robots.txt), storage (upload/retrieval policy, file renewal policy, storage backends and MCP access), and site customization (custom CSS / JS, ICP filing, public security filing, personal homepage and personal blog footer links).
-- **Login verification**: login policy (access, registration, login methods, quotas, sessions and rate limits), email service (SMTP and test email), OAuth2 / OIDC providers, and human verification (Cap / GeeTest v4).
-- **Security**: access control (auto-ban policy and IP / CIDR blacklist) and geo resolution (embedded ip2region IPv4 / IPv6 status and region logging toggle).
-- **System**: system overview (version, runtime, SQLite, storage, geo, CAPTCHA, Redis status/config, log cleanup state and background tasks) and log audit (retention policy, filters and audit records).
+- **Operations overview**: dashboard (users, files, today's uploads/downloads, 7-day trend, top regions, storage overview and access-protection status), system configuration (version, runtime, SQLite, storage, geo, CAPTCHA, Redis status/config, log cleanup state and background tasks), user management, and file management.
+- **Log audit**: system log (all audit events with filters), access log (read-only upload-storage and download-retrieval records with IP and file state; an active file offers a quick download button while expired or deleted files show a grey disabled button), and retention policy (log retention days and automatic cleanup).
+- **Site configuration**: site appearance (site info, public page appearance, announcements with SEO/robots.txt, footer links, custom CSS/JS on one page), storage policy (upload/retrieval limits, storage hard lifetime ceiling, self-service renewal, storage backends and MCP access), and geo resolution (embedded ip2region IPv4/IPv6 status and region logging toggle).
+- **Login verification**: verification policy (access, registration, login methods, quotas, sessions and rate limits), email service (SMTP and test email), OAuth2 / OIDC providers, human verification (Cap / GeeTest v4), access control (auto-ban policy), and IP blacklist (manual IP/CIDR rules and auto-banned entries).
 
 The admin sidebar does not include a profile page; switch to the **User** workspace and open **Personal → Profile** to edit the admin avatar, account details, password, third-party bindings, or admin account name.
 
-## Site customization and footer
+## Site appearance and footer
 
-Under **Admin → Site configuration → Site customization** you can configure:
+Under **Admin → Site configuration → Site appearance** you can configure:
 
 - **Custom CSS / Custom JS**: up to 256 KB each; applied to both the console and public pages.
   - Custom CSS is served from a versioned URL `/site/custom.css?v=<hash>` and linked in `<head>` after theme styles. It is a render-blocking stylesheet, so it applies before first paint and avoids showing default styles first and switching later. Custom JS is loaded with `defer` after page scripts.
@@ -49,7 +48,7 @@ Under **Admin → Site configuration → Site customization** you can configure:
   - The ICP filing number links to the MIIT filing site (`https://beian.miit.gov.cn/`); the public security filing number extracts its numeric code and links to the MPS query page (`https://beian.mps.gov.cn/#/query/webSearch?code=<digits>`).
   - Personal homepage and blog accept full `http(s)` URLs only and render as **个人主页** / **个人博客** links.
   - The footer is rendered server-side into public HTML (home, send/upload, retrieve, etc.) with no extra client request.
-- **Safe recovery mode**: if custom CSS / JS makes the console invisible or broken, open `/console/?safe=1` (or `?safe=true`) to skip custom CSS / JS; sign in with the existing admin account, clear the settings under **Site customization**, then return to `/console/`.
+- **Safe recovery mode**: if custom CSS / JS makes the console invisible or broken, open `/console/?safe=1` (or `?safe=true`) to skip custom CSS / JS; sign in with the existing admin account, clear the settings under **Site appearance**, then return to `/console/`.
 - **Fonts**: the console and public pages use only system font stacks by default; no webfonts are bundled or loaded from external networks. Define fonts with `@font-face` in custom CSS and override the font variables (console `--font-body` / `--font-display`, public pages `--p-font-body` / `--p-font-display`). Note that `<head>` preloads the custom stylesheet, while the remote font file still loads according to `@font-face` `font-display`; use `font-display: block` and preload the font file if you do not want fallback text to appear first.
 
 ## Registration requirements
@@ -131,13 +130,13 @@ Console responses carry a strict CSP (same-origin scripts only), `X-Frame-Option
 
 ## Audit and IP region
 
-Uploads, downloads, logins, registrations, file renewals and admin actions are written to `access_logs`, retained for 90 days by default (`log_retention_days`, configurable under **System → Log audit**, with automatic batched cleanup). Each record includes user, file, size, IP, User-Agent and region.
+Uploads, downloads, logins, registrations, file renewals and admin actions are written to `access_logs`, retained for 90 days by default (`log_retention_days`, configurable under **Log audit → Retention policy**, with automatic batched cleanup). Each record includes user, file, size, IP, User-Agent and region. **Log audit → Access log** lists only storage uploads and retrieval downloads and offers a quick download for active files; expired or deleted files show a grey disabled button.
 
 IP regions use the embedded ip2region xdb databases (IPv4 + IPv6):
 
 - Every image or release build downloads the latest `ip2region_v4.xdb` and `ip2region_v6.xdb` and embeds them, so no runtime download is required.
 - Private and reserved addresses are displayed as **Local network** / **Reserved address** instead of raw Reserved fields.
-- IPv4/IPv6 readiness is shown under **Security → Geo resolution**; `ip2region_xdb_path` can still override the IPv4 file.
+- IPv4/IPv6 readiness is shown under **Site configuration → Geo resolution**; `ip2region_xdb_path` can still override the IPv4 file.
 - Turning off **Record IP region** keeps only the IP in logs.
 
 ## Human verification

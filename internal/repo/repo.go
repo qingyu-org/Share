@@ -189,6 +189,7 @@ type FileCode struct {
 	Size         int64
 	Text         *string
 	ExpiredAt    *time.Time
+	HardExpireAt *time.Time
 	ExpiredCount int
 	UsedCount    int
 	CreatedAt    time.Time
@@ -198,15 +199,15 @@ type FileCode struct {
 	UploadID     *string
 }
 
-const fileColumns = `id, code, prefix, suffix, uuid_file_name, file_path, owner_id, size, text, expired_at, expired_count, used_count, created_at, file_hash, ref_cnt, is_chunked, upload_id`
+const fileColumns = `id, code, prefix, suffix, uuid_file_name, file_path, owner_id, size, text, expired_at, hard_expire_at, expired_count, used_count, created_at, file_hash, ref_cnt, is_chunked, upload_id`
 
 func scanFile(sc interface{ Scan(...any) error }) (*FileCode, error) {
 	var f FileCode
-	var uuid, path, text, expired, hash, uploadID sql.NullString
+	var uuid, path, text, expired, hardExpire, hash, uploadID sql.NullString
 	var owner sql.NullInt64
 	var refCnt, chunked int
 	var created sql.NullString
-	err := sc.Scan(&f.ID, &f.Code, &f.Prefix, &f.Suffix, &uuid, &path, &owner, &f.Size, &text, &expired, &f.ExpiredCount, &f.UsedCount, &created, &hash, &refCnt, &chunked, &uploadID)
+	err := sc.Scan(&f.ID, &f.Code, &f.Prefix, &f.Suffix, &uuid, &path, &owner, &f.Size, &text, &expired, &hardExpire, &f.ExpiredCount, &f.UsedCount, &created, &hash, &refCnt, &chunked, &uploadID)
 	if err != nil {
 		return nil, err
 	}
@@ -215,6 +216,7 @@ func scanFile(sc interface{ Scan(...any) error }) (*FileCode, error) {
 	f.OwnerID = NullIntPtr(owner)
 	f.Text = NullStringPtr(text)
 	f.ExpiredAt = NullTimePtr(expired)
+	f.HardExpireAt = NullTimePtr(hardExpire)
 	f.FileHash = NullStringPtr(hash)
 	f.RefCnt = refCnt
 	f.IsChunked = chunked != 0
@@ -266,10 +268,10 @@ func (s *Store) CreateFileCode(f *FileCode) error {
 		f.RefCnt = 1
 	}
 	res, err := s.DB.Exec(`INSERT INTO filecodes
-		(code, prefix, suffix, uuid_file_name, file_path, owner_id, size, text, expired_at, expired_count, used_count, created_at, file_hash, ref_cnt, is_chunked, upload_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(code, prefix, suffix, uuid_file_name, file_path, owner_id, size, text, expired_at, hard_expire_at, expired_count, used_count, created_at, file_hash, ref_cnt, is_chunked, upload_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		f.Code, f.Prefix, f.Suffix, PtrString(f.UUIDFileName), PtrString(f.FilePath), PtrInt(f.OwnerID),
-		f.Size, PtrString(f.Text), FormatDBPtr(f.ExpiredAt), f.ExpiredCount, f.UsedCount, FormatDB(f.CreatedAt),
+		f.Size, PtrString(f.Text), FormatDBPtr(f.ExpiredAt), FormatDBPtr(f.HardExpireAt), f.ExpiredCount, f.UsedCount, FormatDB(f.CreatedAt),
 		PtrString(f.FileHash), f.RefCnt, boolInt(f.IsChunked), PtrString(f.UploadID))
 	if err != nil {
 		return err
@@ -287,7 +289,7 @@ func boolInt(v bool) int {
 
 var fileUpdatableColumns = map[string]bool{
 	"code": true, "prefix": true, "suffix": true, "uuid_file_name": true, "file_path": true,
-	"owner_id": true, "size": true, "text": true, "expired_at": true, "expired_count": true,
+	"owner_id": true, "size": true, "text": true, "expired_at": true, "hard_expire_at": true, "expired_count": true,
 	"used_count": true, "file_hash": true, "ref_cnt": true, "is_chunked": true, "upload_id": true,
 }
 
@@ -344,7 +346,8 @@ func findReusableFileTx(tx *sql.Tx, fileHash string, size, excludeID int64, now 
 			AND text IS NULL AND file_path IS NOT NULL AND file_path != '' AND file_path != 'local-ref'
 			AND uuid_file_name IS NOT NULL AND uuid_file_name != ''
 			AND expired_count > 0 AND expired_at IS NOT NULL AND expired_at > ?
-		ORDER BY id ASC LIMIT 1`, fileHash, size, excludeID, FormatDB(now))
+			AND (hard_expire_at IS NULL OR hard_expire_at > ?)
+		ORDER BY id ASC LIMIT 1`, fileHash, size, excludeID, FormatDB(now), FormatDB(now))
 	f, err := scanFile(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -527,7 +530,8 @@ func (s *Store) ConsumeFileUsage(id int64, now time.Time) (*FileCode, bool, erro
 	res, err := s.DB.Exec(`UPDATE filecodes SET
 		expired_count = expired_count - 1,
 		used_count = used_count + 1
-		WHERE id = ? AND expired_count > 0 AND expired_at IS NOT NULL AND expired_at > ?`, id, nowStr)
+		WHERE id = ? AND expired_count > 0 AND expired_at IS NOT NULL AND expired_at > ?
+		  AND (hard_expire_at IS NULL OR hard_expire_at > ?)`, id, nowStr, nowStr)
 	if err != nil {
 		return nil, false, err
 	}
@@ -573,11 +577,11 @@ func (s *Store) ListUserFiles(ownerID int64, page, size int, keyword, status str
 	}
 	switch status {
 	case "expired":
-		where = append(where, "(expired_count <= 0 OR expired_at IS NULL OR expired_at <= ?)")
-		args = append(args, FormatDB(now))
+		where = append(where, "(expired_count <= 0 OR expired_at IS NULL OR expired_at <= ? OR (hard_expire_at IS NOT NULL AND hard_expire_at <= ?))")
+		args = append(args, FormatDB(now), FormatDB(now))
 	case "active":
-		where = append(where, "expired_count > 0 AND expired_at IS NOT NULL AND expired_at > ?")
-		args = append(args, FormatDB(now))
+		where = append(where, "expired_count > 0 AND expired_at IS NOT NULL AND expired_at > ? AND (hard_expire_at IS NULL OR hard_expire_at > ?)")
+		args = append(args, FormatDB(now), FormatDB(now))
 	}
 	cond := strings.Join(where, " AND ")
 	var total int
@@ -632,8 +636,10 @@ func (s *Store) ExpiredFiles(now time.Time) ([]*FileCode, error) {
 	// auto-deleted by the expiry task.
 	rows, err := s.DB.Query(`SELECT `+fileColumns+` FROM filecodes
 		WHERE (file_path IS NULL OR file_path != 'local-ref')
-		  AND (ref_cnt <= 0 OR (expired_at IS NOT NULL AND expired_at <= ?) OR (expired_count <= 0 AND (expired_at IS NULL OR expired_at <= ?)))`,
-		FormatDB(now), FormatDB(now))
+		  AND (ref_cnt <= 0 OR (expired_at IS NOT NULL AND expired_at <= ?)
+		    OR (hard_expire_at IS NOT NULL AND hard_expire_at <= ?)
+		    OR (expired_count <= 0 AND (expired_at IS NULL OR expired_at <= ?)))`,
+		FormatDB(now), FormatDB(now), FormatDB(now))
 	if err != nil {
 		return nil, err
 	}
@@ -982,10 +988,10 @@ func (s *Store) CreateFileCodeTx(tx *sql.Tx, f *FileCode) error {
 		f.RefCnt = 1
 	}
 	res, err := tx.Exec(`INSERT INTO filecodes
-		(code, prefix, suffix, uuid_file_name, file_path, owner_id, size, text, expired_at, expired_count, used_count, created_at, file_hash, ref_cnt, is_chunked, upload_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(code, prefix, suffix, uuid_file_name, file_path, owner_id, size, text, expired_at, hard_expire_at, expired_count, used_count, created_at, file_hash, ref_cnt, is_chunked, upload_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		f.Code, f.Prefix, f.Suffix, PtrString(f.UUIDFileName), PtrString(f.FilePath), PtrInt(f.OwnerID),
-		f.Size, PtrString(f.Text), FormatDBPtr(f.ExpiredAt), f.ExpiredCount, f.UsedCount, FormatDB(f.CreatedAt),
+		f.Size, PtrString(f.Text), FormatDBPtr(f.ExpiredAt), FormatDBPtr(f.HardExpireAt), f.ExpiredCount, f.UsedCount, FormatDB(f.CreatedAt),
 		PtrString(f.FileHash), f.RefCnt, boolInt(f.IsChunked), PtrString(f.UploadID))
 	if err != nil {
 		return err

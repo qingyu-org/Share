@@ -197,7 +197,7 @@ Administrators can modify most configurations through the admin panel:
 |----------|------------------|
 | Basic Settings | `name`, `description`, `keywords`, `notify_title`, `notify_content` |
 | Upload Settings | `upload_size`, `upload_minute`, `upload_count`, `open_upload`, `enable_chunk` |
-| Expiration Settings | `expire_style`, `max_save_seconds` |
+| Expiration Settings | `expire_style`, `max_save_seconds`, `storage_hard_days`, `file_renew_days` |
 | Theme Settings | `themes_select`, `opacity`, `background` |
 | Security Settings | `admin_token`, `show_admin_addr`, `error_minute`, `error_count` |
 | Storage Settings | `file_storage`, `storage_path` and storage backend-specific configurations |

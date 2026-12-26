@@ -191,6 +191,7 @@ func (a *App) BuildAdminFileItem(fc *repo.FileCode, now time.Time) map[string]an
 		"suffix":              fc.Suffix,
 		"size":                fc.Size,
 		"expired_at":          repo.FormatISO(fc.ExpiredAt),
+		"hard_expire_at":      repo.FormatISO(fc.HardExpireAt),
 		"expired_count":       fc.ExpiredCount,
 		"used_count":          fc.UsedCount,
 		"created_at":          repo.FormatISOValue(fc.CreatedAt),
@@ -637,9 +638,9 @@ func (a *App) validateAdminFilePolicyFields(fields map[string]any, fc *repo.File
 			return err
 		}
 		if fc != nil {
-			capTime := a.shareMaxExpireFromCreation(fc, now)
+			capTime := a.shareHardCap(fc, now)
 			if t.After(capTime) {
-				return apperr.BadRequest("到期时间不能超过该分享创建后的最长持有期限")
+				return apperr.BadRequest("到期时间不能超过该分享的存储时间硬上限")
 			}
 		}
 	}
@@ -749,20 +750,29 @@ func (a *App) UpdateAdminFile(id int64, code, prefix, suffix *string, expiredAt 
 
 func (a *App) buildPolicyUpdate(fc *repo.FileCode, action string, now time.Time, downloadLimit *int) (map[string]any, error) {
 	action = strings.ToLower(strings.TrimSpace(action))
+	hardDays := int(a.Cfg.StorageHardDays())
 	extend := func(d time.Duration) (map[string]any, error) {
+		if d > time.Duration(hardDays)*24*time.Hour {
+			return nil, apperr.BadRequest("续期天数不能超过存储时间硬上限（" + itoaInt(int64(hardDays)) + " 天）")
+		}
+		if fc.HardExpireAt != nil && !fc.HardExpireAt.After(now) {
+			return nil, apperr.Conflict("该分享已超过存储时间硬上限，无法续期")
+		}
 		start := now
 		if fc.ExpiredAt != nil && fc.ExpiredAt.After(now) {
 			start = *fc.ExpiredAt
 		}
+		// Admin renewal uses the same rule as self-service renewal: refresh
+		// the hard ceiling from now and cap the new expiry to it.
+		hardExpire := now.AddDate(0, 0, hardDays)
 		target := start.Add(d)
-		capTime := a.shareMaxExpireFromCreation(fc, now)
-		if target.After(capTime) {
-			target = capTime
+		if target.After(hardExpire) {
+			target = hardExpire
 		}
-		if !target.After(now) {
-			return nil, apperr.Conflict("已达到最长保存时间上限")
+		if target.Sub(start) < time.Minute {
+			return nil, apperr.Conflict("已达到存储时间硬上限，无法继续延长有效期")
 		}
-		return map[string]any{"expired_at": target}, nil
+		return map[string]any{"expired_at": target, "hard_expire_at": hardExpire}, nil
 	}
 	switch action {
 	case "extend_24h":
@@ -781,17 +791,19 @@ func (a *App) buildPolicyUpdate(fc *repo.FileCode, action string, now time.Time,
 		}
 		update := map[string]any{"expired_count": next}
 		if shareExpired(fc, now) {
-			capTime := a.shareMaxExpireFromCreation(fc, now)
-			if !capTime.After(now) {
-				return nil, apperr.Conflict("该分享已超过最长持有期限，无法重置取件次数")
+			if fc.HardExpireAt != nil && !fc.HardExpireAt.After(now) {
+				return nil, apperr.Conflict("该分享已超过存储时间硬上限，无法重置取件次数")
 			}
 			ttl := 24 * time.Hour
 			if max := time.Duration(a.Cfg.MaxSaveSeconds()) * time.Second; ttl > max {
 				ttl = max
 			}
 			target := now.Add(ttl)
-			if target.After(capTime) {
-				target = capTime
+			if fc.HardExpireAt != nil && target.After(*fc.HardExpireAt) {
+				target = *fc.HardExpireAt
+			}
+			if !target.After(now) {
+				return nil, apperr.Conflict("该分享已超过存储时间硬上限，无法重置取件次数")
 			}
 			update["expired_at"] = target
 		}
@@ -1406,6 +1418,24 @@ func (a *App) ListAdminActivities(limit int, action, targetType, keyword string)
 }
 
 // Admin download/preview/local ------------------------------------------------
+
+// AdminAccessDownload is the click-time revalidated quick-download entry for
+// access logs: it refuses files that are no longer active even if the page
+// showing the button was rendered earlier.
+func (a *App) AdminAccessDownload(id int64) (*storage.Download, *string, error) {
+	fc, err := a.Store.GetFileByID(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if fc == nil {
+		return nil, nil, apperr.NotFound("文件不存在或已被清理")
+	}
+	now := repo.Now()
+	if isRetiredLocalRef(fc) || isUploadPlaceholder(fc, now) || a.fileIsExpired(fc, now) {
+		return nil, nil, apperr.Conflict("文件已过期、取件次数已用尽或已超过存储时间硬上限，无法下载")
+	}
+	return a.AdminDownload(id)
+}
 
 func (a *App) AdminDownload(id int64) (*storage.Download, *string, error) {
 	fc, err := a.Store.GetFileByID(id)

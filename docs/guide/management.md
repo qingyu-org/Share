@@ -200,7 +200,7 @@
 |------|------------|
 | 基础设置 | `name`, `description`, `keywords`, `notify_title`, `notify_content` |
 | 上传设置 | `upload_size`, `upload_minute`, `upload_count`, `open_upload`, `enable_chunk` |
-| 过期设置 | `expire_style`, `max_save_seconds` |
+| 过期设置 | `expire_style`, `max_save_seconds`, `storage_hard_days`, `file_renew_days` |
 | 主题设置 | `themes_select`, `opacity`, `background` |
 | 安全设置 | `admin_token`, `show_admin_addr`, `error_minute`, `error_count` |
 | 存储设置 | `file_storage`, `storage_path` 及各存储后端的配置 |

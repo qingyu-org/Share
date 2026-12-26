@@ -23,6 +23,8 @@ Both switches live under **Admin → Login verification → Login policy → Acc
 
 ## User center
 
+The console lands on **User workspace → Overview** by default; administrators switch to the admin console through **Admin** at the top of the sidebar. Opening the admin console checks the latest GitHub Release of `qingyu-org/Share` and shows a dismissible, subtle notice when a newer version exists; a manual check is also available under **Operations overview → System configuration → Version update**. Update detection only notifies and never auto-upgrades; results are cached for 6 hours and failures degrade silently without affecting the admin console.
+
 Users can view daily and lifetime upload/download traffic and counts, held files, recent records, and manage their own shares (copy code/link, renew within the holding ceiling, delete). User accounts are permanent and never expire or require renewal. File renewal requires current-password verification; renewal days only need to stay within the storage hard lifetime ceiling (`storage_hard_days`). A successful renewal refreshes the hard ceiling from the renewal moment (`now + storage_hard_days`) and caps the new expiry to it without resetting the used download count. There is no separate renewal window or cooldown. Files are visible only to their owner and the admin; admins also get a personal space under uid 0.
 
 ## Admin console

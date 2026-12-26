@@ -61,6 +61,11 @@ type App struct {
 	lastLogCleanupAt  time.Time
 	lastLogCleanupDel int64
 
+	updateMu       sync.Mutex
+	updateCache    map[string]any
+	updateCacheAt  time.Time
+	updateInflight *updateFlight
+
 	storageMu      sync.Mutex
 	storageCache   storage.Storage
 	storageGen     uint64

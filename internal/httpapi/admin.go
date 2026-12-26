@@ -75,6 +75,7 @@ func (s *Server) registerAdmin(r chi.Router) {
 	r.Get("/admin/ip2region/status", s.wrap(s.handleAdminIP2RegionStatus))
 	r.Post("/admin/ip2region/update", s.wrap(s.handleAdminIP2RegionUpdate))
 	r.Get("/admin/system/status", s.wrap(s.handleAdminSystemStatus))
+	r.Get("/admin/update-check", s.wrap(s.handleAdminUpdateCheck))
 }
 
 func (s *Server) handleAdminLogin(w http.ResponseWriter, r *http.Request) error {
@@ -1063,6 +1064,15 @@ func (s *Server) handleAdminSystemStatus(w http.ResponseWriter, r *http.Request)
 		return err
 	}
 	return ok(w, s.App.SystemStatus())
+}
+
+func (s *Server) handleAdminUpdateCheck(w http.ResponseWriter, r *http.Request) error {
+	if _, err := s.adminActor(r); err != nil {
+		return err
+	}
+	refresh := strings.TrimSpace(r.URL.Query().Get("refresh"))
+	force := refresh == "1" || strings.EqualFold(refresh, "true") || strings.EqualFold(refresh, "yes")
+	return ok(w, s.App.UpdateCheck(r.Context(), force))
 }
 
 func (s *Server) handleAdminIPBlacklistList(w http.ResponseWriter, r *http.Request) error {

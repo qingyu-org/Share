@@ -70,6 +70,12 @@ const state = {
   loginNoticeInfo: false,
   lastScrollKey: '',
   authChecked: false,
+  updateInfo: null,
+  updateFetchedAt: 0,
+  updatePromise: null,
+  updateChecking: false,
+  updateDismissedVersion: '',
+  systemVersion: '',
 };
 
 const ICONS = {
@@ -507,8 +513,9 @@ function navigate(path, options = {}) {
   location.hash = target;
 }
 
-function defaultRouteFor(me) {
-  return me && me.is_admin ? 'admin/overview' : 'user/overview';
+function defaultRouteFor() {
+  // 控制台默认进入个人用户空间；管理员需要时通过顶部「管理」切换进入后台。
+  return 'user/overview';
 }
 
 function navViews(mode) {
@@ -1046,6 +1053,7 @@ function shell(mode, view, content) {
             <button class="btn btn-sm" type="button" data-action="logout" aria-label="退出登录">${icon('logout')}<span class="action-label">退出</span></button>
           </div>
         </header>
+        ${mode === 'admin' ? '<div class="update-banner-slot" id="admin-update-banner" hidden></div>' : ''}
         <main class="content" id="view-root">${content}</main>
       </div>
     </div>`;
@@ -1269,6 +1277,11 @@ async function renderRoute() {
     if (seq !== renderSeq) return;
     app.innerHTML = shell(mode, view, content);
     if (state.uploadTask) syncChunkPanel();
+    if (mode === 'admin') {
+      renderUpdateBanner();
+      renderUpdateCard();
+      void loadUpdateNotice(false);
+    }
     if (shouldScroll) {
       state.lastScrollKey = routeKey;
       if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
@@ -3198,6 +3211,121 @@ function adminOAuthHtml(data) {
     </div>`;
 }
 
+const UPDATE_DISMISS_KEY = 'qingyu_update_dismissed_version';
+
+function dismissedUpdateVersion() {
+  if (state.updateDismissedVersion) return state.updateDismissedVersion;
+  try { return localStorage.getItem(UPDATE_DISMISS_KEY) || ''; } catch (error) { return ''; }
+}
+
+function dismissUpdateNotice() {
+  const version = state.updateInfo && state.updateInfo.latest_version;
+  if (version) {
+    state.updateDismissedVersion = String(version);
+    try { localStorage.setItem(UPDATE_DISMISS_KEY, String(version)); } catch (error) { /* memory fallback still dismisses */ }
+  }
+  renderUpdateBanner();
+}
+
+function renderUpdateBanner() {
+  const slot = document.getElementById('admin-update-banner');
+  if (!slot) return;
+  const info = state.updateInfo;
+  if (!info || !info.update_available || !info.latest_version ||
+      document.getElementById('system-update-slot') ||
+      dismissedUpdateVersion() === String(info.latest_version)) {
+    slot.hidden = true;
+    slot.innerHTML = '';
+    return;
+  }
+  const current = String(info.current_version || '').replace(/^v/, '');
+  slot.hidden = false;
+  slot.innerHTML = `<div class="update-banner" role="status">
+    <span class="update-banner-icon">${icon('arrowUp', 17)}</span>
+    <div class="update-banner-copy">
+      <strong>有新版本可用 <span class="update-version-pill">v${e(info.latest_version)}</span></strong>
+      <span>当前版本 v${e(current || '—')}${info.published_at ? ` · 发布于 ${e(fmtDateTime(info.published_at))}` : ''}${info.release_name ? ` · ${e(info.release_name)}` : ''}</span>
+    </div>
+    <div class="update-banner-actions">
+      <a class="btn btn-sm" href="${e(info.release_url || '#')}" target="_blank" rel="noopener">${icon('external')}查看更新</a>
+      <button class="icon-btn update-dismiss" type="button" data-action="dismiss-update" aria-label="关闭更新提示" title="暂时关闭">${icon('x')}</button>
+    </div>
+  </div>`;
+}
+
+function updateCardHtml(info) {
+  const current = String((info && info.current_version) || state.systemVersion || '').replace(/^v/, '');
+  const checking = !!state.updateChecking;
+  let tag = badge('尚未检查', '');
+  if (checking) tag = badge('检查中', 'warning');
+  else if (info) tag = info.error ? badge('检查失败', 'warning') : (info.update_available ? badge('发现新版本', 'accent') : badge('已是最新', 'success'));
+  let body = '';
+  if (!info) {
+    body = `<div class="inline-note update-card-note">${icon('refresh', 14)} ${checking ? '正在检查 GitHub 最新版本…' : '尚未检查更新，点击右上角「检查更新」获取 GitHub Release 信息。'}</div>`;
+  } else {
+    const latest = info.latest_version ? `v${e(info.latest_version)}` : '—';
+    const checked = info.checked_at ? fmtDateTime(info.checked_at) : '—';
+    body = `<div class="update-card-grid">
+        <div class="update-card-item"><span>当前版本</span><strong class="mono">v${e(current || '—')}</strong></div>
+        <div class="update-card-item"><span>最新版本</span><strong class="mono">${latest}</strong></div>
+      </div>
+      <div class="tag-row" style="margin-top:12px">
+        <span class="tag">检查时间：${e(checked)}</span>
+        <span class="tag">来源：${info.from_cache ? '缓存结果' : '实时检查'}</span>
+        ${info.published_at ? `<span class="tag">发布时间：${e(fmtDateTime(info.published_at))}</span>` : ''}
+      </div>`;
+    if (info.error) {
+      body += `<div class="inline-note update-card-note" style="margin-top:12px">${icon('shield', 14)} ${e(info.error)}</div>`;
+    } else if (info.update_available) {
+      body += `<div class="inline-note update-card-note update-card-available" style="margin-top:12px">${icon('arrowUp', 14)} 发现新版本 <strong>v${e(info.latest_version)}</strong>${info.release_name ? `（${e(info.release_name)}）` : ''}，当前版本 v${e(current || '—')}。<a href="${e(info.release_url || '#')}" target="_blank" rel="noopener">查看 GitHub Release</a></div>`;
+    } else {
+      body += `<div class="inline-note update-card-note" style="margin-top:12px">${icon('check', 14)} 当前版本已是最新。</div>`;
+    }
+  }
+  return `<section class="card settings-section update-card">
+    <div class="card-head"><div><h2>版本更新</h2><p>检测 GitHub 仓库 qingyu-org/Share 的最新发布版本，仅在后台提示，不自动升级</p></div>
+      <div class="card-head-actions">${tag}<button class="btn btn-sm" type="button" data-action="check-update" ${checking ? 'disabled' : ''}>${icon('refresh')}${checking ? '检查中…' : '检查更新'}</button></div></div>
+    <div class="card-body">${body}</div>
+  </section>`;
+}
+
+function renderUpdateCard() {
+  const slot = document.getElementById('system-update-slot');
+  if (!slot) return;
+  slot.innerHTML = updateCardHtml(state.updateInfo);
+}
+
+async function loadUpdateNotice(force = false) {
+  if (!state.me || !state.me.is_admin) return null;
+  const now = Date.now();
+  if (!force && state.updateInfo && now - state.updateFetchedAt < 5 * 60 * 1000) {
+    renderUpdateBanner();
+    renderUpdateCard();
+    return state.updateInfo;
+  }
+  if (state.updatePromise && !force) return state.updatePromise;
+  const promise = (async () => {
+    state.updateChecking = true;
+    renderUpdateCard();
+    try {
+      const info = await api(`/admin/update-check${force ? '?refresh=1' : ''}`, { skipAuthRedirect: true });
+      state.updateInfo = info;
+      state.updateFetchedAt = Date.now();
+      return info;
+    } catch (error) {
+      if (force) throw error;
+      return null;
+    } finally {
+      state.updateChecking = false;
+      state.updatePromise = null;
+      renderUpdateBanner();
+      renderUpdateCard();
+    }
+  })();
+  state.updatePromise = promise;
+  return promise;
+}
+
 function fmtUptime(seconds) {
   let value = Math.max(0, Math.floor(Number(seconds || 0)));
   const days = Math.floor(value / 86400); value %= 86400;
@@ -3223,6 +3351,7 @@ function adminSystemOverviewHtml(status, authData) {
   const redisTone = redis.connected ? 'success' : (redis.enabled ? 'warning' : '');
   const redisUrlPlaceholder = values.redis_url === '••••••••' ? '已配置，留空保持当前地址' : 'redis://:password@127.0.0.1:6379/0';
   const envDisabled = (key) => envKeys.includes(key) ? 'disabled' : '';
+  state.systemVersion = String(info.version || '').replace(/^v/, '');
   return `
     <div class="stack settings-page">
       <div class="stat-grid system-stats">
@@ -3231,6 +3360,8 @@ function adminSystemOverviewHtml(status, authData) {
         ${statCard('SQLite 数据库', fmtBytes(info.sqlite_size), info.sqlite_file || 'filecodebox.db', false, 'drive')}
         ${statCard('Redis 缓存', redisMode, redis.connected ? `延迟 ${Number(redis.latency_ms || 0)} ms` : (redis.mode === 'connecting' ? '后台探测中 · 暂用单机内存' : (redis.enabled ? '自动回落单机内存' : '单机内存模式')), false, 'gauge')}
       </div>
+
+      <div id="system-update-slot">${updateCardHtml(state.updateInfo)}</div>
 
       <div class="system-grid">
         <section class="card">
@@ -3722,6 +3853,23 @@ async function runAction(action, el) {
     await api(`/admin/oauth-providers/${el.dataset.id}`, { method: 'DELETE' });
     toast('已删除', 'success');
     renderRoute();
+    return;
+  }
+  if (action === 'dismiss-update') {
+    dismissUpdateNotice();
+    return;
+  }
+  if (action === 'check-update') {
+    try {
+      const info = await loadUpdateNotice(true);
+      if (info && info.error) toast(info.error, 'error');
+      else if (info && info.update_available) toast(`发现新版本 v${info.latest_version}`, 'success');
+      else toast('当前版本已是最新', 'success');
+    } catch (error) {
+      renderUpdateCard();
+      if (error && error.status === 401) toast('登录状态已失效，请重新登录后再检查更新', 'error');
+      else toast(errorMessage(error) || '检查更新失败', 'error');
+    }
     return;
   }
   if (action === 'smtp-test') {

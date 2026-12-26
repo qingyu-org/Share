@@ -47,7 +47,7 @@ docker run -d --restart unless-stopped \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
   --name qingyu-share \
-  ghcr.io/qingyu-org/share:2.21.0 # x-release-please-version
+  ghcr.io/qingyu-org/share:2.22.0 # x-release-please-version
 ```
 
 打开 `http://localhost:12345` 完成首次初始化。生产环境建议固定版本号；`latest` 始终指向最新正式版。

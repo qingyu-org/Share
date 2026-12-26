@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.22.0 (2026-12-26)
+
+### Features
+
+* Added GitHub Release update detection in the admin console: opening the admin console checks the latest `qingyu-org/Share` version and shows a dismissible, site-styled lightweight notice when newer; **System configuration → Version update** supports manual checks and opening the Release.
+* Update results cache server-side for 6 hours (failures 5 minutes), coalesce concurrent checks into one upstream request, use the `releases/latest` redirect to avoid anonymous GitHub API rate limits, and degrade silently without affecting the admin console.
+* Changed the default console landing to **User workspace → User overview**; administrators switch to the admin console via **Admin** at the top; explicit admin routes remain valid.
+
+### Bug Fixes
+
+* Shared update checks isolate leader and waiter cancellation so canceling one request does not affect other administrators or start extra upstream requests.
+* Manual update checks show a clear toast on 401 / network errors; automatic checks use a silent auth mode and never clear the current session.
+* Version comparison supports arbitrary-length versions and prerelease identifiers; dismissing the update notice still works when browser storage is unavailable.
+
 ## 2.21.0 (2026-12-26)
 
 ### Features

@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.21.0 (2026-12-26)
+
+### Features
+
+* Added a read-only Admin **Access log** page listing storage uploads and retrieval downloads with IP, file, and status; active files offer quick download, while expired, exhausted, or deleted files show a grey disabled button.
+* Reorganized the admin menu into Operations overview, Log audit, Site configuration, and Login verification: Site appearance combines site info, public appearance, announcements, footer links, and custom CSS / JS; System log, Access log, and Retention policy are separate pages without top tabs; Access control and IP blacklist are split.
+* User menu now groups User space (Overview, Quick upload, My files, Operation log) and Personal center (Profile); Operation log shows only the user's own actions, including OAuth binding.
+* Added `storage_hard_days` (default 60 days) hard storage ceiling: count-based shares are cleaned at the ceiling even if never downloaded. Removed renewal window / cooldown; renewal days only need to fit the hard ceiling, and renewal refreshes the ceiling from the renewal moment while capping the resulting expiry.
+* Sidebar menu items no longer stretch when the viewport is tall; global scrollbars are 6px and follow light/dark themes; increased spacing below the admin overview storage progress bar.
+
+### Bug Fixes
+
+* Startup migration trims and backfills hard ceilings only for legacy rows lacking one, preserving new 60-day shares.
+* User and admin renewals (`extend_24h` / `extend_7d`) share hard-ceiling validation, preventing pre-accumulation or expiry beyond the ceiling.
+* Access logs track an immutable file ID so reusing a share code never makes old logs point at a new file; legacy logs without an ID keep quick download disabled.
+* Access-log quick download revalidates file state at click time and rejects expired, exhausted, over-ceiling, or deleted files.
+* Renewal modals and the storage policy form constrain renewal days to the current hard ceiling, updating constraints live when the ceiling changes.
+* Restored user file rename and renewal modals; included the user's own OAuth binding events in Operation log.
+
 ## 2.20.0 (2026-12-26)
 
 ### Features

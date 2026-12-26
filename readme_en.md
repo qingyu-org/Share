@@ -47,7 +47,7 @@ docker run -d --restart unless-stopped \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
   --name qingyu-share \
-  ghcr.io/qingyu-org/share:2.20.0 # x-release-please-version
+  ghcr.io/qingyu-org/share:2.21.0 # x-release-please-version
 ```
 
 Open `http://localhost:12345` to run the first-time setup. Pin a version in production; `latest` tracks the newest stable release.
@@ -133,9 +133,9 @@ go build -o qingyu-share ./cmd/qingyu-share
 ### Accounts and administration
 
 - Username / email + password login, email verification codes, OAuth2 login and account binding; email auth switches default off and stay locked until SMTP is tested
-- Personal space (for both users and admins): uploads, downloads, held files, and activity records scoped to the signed-in account; user accounts are permanent, with daily / lifetime usage, per-user quotas, and password-verified file renewal with window, cooldown and holding caps
-- Admin console: overview, users and quotas, all files with responsibility labels and owner search, site appearance and announcements, storage backends, site customization (custom CSS / JS, ICP and public security filing numbers, personal homepage and blog footer links), login policy, SMTP, OAuth providers, CAPTCHA, access control, geo resolution, system overview and audit logs
-- Admin-configurable defaults: expiry mode / value, file-renewal days, renewal window / cooldown, unfinished upload retention, rate limits, cookie lifetimes, and automatic IP ban thresholds
+- Personal space (for both users and admins): uploads, downloads, held files, and activity records scoped to the signed-in account; user accounts are permanent, with daily / lifetime usage, per-user quotas, and password-verified file renewal within the storage hard lifetime ceiling (the ceiling refreshes after renewal)
+- Admin console: four menu groups (Operations overview: dashboard, system configuration, users, files; Log audit: system log, access log, retention policy; Site configuration: site appearance, storage policy, geo resolution; Login verification: verification policy, SMTP, OAuth providers, CAPTCHA, access control, IP blacklist). Access log offers quick downloads for active files; site appearance combines site info, public page appearance, announcements/SEO, footer links and custom CSS / JS
+- Admin-configurable defaults: expiry mode / value, single-share time limit, storage hard lifetime ceiling (60 days by default), file-renewal days, unfinished upload retention, rate limits, cookie lifetimes, and automatic IP ban thresholds
 - Admins can toggle guest uploads, login-required downloads, and registration; works smoothly from a single admin to a multi-user deployment
 - Every admin endpoint requires an admin identity, and user endpoints are isolated by the authenticated identity to prevent horizontal and vertical privilege escalation
 
@@ -144,7 +144,7 @@ go build -o qingyu-share ./cmd/qingyu-share
 - **Storage backends**: local directory, S3, WebDAV, OneDrive, and OpenDAL (S3 / GCS / Azure Blob, etc.)
 - **Optional Redis**: enable through deployment environment variables or **System overview** for distributed rate limits and public config caching; disabled or unreachable Redis falls back to in-process memory without blocking login, upload, download, or retrieval
 - **MCP**: Streamable HTTP with `share_text` and `share_file` tools; no token required by default, or require an admin token
-- **Auditing**: uploads, downloads, logins, and file renewals record IP, region, file name, and size, retained for 90 days by default (configurable in **Log audit**, with automatic batched cleanup)
+- **Auditing**: uploads, downloads, logins, and file renewals record IP, region, file name, and size, retained for 90 days by default (configurable in **Log audit → Retention policy**, with automatic batched cleanup); the read-only **Access log** lists storage uploads and retrievals with quick downloads for active files
 
 ## 📦 Migrating from legacy QingyuShare
 

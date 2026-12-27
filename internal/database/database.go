@@ -194,6 +194,17 @@ CREATE TABLE IF NOT EXISTS usage_totals (
     download_count INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS guest_daily_usage (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ip VARCHAR(128) NOT NULL,
+    day DATE NOT NULL,
+    upload_bytes BIGINT NOT NULL DEFAULT 0,
+    download_bytes BIGINT NOT NULL DEFAULT 0,
+    upload_count INTEGER NOT NULL DEFAULT 0,
+    download_count INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(ip, day)
+);
+
 CREATE TABLE IF NOT EXISTS access_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind VARCHAR(24) NOT NULL,
@@ -320,6 +331,7 @@ CREATE INDEX IF NOT EXISTS idx_access_logs_username ON access_logs (username);
 CREATE INDEX IF NOT EXISTS idx_access_logs_file_code ON access_logs (file_code);
 CREATE INDEX IF NOT EXISTS idx_access_logs_file_id ON access_logs (file_id);
 CREATE INDEX IF NOT EXISTS idx_access_logs_ip ON access_logs (ip);
+CREATE INDEX IF NOT EXISTS idx_guest_daily_usage_day ON guest_daily_usage (day);
 CREATE INDEX IF NOT EXISTS idx_email_codes_email ON email_codes (email);
 CREATE INDEX IF NOT EXISTS idx_email_codes_purpose ON email_codes (purpose);
 CREATE INDEX IF NOT EXISTS idx_email_codes_expires_at ON email_codes (expires_at);

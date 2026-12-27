@@ -33,8 +33,8 @@ The admin console includes:
 
 - **Operations overview**: dashboard (users, files, today's uploads/downloads, 7-day trend, top regions, storage overview and access-protection status), system configuration (version, runtime, SQLite, storage, geo, CAPTCHA, Redis status/config, log cleanup state and background tasks), user management, and file management.
 - **Log audit**: system log (all audit events with filters), access log (read-only upload-storage and download-retrieval records with IP and file state; an active file offers a quick download button while expired or deleted files show a grey disabled button), and retention policy (log retention days and automatic cleanup).
-- **Site configuration**: site appearance (site info, public page appearance, announcements with SEO/robots.txt, footer links, custom CSS/JS on one page), storage policy (upload/retrieval limits, storage hard lifetime ceiling, self-service renewal, storage backends and MCP access), and geo resolution (embedded ip2region IPv4/IPv6 status and region logging toggle).
-- **Login verification**: verification policy (access, registration, login methods, quotas, sessions and rate limits), email service (SMTP and test email), OAuth2 / OIDC providers, human verification (Cap / GeeTest v4), access control (auto-ban policy), and IP blacklist (manual IP/CIDR rules and auto-banned entries).
+- **Site configuration**: site appearance (site info, public page appearance, announcements with SEO/robots.txt, footer links, custom CSS/JS on one page), storage policy (upload/retrieval limits, storage hard lifetime ceiling, self-service renewal, storage backends and MCP access), quota policy (separate daily upload/download quotas for guests and logged-in users), and geo resolution (embedded ip2region IPv4/IPv6 status and region logging toggle).
+- **Login verification**: verification policy (access, registration, login methods, sessions and rate limits), email service (SMTP and test email), OAuth2 / OIDC providers, human verification (Cap / GeeTest v4), access control (auto-ban policy), and IP blacklist (manual IP/CIDR rules and auto-banned entries).
 
 The admin sidebar does not include a profile page; switch to the **User** workspace and open **Personal → Profile** to edit the admin avatar, account details, password, third-party bindings, or admin account name.
 
@@ -101,7 +101,11 @@ Quotas come in three layers:
 | Lifetime download bytes `download_bytes_limit` | Cumulative | Once reached, the account cannot download anything |
 | Storage `storage_bytes_limit` | Currently held files | Checked against the total size already held before upload |
 
-Admins set global defaults under **Login verification → Login policy** and override per user in the edit dialog; empty follows the global default, `0` means unlimited.
+Admins configure separate guest and logged-in user quotas under **Site configuration → Quota policy**:
+
+- **Guest quota**: daily upload/download bytes and counts, tracked per source IP (IPv6 grouped by /64). It only applies when **Verification policy** allows guest upload / retrieval; exceeding it returns a clear "今日游客…额度已用完" message and does not affect signed-in users.
+- **Logged-in user default quota**: daily upload/download bytes and counts, lifetime download bytes, and storage space. Per-user overrides can be set in the user edit dialog; empty follows the global default and `0` means unlimited.
+- Administrators are exempt from these daily quotas; single-file size and total site storage limits remain under **Storage policy**.
 
 Count-based expiry (`count`) is also capped by the global `max_expire_count` (default 1000); larger values are rejected with 400 so a share cannot silently become permanent. Time-based shares remain limited by `max_save_seconds` (7 days by default when unset).
 

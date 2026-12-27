@@ -64,6 +64,23 @@ On first startup, the system uses default configuration from `core/settings.py`.
 
 Example: Default configuration allows up to 10 uploads per minute.
 
+### Guest and Logged-in User Quotas
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| `guest_daily_upload_bytes` | int | `0` | Guest daily upload bytes limit; tracked per source IP (IPv6 grouped by /64); 0 means unlimited |
+| `guest_daily_upload_count` | int | `0` | Guest daily upload count limit; 0 means unlimited |
+| `guest_daily_download_bytes` | int | `0` | Guest daily download bytes limit; 0 means unlimited |
+| `guest_daily_download_count` | int | `0` | Guest daily download count limit; 0 means unlimited |
+| `default_daily_upload_bytes` | int | `0` | Default daily upload bytes limit for logged-in users; 0 means unlimited |
+| `default_daily_upload_count` | int | `0` | Default daily upload count limit for logged-in users; 0 means unlimited |
+| `default_daily_download_bytes` | int | `0` | Default daily download bytes limit for logged-in users; 0 means unlimited |
+| `default_daily_download_count` | int | `0` | Default daily download count limit for logged-in users; 0 means unlimited |
+| `default_download_bytes_limit` | int | `0` | Default lifetime download bytes limit for logged-in users; 0 means unlimited |
+| `default_storage_bytes_limit` | int | `0` | Default storage space limit for logged-in users, based on currently held files; 0 means unlimited |
+
+- Configure both groups together under **Site configuration → Quota policy**; per-user overrides are available in **Users**.
+- Daily usage resets per natural day (UTC+8); administrators are exempt from daily quotas.
 
 ### File Expiration Settings
 

@@ -28,6 +28,8 @@ var configIntFields = map[string]bool{
 	"self_renew_enabled": true, "default_daily_upload_bytes": true, "default_daily_download_bytes": true,
 	"default_daily_upload_count": true, "default_daily_download_count": true,
 	"default_download_bytes_limit": true, "default_storage_bytes_limit": true,
+	"guest_daily_upload_bytes": true, "guest_daily_download_bytes": true,
+	"guest_daily_upload_count": true, "guest_daily_download_count": true,
 	"max_expire_count": true, "default_download_limit": true, "default_expire_value": true,
 	"file_renew_days": true, "chunk_expire_hours": true, "log_retention_days": true,
 	"smtp_enabled": true, "smtp_port": true,
@@ -325,6 +327,11 @@ func (a *App) UpdateAdminConfig(ctx context.Context, data map[string]any) error 
 	if intAt("storage_limit") < 0 {
 		return apperr.BadRequest("storage_limit 不能小于 0")
 	}
+	for _, key := range []string{"default_daily_upload_bytes", "default_daily_download_bytes", "default_daily_upload_count", "default_daily_download_count", "default_download_bytes_limit", "default_storage_bytes_limit", "guest_daily_upload_bytes", "guest_daily_download_bytes", "guest_daily_upload_count", "guest_daily_download_count"} {
+		if intAt(key) < 0 {
+			return apperr.BadRequest(key + " 不能小于 0")
+		}
+	}
 	if n := intAt("max_expire_count"); n < 1 || n > config.MaxShareDownloads {
 		return apperr.BadRequest(fmt.Sprintf("max_expire_count 必须在 1-%d 之间", config.MaxShareDownloads))
 	}
@@ -460,6 +467,7 @@ var authSettingKeys = []string{
 	"self_renew_enabled",
 	"default_daily_upload_bytes", "default_daily_download_bytes", "default_daily_upload_count",
 	"default_daily_download_count", "default_download_bytes_limit", "default_storage_bytes_limit",
+	"guest_daily_upload_bytes", "guest_daily_download_bytes", "guest_daily_upload_count", "guest_daily_download_count",
 	"max_expire_count", "default_download_limit", "default_expire_style", "default_expire_value",
 	"file_renew_days", "max_save_seconds", "storage_hard_days", "chunk_expire_hours", "log_retention_days",
 	"error_count", "error_minute", "login_count", "login_minute", "register_count", "register_minute",
@@ -485,6 +493,8 @@ var authIntKeys = map[string]bool{
 	"self_renew_enabled": true, "default_daily_upload_bytes": true, "default_daily_download_bytes": true,
 	"default_daily_upload_count": true, "default_daily_download_count": true,
 	"default_download_bytes_limit": true, "default_storage_bytes_limit": true,
+	"guest_daily_upload_bytes": true, "guest_daily_download_bytes": true,
+	"guest_daily_upload_count": true, "guest_daily_download_count": true,
 	"max_expire_count": true, "default_download_limit": true, "default_expire_value": true,
 	"file_renew_days": true, "max_save_seconds": true, "storage_hard_days": true, "chunk_expire_hours": true,
 	"error_count": true, "error_minute": true, "login_count": true, "login_minute": true,
@@ -753,7 +763,7 @@ func coerceAuthSettings(values map[string]any) (map[string]any, error) {
 			return nil, apperr.BadRequest("admin_session_expire 必须是整天")
 		}
 	}
-	for _, key := range []string{"default_daily_upload_bytes", "default_daily_download_bytes", "default_daily_upload_count", "default_daily_download_count", "default_download_bytes_limit", "default_storage_bytes_limit"} {
+	for _, key := range []string{"default_daily_upload_bytes", "default_daily_download_bytes", "default_daily_upload_count", "default_daily_download_count", "default_download_bytes_limit", "default_storage_bytes_limit", "guest_daily_upload_bytes", "guest_daily_download_bytes", "guest_daily_upload_count", "guest_daily_download_count"} {
 		if v, ok := next[key]; ok && v.(int64) < 0 {
 			return nil, apperr.BadRequest(key + " 不能小于 0")
 		}

@@ -326,6 +326,15 @@ func quotaError(label string, limit, used int64) *apperr.Error {
 	})
 }
 
+func guestQuotaError(label string, limit, used int64) *apperr.Error {
+	return apperr.New(429, map[string]any{
+		"code":    "QUOTA_EXCEEDED",
+		"message": "今日游客" + label + "额度已用完（上限 " + itoa(limit) + "），请明日再试或登录账号继续",
+		"limit":   limit,
+		"used":    used,
+	})
+}
+
 func totalQuotaError(limit int64) *apperr.Error {
 	return apperr.New(429, map[string]any{
 		"code":    "TOTAL_QUOTA_EXCEEDED",
@@ -486,6 +495,141 @@ func (s *Store) ReleaseQuota(usageID, userID int64, kind string, bytes, count, l
 		return err
 	}
 	return nil
+}
+
+// Guest daily usage ---------------------------------------------------------
+
+func (s *Store) GetOrCreateGuestUsage(ip, day string) (*DailyUsage, error) {
+	if _, err := s.DB.Exec(`INSERT OR IGNORE INTO guest_daily_usage (ip, day) VALUES (?, ?)`, ip, day); err != nil {
+		return nil, err
+	}
+	return s.GetGuestUsage(ip, day)
+}
+
+func (s *Store) GetGuestUsage(ip, day string) (*DailyUsage, error) {
+	var u DailyUsage
+	err := s.DB.QueryRow(`SELECT id, day, upload_bytes, download_bytes, upload_count, download_count FROM guest_daily_usage WHERE ip = ? AND day = ?`, ip, day).
+		Scan(&u.ID, &u.Day, &u.UploadBytes, &u.DownloadBytes, &u.UploadCount, &u.DownloadCount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+func (s *Store) GuestUsageSnapshot(ip string) (*DailyUsage, error) {
+	return s.GetGuestUsage(ip, dayString(Now()))
+}
+
+// ReserveGuestUploadQuota atomically checks and increments daily upload usage
+// for one guest identity (normalized IP).
+func (s *Store) ReserveGuestUploadQuota(ip string, size, byteLimit, countLimit int64) (*DailyUsage, error) {
+	if size < 0 {
+		size = 0
+	}
+	day := dayString(Now())
+	usage, err := s.GetOrCreateGuestUsage(ip, day)
+	if err != nil {
+		return nil, err
+	}
+	where := `id = ?`
+	args := []any{usage.ID}
+	if byteLimit > 0 {
+		if byteLimit-size < 0 {
+			return nil, guestQuotaError("上传流量", byteLimit, usage.UploadBytes)
+		}
+		where += ` AND upload_bytes <= ?`
+		args = append(args, byteLimit-size)
+	}
+	if countLimit > 0 {
+		if countLimit < 1 {
+			return nil, guestQuotaError("上传次数", countLimit, usage.UploadCount)
+		}
+		where += ` AND upload_count <= ?`
+		args = append(args, countLimit-1)
+	}
+	res, err := s.DB.Exec(`UPDATE guest_daily_usage SET upload_bytes = upload_bytes + ?, upload_count = upload_count + 1 WHERE `+where, append([]any{size}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		fresh, _ := s.GetGuestUsage(ip, day)
+		if fresh == nil {
+			fresh = usage
+		}
+		if byteLimit > 0 && fresh.UploadBytes+size > byteLimit {
+			return nil, guestQuotaError("上传流量", byteLimit, fresh.UploadBytes)
+		}
+		return nil, guestQuotaError("上传次数", countLimit, fresh.UploadCount)
+	}
+	usage.UploadBytes += size
+	usage.UploadCount++
+	return usage, nil
+}
+
+// ReserveGuestDownloadQuota atomically checks and increments daily download
+// usage for one guest identity.
+func (s *Store) ReserveGuestDownloadQuota(ip string, size, byteLimit, countLimit int64) (*DailyUsage, error) {
+	if size < 0 {
+		size = 0
+	}
+	day := dayString(Now())
+	usage, err := s.GetOrCreateGuestUsage(ip, day)
+	if err != nil {
+		return nil, err
+	}
+	where := `id = ?`
+	args := []any{usage.ID}
+	if byteLimit > 0 {
+		if byteLimit-size < 0 {
+			return nil, guestQuotaError("下载流量", byteLimit, usage.DownloadBytes)
+		}
+		where += ` AND download_bytes <= ?`
+		args = append(args, byteLimit-size)
+	}
+	if countLimit > 0 {
+		if countLimit < 1 {
+			return nil, guestQuotaError("下载次数", countLimit, usage.DownloadCount)
+		}
+		where += ` AND download_count <= ?`
+		args = append(args, countLimit-1)
+	}
+	res, err := s.DB.Exec(`UPDATE guest_daily_usage SET download_bytes = download_bytes + ?, download_count = download_count + 1 WHERE `+where, append([]any{size}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		fresh, _ := s.GetGuestUsage(ip, day)
+		if fresh == nil {
+			fresh = usage
+		}
+		if byteLimit > 0 && fresh.DownloadBytes+size > byteLimit {
+			return nil, guestQuotaError("下载流量", byteLimit, fresh.DownloadBytes)
+		}
+		return nil, guestQuotaError("下载次数", countLimit, fresh.DownloadCount)
+	}
+	usage.DownloadBytes += size
+	usage.DownloadCount++
+	return usage, nil
+}
+
+func (s *Store) ReleaseGuestQuota(usageID int64, kind string, bytes, count int64) error {
+	if kind == "upload" {
+		_, err := s.DB.Exec(`UPDATE guest_daily_usage SET
+			upload_bytes = CASE WHEN upload_bytes >= ? THEN upload_bytes - ? ELSE 0 END,
+			upload_count = CASE WHEN upload_count >= ? THEN upload_count - ? ELSE 0 END
+			WHERE id = ?`, bytes, bytes, count, count, usageID)
+		return err
+	}
+	_, err := s.DB.Exec(`UPDATE guest_daily_usage SET
+		download_bytes = CASE WHEN download_bytes >= ? THEN download_bytes - ? ELSE 0 END,
+		download_count = CASE WHEN download_count >= ? THEN download_count - ? ELSE 0 END
+		WHERE id = ?`, bytes, bytes, count, count, usageID)
+	return err
 }
 
 func (s *Store) BumpUsage(userID int64, uploadBytes, downloadBytes, uploadCount, downloadCount int64) error {

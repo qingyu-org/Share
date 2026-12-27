@@ -924,6 +924,7 @@ const NAV = {
       items: [
         ['site', '站点外观', 'edit'],
         ['storage', '存储策略', 'drive'],
+        ['quotas', '额度策略', 'gauge'],
         ['geo', '地理解析', 'globe'],
       ],
     },
@@ -956,8 +957,9 @@ const TITLES = {
   'admin/log-policy': ['保存策略', '日志保留周期与自动清理'],
   'admin/site': ['站点外观', '站点信息、公开页外观、站点公告与自定义代码'],
   'admin/storage': ['存储策略', '上传限制、取件次数、存储时间硬上限与存储后端'],
+  'admin/quotas': ['额度策略', '分别设置游客与登录用户的每日上传 / 下载额度'],
   'admin/geo': ['地理解析', '内置 IPv4 / IPv6 归属地库与启用状态'],
-  'admin/auth': ['验证策略', '准入、注册、会话、配额与频率限制'],
+  'admin/auth': ['验证策略', '准入、注册、会话与频率限制'],
   'admin/email': ['邮件服务', 'SMTP 配置、验证码策略与测试邮件'],
   'admin/oauth': ['三方接入', 'OAuth2 / OIDC 服务商与回调配置'],
   'admin/captcha': ['人机验证', 'Cap 与极验 GeeTest v4 限频验证配置'],
@@ -1323,6 +1325,7 @@ async function buildView(mode, view, params) {
     const [auth, cfg] = await Promise.all([api('/admin/auth-settings'), api('/admin/config/get')]);
     return adminStorageHtml(auth, cfg);
   }
+  if (view === 'quotas') return adminQuotaPolicyHtml(await api('/admin/auth-settings'));
   if (view === 'auth') return adminAuthHtml(await api('/admin/auth-settings'));
   if (view === 'email') return adminEmailHtml(await api('/admin/auth-settings'));
   if (view === 'oauth') return adminOAuthHtml(await api('/admin/oauth-providers'));
@@ -2962,6 +2965,67 @@ function adminStorageHtml(authData, cfg) {
     </div>`;
 }
 
+function adminQuotaPolicyHtml(data) {
+  const values = (data && data.values) || {};
+  const bytesToMb = (value) => {
+    const bytes = Number(value || 0);
+    return bytes > 0 ? Math.round((bytes / 1048576) * 10) / 10 : 0;
+  };
+  const guestUploadAllowed = Number(values.open_upload) === 1;
+  const guestDownloadOpen = Number(values.download_require_login) !== 1;
+  return `
+    <form data-form="auth-settings" class="stack settings-page quota-policy-page">
+      <div class="inline-note quota-policy-intro">
+        ${icon('gauge', 16)}
+        <div class="quota-policy-intro-copy">
+          <strong>按身份分别控制额度</strong>
+          <p>游客额度按来源 IP 统计（IPv6 按 /64 合并），登录用户默认额度可在「用户管理」中按账号单独覆盖；管理员不受每日额度限制。所有额度 0 表示不限制，保存后立即生效。</p>
+          <div class="quota-policy-links">
+            <span class="tag ${guestUploadAllowed ? 'tag-success' : ''}">游客上传：${guestUploadAllowed ? '允许' : '仅登录'}</span>
+            <span class="tag ${guestDownloadOpen ? 'tag-success' : ''}">游客下载：${guestDownloadOpen ? '允许' : '需登录'}</span>
+            <button class="btn btn-sm" type="button" data-nav="admin/auth">${icon('key')}调整游客上传 / 下载开关</button>
+            <button class="btn btn-sm" type="button" data-nav="admin/storage">${icon('drive')}单文件与站点存储上限</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2 quota-policy-grid">
+        <section class="card settings-section">
+          <div class="card-head"><div><h2>游客额度</h2><p>未登录访客按来源 IP 统计每日用量</p></div><span class="tag">按 IP 统计</span></div>
+          <div class="card-body">
+            <div class="form-grid">
+              ${numberField('每日上传流量（MB）', 'guest_daily_upload_bytes', bytesToMb(values.guest_daily_upload_bytes), '游客每日可上传的总流量；0 表示不限制', 'min="0" step="0.1" data-unit="mb"')}
+              ${numberField('每日上传次数（次）', 'guest_daily_upload_count', values.guest_daily_upload_count ?? 0, '游客每日可上传的次数；0 表示不限制', 'min="0"')}
+              ${numberField('每日下载流量（MB）', 'guest_daily_download_bytes', bytesToMb(values.guest_daily_download_bytes), '游客每日可取件的总流量；0 表示不限制', 'min="0" step="0.1" data-unit="mb"')}
+              ${numberField('每日下载次数（次）', 'guest_daily_download_count', values.guest_daily_download_count ?? 0, '游客每日可取件的次数；0 表示不限制', 'min="0"')}
+            </div>
+            <div class="inline-note quota-card-note">${icon('globe', 14)} 游客额度仅在「验证策略」允许游客上传 / 取件时生效；达到额度后返回明确提示，不会影响已登录用户。</div>
+          </div>
+        </section>
+
+        <section class="card settings-section">
+          <div class="card-head"><div><h2>登录用户默认额度</h2><p>所有普通用户的默认值，可在「用户管理」中单独覆盖</p></div><span class="tag">可单用户覆盖</span></div>
+          <div class="card-body">
+            <div class="form-grid">
+              ${numberField('每日上传流量（MB）', 'default_daily_upload_bytes', bytesToMb(values.default_daily_upload_bytes), '登录用户每日可上传的总流量；0 表示不限制', 'min="0" step="0.1" data-unit="mb"')}
+              ${numberField('每日上传次数（次）', 'default_daily_upload_count', values.default_daily_upload_count ?? 0, '登录用户每日可上传的次数；0 表示不限制', 'min="0"')}
+              ${numberField('每日下载流量（MB）', 'default_daily_download_bytes', bytesToMb(values.default_daily_download_bytes), '登录用户每日可取件的总流量；0 表示不限制', 'min="0" step="0.1" data-unit="mb"')}
+              ${numberField('每日下载次数（次）', 'default_daily_download_count', values.default_daily_download_count ?? 0, '登录用户每日可取件的次数；0 表示不限制', 'min="0"')}
+              ${numberField('累计下载流量（MB）', 'default_download_bytes_limit', bytesToMb(values.default_download_bytes_limit), '账号终身累计下载流量上限；0 表示不限制', 'min="0" step="0.1" data-unit="mb"')}
+              ${numberField('存储空间（MB）', 'default_storage_bytes_limit', bytesToMb(values.default_storage_bytes_limit), '按当前持有文件计算；0 表示不限制', 'min="0" step="0.1" data-unit="mb"')}
+            </div>
+            <div class="inline-note quota-card-note">${icon('users', 14)} 每日额度按自然日（UTC+8）重置；累计下载与存储空间为持续限制。管理员账号不受以上额度限制。</div>
+          </div>
+        </section>
+      </div>
+
+      <div class="settings-actions">
+        <span class="settings-actions-hint">游客额度按 IP 每日重置；登录用户默认额度修改后仅影响未单独覆盖的用户</span>
+        <button class="btn btn-primary" type="submit">${icon('check')}保存额度策略</button>
+      </div>
+    </form>`;
+}
+
 function adminAuthHtml(data) {
   const values = (data && data.values) || {};
   const smtpVerified = !!(data && data.smtp_verified);
@@ -2970,16 +3034,11 @@ function adminAuthHtml(data) {
   const emailLockHint = smtpVerified
     ? ''
     : (smtpConfigured ? '（SMTP 尚未测试成功，暂时锁定关闭）' : '（未配置并测试 SMTP，暂时锁定关闭）');
-  const bytesToMb = (value) => {
-    const bytes = Number(value || 0);
-    return bytes > 0 ? Math.round((bytes / 1048576) * 10) / 10 : 0;
-  };
   return `
     <form data-form="auth-settings" class="stack settings-page">
       <nav class="section-nav" aria-label="验证策略分区">
         <button type="button" data-action="scroll-to" data-target="auth-access">准入与注册</button>
         <button type="button" data-action="scroll-to" data-target="auth-session">会话与密码</button>
-        <button type="button" data-action="scroll-to" data-target="auth-quota">用户配额</button>
         <button type="button" data-action="scroll-to" data-target="auth-limits">频率限制</button>
       </nav>
       <section class="card settings-section" id="auth-access">
@@ -3009,20 +3068,6 @@ function adminAuthHtml(data) {
             ${numberField('管理员登录有效期（天）', 'admin_session_expire', Math.round(Number(values.admin_session_expire || 86400) / 86400), '1-7 天，绝对过期不自动续期', 'min="1" max="7" step="1" data-unit="days"')}
           </div>
           <div class="inline-note" style="margin-top:14px">${icon('shield', 14)} 用户账号永久有效，不会到期或被要求续期；文件分享仍必须有有效期与取件次数，文件续期策略在「存储策略」中配置。</div>
-        </div>
-      </section>
-
-      <section class="card settings-section" id="auth-quota">
-        <div class="card-head"><div><h2>用户与配额默认值</h2><p>全局默认值，单用户可在「用户管理」中覆盖；0 表示不限制</p></div><span class="tag">配额</span></div>
-        <div class="card-body">
-          <div class="form-grid">
-            ${numberField('默认每日上传流量（MB）', 'default_daily_upload_bytes', bytesToMb(values.default_daily_upload_bytes), '0 表示不限', 'min="0" step="0.1" data-unit="mb"')}
-            ${numberField('默认每日下载流量（MB）', 'default_daily_download_bytes', bytesToMb(values.default_daily_download_bytes), '0 表示不限', 'min="0" step="0.1" data-unit="mb"')}
-            ${numberField('默认每日上传次数', 'default_daily_upload_count', values.default_daily_upload_count ?? 0, '0 表示不限', 'min="0"')}
-            ${numberField('默认每日下载次数', 'default_daily_download_count', values.default_daily_download_count ?? 0, '0 表示不限', 'min="0"')}
-            ${numberField('默认累计下载流量（MB）', 'default_download_bytes_limit', bytesToMb(values.default_download_bytes_limit), '终身累计；0 表示不限', 'min="0" step="0.1" data-unit="mb"')}
-            ${numberField('默认用户存储空间（MB）', 'default_storage_bytes_limit', bytesToMb(values.default_storage_bytes_limit), '按当前持有文件计算；0 表示不限', 'min="0" step="0.1" data-unit="mb"')}
-          </div>
         </div>
       </section>
 

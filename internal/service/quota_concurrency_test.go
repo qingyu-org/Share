@@ -117,3 +117,55 @@ func TestConcurrentUploadQuotaReservationsRespectLimit(t *testing.T) {
 		t.Fatalf("usage bytes after release/retry = %d, want 90", usage.UploadBytes)
 	}
 }
+
+func TestConcurrentGuestUploadQuotaReservationsAndRelease(t *testing.T) {
+	app := newTaskTestApp(t)
+	app.Cfg.Replace(map[string]any{"guest_daily_upload_bytes": 100})
+	actor := app.GuestActor("203.0.113.50", "")
+
+	const workers = 16
+	var wg sync.WaitGroup
+	var admitted atomic.Int64
+	reservations := make(chan *QuotaReservation, workers)
+	errCh := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, err := app.EnforceUploadQuota(actor, 30, true)
+			if err == nil {
+				admitted.Add(1)
+				reservations <- res
+				return
+			}
+			errCh <- err
+		}()
+	}
+	wg.Wait()
+	close(reservations)
+	close(errCh)
+	if got := admitted.Load(); got != 3 {
+		t.Fatalf("admitted guest upload quotas = %d, want 3", got)
+	}
+	if rejected := len(errCh); rejected != workers-3 {
+		t.Fatalf("rejected guest upload quotas = %d, want %d", rejected, workers-3)
+	}
+	usage, err := app.Store.GuestUsageSnapshot("203.0.113.50")
+	if err != nil || usage == nil || usage.UploadBytes != 90 || usage.UploadCount != 3 {
+		t.Fatalf("guest usage = %+v err=%v", usage, err)
+	}
+	app.ReleaseUploadQuota(<-reservations)
+	if _, err := app.EnforceUploadQuota(actor, 30, true); err != nil {
+		t.Fatalf("guest upload quota after release: %v", err)
+	}
+	// IPv6 addresses in the same /64 share one guest quota bucket.
+	app.Cfg.Replace(map[string]any{"guest_daily_upload_count": 1})
+	a1 := app.GuestActor("2001:db8:1:2::1", "")
+	a2 := app.GuestActor("2001:db8:1:2::2", "")
+	if _, err := app.EnforceUploadQuota(a1, 1, true); err != nil {
+		t.Fatalf("first IPv6 guest quota: %v", err)
+	}
+	if _, err := app.EnforceUploadQuota(a2, 1, true); err == nil {
+		t.Fatal("second address in same IPv6 /64 should share quota")
+	}
+}

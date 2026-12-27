@@ -64,6 +64,24 @@
 
 例如：默认配置表示每 1 分钟内最多允许上传 10 次。
 
+### 游客与登录用户额度
+
+| 配置项 | 类型 | 默认值 | 说明 |
+|--------|------|--------|------|
+| `guest_daily_upload_bytes` | int | `0` | 游客每日上传流量上限（字节）；按来源 IP 统计，IPv6 按 /64 合并；0 表示不限制 |
+| `guest_daily_upload_count` | int | `0` | 游客每日上传次数上限；0 表示不限制 |
+| `guest_daily_download_bytes` | int | `0` | 游客每日下载流量上限（字节）；0 表示不限制 |
+| `guest_daily_download_count` | int | `0` | 游客每日下载次数上限；0 表示不限制 |
+| `default_daily_upload_bytes` | int | `0` | 登录用户默认每日上传流量上限（字节）；0 表示不限制 |
+| `default_daily_upload_count` | int | `0` | 登录用户默认每日上传次数上限；0 表示不限制 |
+| `default_daily_download_bytes` | int | `0` | 登录用户默认每日下载流量上限（字节）；0 表示不限制 |
+| `default_daily_download_count` | int | `0` | 登录用户默认每日下载次数上限；0 表示不限制 |
+| `default_download_bytes_limit` | int | `0` | 登录用户默认累计下载流量上限（字节）；0 表示不限制 |
+| `default_storage_bytes_limit` | int | `0` | 登录用户默认存储空间上限（字节）；按当前持有文件计算；0 表示不限制 |
+
+- 游客额度与登录用户默认额度可在「站点配置 → 额度策略」页面统一设置；登录用户可在「用户管理」中按账号覆盖。
+- 每日用量按自然日（UTC+8）重置；管理员不受每日额度限制。
+
 ### 文件过期设置
 
 | 配置项 | 类型 | 默认值 | 说明 |

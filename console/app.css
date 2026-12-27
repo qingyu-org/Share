@@ -2478,3 +2478,29 @@ a.btn { text-decoration: none; }
   .update-banner { align-items: flex-start; }
   .update-banner-actions { margin-left: 46px; }
 }
+
+/* ============================================================
+   v2.23: dedicated guest / logged-in user quota policy page
+   ============================================================ */
+.quota-policy-intro {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+}
+.quota-policy-intro > svg { margin-top: 2px; color: var(--accent); flex: 0 0 auto; }
+.quota-policy-intro-copy { min-width: 0; }
+.quota-policy-intro-copy strong { display: block; color: var(--text); font-size: 13.5px; }
+.quota-policy-intro-copy p { margin: 4px 0 10px; font-size: 12.5px; line-height: 1.65; }
+.quota-policy-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.quota-policy-grid > .card { height: 100%; }
+.quota-card-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 16px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.quota-card-note svg { margin-top: 2px; flex: 0 0 auto; }

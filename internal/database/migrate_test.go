@@ -265,7 +265,7 @@ func TestMigrateClearsLegacyAccountExpiryAndCreatesIPGuardTables(t *testing.T) {
 	if expire.Valid || lastRenew.Valid {
 		t.Fatalf("legacy account expiry was not cleared: expire=%v renew=%v", expire, lastRenew)
 	}
-	for _, table := range []string{"ip_failures", "ip_blacklist"} {
+	for _, table := range []string{"ip_failures", "ip_blacklist", "guest_daily_usage"} {
 		var name string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&name); err != nil {
 			t.Fatalf("missing table %s: %v", table, err)

@@ -5,17 +5,47 @@ import (
 	"time"
 
 	"github.com/qingyu-org/Share/internal/apperr"
+	"github.com/qingyu-org/Share/internal/security"
 )
 
 type QuotaReservation struct {
 	UserID        int64
 	UsageID       int64
+	GuestKey      string
 	Kind          string
 	Bytes         int64
 	Count         int64
 	LifetimeBytes int64
 	LifetimeCount int64
 	released      bool
+}
+
+func (a *App) guestLimit(key string) int64 {
+	v := a.Cfg.Int64("guest_" + key)
+	if v < 0 {
+		return 0
+	}
+	return v
+}
+
+func guestQuotaKey(actor *Actor) string {
+	if actor == nil {
+		return "unknown"
+	}
+	key := security.RateLimitKey(actor.IP)
+	if key == "" {
+		key = "unknown"
+	}
+	return key
+}
+
+func guestQuotaExceededError(label string, limit, used int64) *apperr.Error {
+	return apperr.New(429, map[string]any{
+		"code":    "QUOTA_EXCEEDED",
+		"message": "今日游客" + label + "额度已用完（上限 " + itoaInt(limit) + "），请明日再试或登录账号继续",
+		"limit":   limit,
+		"used":    used,
+	})
 }
 
 func (a *App) effectiveLimit(actor *Actor, key string) int64 {
@@ -64,16 +94,43 @@ func (a *App) UploadStorageLimit(actor *Actor) int64 {
 }
 
 func (a *App) EnforceUploadQuota(actor *Actor, size int64, reserve bool) (*QuotaReservation, error) {
-	if actor == nil || actor.IsGuest {
+	if actor == nil {
 		return nil, nil
+	}
+	if size < 0 {
+		size = 0
+	}
+	if actor.IsGuest {
+		key := guestQuotaKey(actor)
+		byteLimit := a.guestLimit("daily_upload_bytes")
+		countLimit := a.guestLimit("daily_upload_count")
+		if !reserve {
+			usage, err := a.Store.GuestUsageSnapshot(key)
+			if err != nil {
+				return nil, err
+			}
+			usedBytes, usedCount := int64(0), int64(0)
+			if usage != nil {
+				usedBytes, usedCount = usage.UploadBytes, usage.UploadCount
+			}
+			if byteLimit > 0 && usedBytes+size > byteLimit {
+				return nil, guestQuotaExceededError("上传流量", byteLimit, usedBytes)
+			}
+			if countLimit > 0 && usedCount+1 > countLimit {
+				return nil, guestQuotaExceededError("上传次数", countLimit, usedCount)
+			}
+			return nil, nil
+		}
+		usage, err := a.Store.ReserveGuestUploadQuota(key, size, byteLimit, countLimit)
+		if err != nil {
+			return nil, err
+		}
+		return &QuotaReservation{UsageID: usage.ID, GuestKey: key, Kind: "upload", Bytes: size, Count: 1}, nil
 	}
 	isAdmin := actor.IsAdminActor()
 	userID := actor.EffectiveUserID()
 	if userID == nil {
 		return nil, nil
-	}
-	if size < 0 {
-		size = 0
 	}
 	byteLimit := int64(0)
 	countLimit := int64(0)
@@ -112,16 +169,26 @@ func (a *App) EnforceUploadQuota(actor *Actor, size int64, reserve bool) (*Quota
 }
 
 func (a *App) EnforceDownloadQuota(actor *Actor, size int64) (*QuotaReservation, error) {
-	if actor == nil || actor.IsGuest {
+	if actor == nil {
 		return nil, nil
+	}
+	if size < 0 {
+		size = 0
+	}
+	if actor.IsGuest {
+		key := guestQuotaKey(actor)
+		byteLimit := a.guestLimit("daily_download_bytes")
+		countLimit := a.guestLimit("daily_download_count")
+		usage, err := a.Store.ReserveGuestDownloadQuota(key, size, byteLimit, countLimit)
+		if err != nil {
+			return nil, err
+		}
+		return &QuotaReservation{UsageID: usage.ID, GuestKey: key, Kind: "download", Bytes: size, Count: 1}, nil
 	}
 	isAdmin := actor.IsAdminActor()
 	userID := actor.EffectiveUserID()
 	if userID == nil {
 		return nil, nil
-	}
-	if size < 0 {
-		size = 0
 	}
 	byteLimit := int64(0)
 	countLimit := int64(0)
@@ -144,6 +211,10 @@ func (a *App) ReleaseQuota(res *QuotaReservation) {
 		return
 	}
 	res.released = true
+	if res.GuestKey != "" {
+		_ = a.Store.ReleaseGuestQuota(res.UsageID, res.Kind, res.Bytes, res.Count)
+		return
+	}
 	_ = a.Store.ReleaseQuota(res.UsageID, res.UserID, res.Kind, res.Bytes, res.Count, res.LifetimeBytes, res.LifetimeCount)
 }
 

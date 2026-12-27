@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.23.0 (2026-12-27)
+
+### Features
+
+* Added a **Quota policy** page under **Site configuration** to configure guest quotas and logged-in user default quotas separately; two cards show daily upload / download bytes and counts, lifetime download bytes, and storage space, taking effect immediately on save.
+* Added guest daily upload / download bytes and count quotas (`guest_daily_*`), tracked per source IP with IPv6 grouped by `/64` and reset each natural day (UTC+8); exceeding a limit returns `429 QUOTA_EXCEEDED` with a clear message and never affects logged-in users or administrators.
+* Added the `guest_daily_usage` table for guest daily usage with automatic startup migration; guest quotas use atomic reservations with release on failure, preventing concurrent overshoot and not consuming count quota on failed requests.
+* Removed the quota section from **Verification policy**, leaving access, registration, login methods, sessions, and rate limits; documented guest and logged-in user quotas.
+
 ## 2.22.0 (2026-12-26)
 
 ### Features

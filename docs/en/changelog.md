@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.24.0 (2026-12-28)
+
+### Features
+
+* Verification policy dependencies: with no enabled OAuth provider, OAuth login / auto-registration / auto-link by email are locked off with a reason hint; the backend rejects explicit enabling and returns effective off values in admin settings, public config, and the overview; the registration master switch, email switches, and password login (when it is the only method) update live; STARTTLS and SSL are mutually exclusive; new OAuth providers require Client Secret.
+* The Quota policy page disables guest upload / download inputs with a reason when the corresponding guest flow is closed (keeping saved values); the storage share time limit follows and clamps to the storage hard limit.
+* Rebuilt the profile **Third-party bindings** card with dedicated provider rows (initial mark, name, status, truncated email, action button), an **已绑定 x / y** count, and a **未配置服务商** empty state; fixes badge wrapping and layout breakage with mobile and dark/light support.
+* Restored the `show_admin_addr` display gate on the homepage top-right console entry; authenticated users now go to the personal overview `/console/#/user/overview`, guests go to login, the send page keeps `?next=send`, and the link updates reactively on in-app navigation to the send page.
+
+### Bug Fixes
+
+* Fixed the inability to re-enable password login on the Verification policy page when it was stored off with no other login method, with a clear no-login-method hint.
+* Fixed theme patches failing to apply in Linux / Docker builds due to CRLF line endings; all theme patches are LF and apply in Dockerfile order with a passing frontend build.
+
 ## 2.23.0 (2026-12-27)
 
 ### Features

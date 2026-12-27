@@ -1,14 +1,14 @@
 diff --git a/src/App.vue b/src/App.vue
-index 40c378a..351a381 100644
 --- a/src/App.vue
 +++ b/src/App.vue
-@@ -1,15 +1,12 @@
+@@ -1,14 +1,13 @@
  <script setup lang="ts">
 -import { computed, onMounted } from 'vue'
--import { storeToRefs } from 'pinia'
 +import { computed, onBeforeUnmount, onMounted } from 'vue'
- import { RouterView } from 'vue-router'
+ import { storeToRefs } from 'pinia'
+-import { RouterView } from 'vue-router'
 -import { LogInIcon, ShieldCheckIcon } from 'lucide-vue-next'
++import { RouterView, useRoute } from 'vue-router'
 +import { LayoutDashboardIcon, LogInIcon } from 'lucide-vue-next'
  import { useI18n } from 'vue-i18n'
  import ThemeToggle from './components/common/ThemeToggle.vue'
@@ -16,38 +16,26 @@ index 40c378a..351a381 100644
  import AlertComponent from '@/components/common/AlertComponent.vue'
 -import { useAdminSession, useAppShell } from '@/composables'
 -import { ROUTES } from '@/constants'
--import { useConfigStore } from '@/stores/configStore'
 +import { useAppShell } from '@/composables'
+ import { useConfigStore } from '@/stores/configStore'
  import { useAdminStore } from '@/stores/adminStore'
  
- const {
-@@ -21,22 +18,44 @@ const {
-   showGlobalControls
- } = useAppShell()
- 
--const configStore = useConfigStore()
--const { config } = storeToRefs(configStore)
+@@ -24,19 +23,36 @@
+ const configStore = useConfigStore()
+ const { config } = storeToRefs(configStore)
  const adminStore = useAdminStore()
++const route = useRoute()
  const { t } = useI18n()
 -const { verifySession } = useAdminSession()
--const showAdminAddress = computed(() => config.value.show_admin_addr === 1)
-+const effectiveIsAdmin = computed(() =>
-+  adminStore.cookieSession ? adminStore.cookieIsAdmin : adminStore.isAdmin
-+)
+ const showAdminAddress = computed(() => config.value.show_admin_addr === 1)
  const adminEntryHref = computed(() => {
 -  if (!adminStore.isAuthenticated) return '/console/#/login'
 -  return adminStore.isAdmin ? '/console/#/admin/overview' : '/console/#/user/overview'
 +  let href = '/console/#/login'
 +  if (adminStore.isAuthenticated) {
-+    href = effectiveIsAdmin.value
-+      ? '/console/#/admin/overview'
-+      : '/console/#/user/overview'
++    href = '/console/#/user/overview'
 +  }
-+  if (
-+    typeof window !== 'undefined' &&
-+    !adminStore.isAuthenticated &&
-+    window.location.hash.startsWith('#/send')
-+  ) {
++  if (!adminStore.isAuthenticated && route.path === '/send') {
 +    href += '?next=send'
 +  }
 +  return href
@@ -73,15 +61,7 @@ index 40c378a..351a381 100644
  })
  </script>
  
-@@ -47,7 +66,6 @@ onMounted(() => {
-       class="fixed top-4 right-4 z-50 flex items-center gap-2 sm:top-6 sm:right-6 sm:gap-3"
-     >
-       <a
--        v-if="showAdminAddress"
-         :href="adminEntryHref"
-         class="rounded-full border p-2.5 shadow-sm backdrop-blur-xl transition-all duration-300 hover:scale-105 active:scale-95 sm:p-3"
-         :class="
-@@ -62,7 +80,7 @@ onMounted(() => {
+@@ -62,7 +78,7 @@
          :aria-label="adminEntryLabel"
          :title="adminEntryLabel"
        >

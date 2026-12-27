@@ -64,6 +64,8 @@ Otherwise saving auth settings returns 400. When SMTP is missing or unverified, 
 
 The email registration, email + password login, and email verification-code login switches default to off. Until SMTP is configured and tested successfully they are locked off and cannot be enabled; changing SMTP settings or losing test verification automatically turns them off and persists the change. A site must keep at least one ordinary login method (password, verified SMTP-backed email code, or OAuth with an enabled provider); the environment administrator can always sign in with the admin password as a recovery path.
 
+The **OAuth login**, **OAuth auto-registration**, and **auto-link by email** switches are likewise locked off and cannot be enabled while no OAuth provider is enabled, and the actual login / registration entry points stay inactive. Saving other auth settings turns these switches off and persists the change; disabling the last provider after auth settings were saved also treats them as off.
+
 ## OAuth2 callback
 
 Register this callback URL in your SSO application:

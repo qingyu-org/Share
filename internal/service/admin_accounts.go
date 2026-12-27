@@ -130,6 +130,11 @@ func (a *App) ConsoleOverview() map[string]any {
 		})
 	}
 	blacklistActive, _ := a.Store.CountActiveIPBlacklist(now)
+	oauthReady, _ := a.Store.HasEnabledOAuthProvider(0)
+	smtpVerified := a.SMTPVerified()
+	emailRegisterReady := smtpVerified && a.Cfg.Bool("email_register_verify")
+	oauthRegisterReady := oauthReady && a.Cfg.Bool("oauth_register_enabled")
+	oauthLoginEnabled := oauthReady && a.Cfg.Bool("oauth_login_enabled")
 	return map[string]any{
 		"users": map[string]any{"total": total, "active": active, "disabled": disabled},
 		"files": map[string]any{
@@ -154,12 +159,12 @@ func (a *App) ConsoleOverview() map[string]any {
 			"error_count": a.Cfg.Int("error_count"), "error_minute": a.Cfg.Int("error_minute"),
 		},
 		"auth": map[string]any{
-			"register_enabled":       a.Cfg.Bool("register_enabled"),
+			"register_enabled":       a.Cfg.Bool("register_enabled") && (emailRegisterReady || oauthRegisterReady),
 			"open_upload":            a.Cfg.Bool("open_upload"),
 			"download_require_login": a.Cfg.Bool("download_require_login"),
-			"oauth_login_enabled":    a.Cfg.Bool("oauth_login_enabled"),
+			"oauth_login_enabled":    oauthLoginEnabled,
 			"smtp_configured":        a.SMTPConfigured(),
-			"smtp_verified":          a.SMTPVerified(),
+			"smtp_verified":          smtpVerified,
 		},
 	}
 }

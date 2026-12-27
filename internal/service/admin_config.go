@@ -114,6 +114,24 @@ func (a *App) enforceEmailAuthSwitches(next, explicit map[string]any, get func(s
 // enforceAuthDependencies keeps registration and login policies internally
 // consistent after SMTP/provider availability changes.
 func (a *App) enforceAuthDependencies(next, explicit map[string]any, smtpVerified, oauthReady bool) error {
+	if !oauthReady {
+		oauthFields := []struct {
+			Key, Label string
+		}{
+			{"oauth_login_enabled", "OAuth 登录"},
+			{"oauth_register_enabled", "OAuth 自动注册"},
+			{"oauth_auto_link_email", "按邮箱自动绑定"},
+		}
+		for _, field := range oauthFields {
+			if !config.BoolValue(next[field.Key]) {
+				continue
+			}
+			if _, sent := explicit[field.Key]; sent && config.BoolValue(explicit[field.Key]) {
+				return apperr.BadRequest("开启「" + field.Label + "」前必须先在「三方接入」中启用至少一个 OAuth 服务商")
+			}
+			next[field.Key] = int64(0)
+		}
+	}
 	if config.BoolValue(next["register_enabled"]) {
 		emailReady := smtpVerified && config.BoolValue(next["email_register_verify"])
 		oauthReg := config.BoolValue(next["oauth_register_enabled"]) && oauthReady
@@ -532,6 +550,11 @@ func (a *App) GetAuthSettings() map[string]any {
 		}
 	}
 	oauthReady, _ := a.Store.HasEnabledOAuthProvider(0)
+	if !oauthReady {
+		for _, key := range []string{"oauth_login_enabled", "oauth_register_enabled", "oauth_auto_link_email"} {
+			values[key] = int64(0)
+		}
+	}
 	emailReady := smtpVerified && config.BoolValue(values["email_register_verify"])
 	if config.BoolValue(values["register_enabled"]) && !emailReady && (!config.BoolValue(values["oauth_register_enabled"]) || !oauthReady) {
 		values["register_enabled"] = int64(0)
@@ -877,7 +900,8 @@ func (a *App) UpdateAuthSettings(ctx context.Context, values map[string]any) err
 		}
 		stored[key] = value
 	}
-	for _, key := range []string{"email_login_enabled", "email_register_verify", "email_code_login_enabled", "register_enabled"} {
+	for _, key := range []string{"email_login_enabled", "email_register_verify", "email_code_login_enabled", "register_enabled",
+		"oauth_login_enabled", "oauth_register_enabled", "oauth_auto_link_email"} {
 		stored[key] = merged[key]
 	}
 	if oldSMTP != newSMTP {

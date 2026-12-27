@@ -1,7 +1,7 @@
 diff --git a/src/App.vue b/src/App.vue
 --- a/src/App.vue
 +++ b/src/App.vue
-@@ -42,6 +42,9 @@
+@@ -39,6 +39,9 @@
  const adminEntryLabel = computed(() =>
    t(adminStore.isAuthenticated ? 'admin.session.loggedIn' : 'admin.session.loggedOut')
  )
@@ -11,16 +11,16 @@ diff --git a/src/App.vue b/src/App.vue
  
  const refreshSession = () => {
    void adminStore.refreshSession()
-@@ -67,7 +70,7 @@
-     >
+@@ -65,7 +68,7 @@
        <a
+         v-if="showAdminAddress"
          :href="adminEntryHref"
 -        class="rounded-full border p-2.5 shadow-sm backdrop-blur-xl transition-all duration-300 hover:scale-105 active:scale-95 sm:p-3"
 +        class="top-action-btn flex items-center gap-1.5 rounded-full border px-3 py-2.5 shadow-sm backdrop-blur-xl transition-all duration-300 hover:scale-105 active:scale-95 sm:px-3.5 sm:py-3"
          :class="
            adminStore.isAuthenticated
              ? isDarkMode
-@@ -80,8 +83,9 @@
+@@ -78,8 +81,9 @@
          :aria-label="adminEntryLabel"
          :title="adminEntryLabel"
        >

@@ -1278,6 +1278,7 @@ async function renderRoute() {
     const content = await buildView(mode, view, params);
     if (seq !== renderSeq) return;
     app.innerHTML = shell(mode, view, content);
+    syncAuthSwitchLocks(app);
     if (state.uploadTask) syncChunkPanel();
     if (mode === 'admin') {
       renderUpdateBanner();
@@ -2331,6 +2332,12 @@ function userProfileHtml(oauthData, overviewData = {}) {
   const isRootAdmin = Number(user.id) === 0;
   const providers = (state.config && state.config.oauth_providers) || [];
   const bound = (oauthData && oauthData.data) || [];
+  const providerEntries = providers.map((provider) => ({
+    provider,
+    item: bound.find((entry) => entry.provider_id === provider.id || entry.provider_slug === provider.slug),
+  }));
+  const boundCount = providerEntries.filter((entry) => entry.item).length;
+  const providerMark = (name) => Array.from(String(name || '').trim())[0] || '?';
   const account = overviewData.user || user;
   const roleTag = user.role === 'admin' ? `<span class="badge accent">管理员</span>` : `<span class="badge">普通用户</span>`;
   const sessionLabel = '用户界面';
@@ -2412,17 +2419,23 @@ function userProfileHtml(oauthData, overviewData = {}) {
         </section>
 
         <section class="card profile-card">
-          <div class="card-head"><div><h2>第三方绑定</h2><p>绑定后可使用 OAuth2.0 账号直接登录</p></div><span class="tag">${bound.length} 已绑定</span></div>
+          <div class="card-head"><div><h2>第三方绑定</h2><p>绑定后可使用 OAuth2.0 账号直接登录</p></div><span class="tag">${providers.length ? `已绑定 ${boundCount} / ${providers.length}` : '未配置服务商'}</span></div>
           <div class="card-body">
-            ${providers.length ? `<div class="binding-list">${providers.map((provider) => {
-              const item = bound.find((entry) => entry.provider_id === provider.id || entry.provider_slug === provider.slug);
-              return `<div class="switch-row">
-                <div class="switch-copy"><strong>${e(provider.name)} ${item ? badge('已绑定', 'success') : badge('未绑定', '')}</strong><span>${item ? `已绑定${item.email ? ` · ${e(item.email)}` : ''}` : '可使用该服务商快捷登录'}</span></div>
+            ${providers.length ? `<div class="binding-list">${providerEntries.map(({ provider, item }) => `
+              <div class="binding-item${item ? ' is-bound' : ''}">
+                <span class="binding-mark" aria-hidden="true">${e(providerMark(provider.name))}</span>
+                <div class="binding-copy">
+                  <div class="binding-title"><strong>${e(provider.name)}</strong>${item ? badge('已绑定', 'success') : badge('未绑定', '')}</div>
+                  <span class="binding-meta">${item
+                    ? (item.email ? `${icon('mail', 13)}<span title="${e(item.email)}">${e(item.email)}</span>` : '已连接该服务商账号，可用于快捷登录')
+                    : '尚未绑定，绑定后可使用该服务商账号快捷登录'}</span>
+                </div>
                 ${item
-                  ? `<button class="btn btn-sm btn-danger" type="button" data-action="unbind-oauth" data-provider="${item.provider_id}">解绑</button>`
-                  : `<button class="btn btn-sm" type="button" data-action="bind-oauth" data-slug="${e(provider.slug)}">绑定</button>`}
-              </div>`;
-            }).join('')}</div>` : `<div class="inline-note">管理员尚未启用 OAuth 服务商。</div>`}
+                  ? `<button class="btn btn-sm binding-btn binding-unbind" type="button" data-action="unbind-oauth" data-provider="${item.provider_id}">解绑</button>`
+                  : `<button class="btn btn-sm btn-primary binding-btn" type="button" data-action="bind-oauth" data-slug="${e(provider.slug)}">${icon('link')}绑定</button>`}
+              </div>`).join('')}</div>
+              <p class="field-hint binding-note">绑定关系仅用于第三方快捷登录；解绑不会影响账号密码、个人资料与已有文件。</p>`
+              : `<div class="inline-note binding-empty">${icon('link', 14)} 管理员尚未启用 OAuth 服务商，启用后这里会列出可绑定的第三方账号。</div>`}
           </div>
         </section>
 
@@ -2660,9 +2673,9 @@ function adminFilesHtml(data) {
     </div>`;
 }
 
-function switchRow(name, label, description, checked, attrs = '') {
+function switchRow(name, label, description, checked, attrs = '', lockHint = '') {
   return `<div class="switch-row">
-    <div class="switch-copy"><strong>${e(label)}</strong><span>${e(description)}</span></div>
+    <div class="switch-copy"><strong>${e(label)}</strong><span>${e(description)}</span><span class="switch-lock-hint"${lockHint ? '' : ' hidden'}>${e(lockHint)}</span></div>
     <label class="switch"><input type="checkbox" name="${name}" aria-label="${e(label)}" ${checked ? 'checked' : ''} ${attrs}><i></i></label>
   </div>`;
 }
@@ -2830,6 +2843,7 @@ function adminStorageHtml(authData, cfg) {
     return bytes > 0 ? Math.round((bytes / 1048576) * 10) / 10 : 0;
   };
   const type = String(data.file_storage || 'local');
+  const hardDays = Math.max(1, Number(values.storage_hard_days) || 60);
   const panel = (key) => (type === key ? '' : ' hidden');
   return `
     <div class="stack settings-page">
@@ -2856,9 +2870,9 @@ function adminStorageHtml(authData, cfg) {
             <div class="form-grid">
               ${numberField('默认取件次数（次）', 'default_download_limit', values.default_download_limit ?? 20, '按天 / 小时 / 分钟分享时默认允许的取件次数，1-100 次', 'min="1" max="100"')}
               ${numberField('取件次数上限（次）', 'max_expire_count', values.max_expire_count ?? 100, '单次分享最多允许设置的取件次数，1-100 次', 'min="1" max="100"')}
-              ${numberField('分享时间上限（天）', 'max_save_seconds', Math.round(Number(values.max_save_seconds || 604800) / 86400), '单次限时分享最长可选有效期，1-30 天', 'min="1" max="30" step="1" data-unit="days"')}
+              ${numberField('分享时间上限（天）', 'max_save_seconds', Math.round(Number(values.max_save_seconds || 604800) / 86400), `单次限时分享最长可选有效期，1-30 天且不超过存储时间硬上限（当前 ${hardDays} 天）`, `min="1" max="${Math.min(30, hardDays)}" step="1" data-unit="days"`)}
               ${numberField('存储文件时间硬上限（天）', 'storage_hard_days', values.storage_hard_days ?? 60, '超过该天数自动必然清理，默认 60 天，1-365 天', 'min="1" max="365"')}
-              ${numberField('文件续期默认天数（天）', 'file_renew_days', values.file_renew_days ?? 7, '续期默认填入天数，不能超过存储时间硬上限；续期后硬上限从续期时刻重新计算，新到期时间不超过硬上限', `min="1" max="${Number(values.storage_hard_days || 60)}"`)}
+              ${numberField('文件续期默认天数（天）', 'file_renew_days', values.file_renew_days ?? 7, '续期默认填入天数，不能超过存储时间硬上限；续期后硬上限从续期时刻重新计算，新到期时间不超过硬上限', `min="1" max="${hardDays}"`)}
             </div>
           </div>
 
@@ -2973,6 +2987,12 @@ function adminQuotaPolicyHtml(data) {
   };
   const guestUploadAllowed = Number(values.open_upload) === 1;
   const guestDownloadOpen = Number(values.download_require_login) !== 1;
+  const guestUploadAttrs = guestUploadAllowed ? '' : ' disabled';
+  const guestDownloadAttrs = guestDownloadOpen ? '' : ' disabled';
+  const guestUploadHint = guestUploadAllowed ? '游客每日可上传的总流量；0 表示不限制' : '游客上传已关闭，去「验证策略」开启后生效';
+  const guestUploadCountHint = guestUploadAllowed ? '游客每日可上传的次数；0 表示不限制' : '游客上传已关闭，去「验证策略」开启后生效';
+  const guestDownloadHint = guestDownloadOpen ? '游客每日可取件的总流量；0 表示不限制' : '游客下载需登录，关闭「取件需要登录」后生效';
+  const guestDownloadCountHint = guestDownloadOpen ? '游客每日可取件的次数；0 表示不限制' : '游客下载需登录，关闭「取件需要登录」后生效';
   return `
     <form data-form="auth-settings" class="stack settings-page quota-policy-page">
       <div class="inline-note quota-policy-intro">
@@ -2991,15 +3011,15 @@ function adminQuotaPolicyHtml(data) {
 
       <div class="grid-2 quota-policy-grid">
         <section class="card settings-section">
-          <div class="card-head"><div><h2>游客额度</h2><p>未登录访客按来源 IP 统计每日用量</p></div><span class="tag">按 IP 统计</span></div>
+          <div class="card-head"><div><h2>游客额度</h2><p>未登录访客按来源 IP 统计每日用量</p></div><span class="tag">${guestUploadAllowed || guestDownloadOpen ? '按 IP 统计' : '游客已关闭'}</span></div>
           <div class="card-body">
             <div class="form-grid">
-              ${numberField('每日上传流量（MB）', 'guest_daily_upload_bytes', bytesToMb(values.guest_daily_upload_bytes), '游客每日可上传的总流量；0 表示不限制', 'min="0" step="0.1" data-unit="mb"')}
-              ${numberField('每日上传次数（次）', 'guest_daily_upload_count', values.guest_daily_upload_count ?? 0, '游客每日可上传的次数；0 表示不限制', 'min="0"')}
-              ${numberField('每日下载流量（MB）', 'guest_daily_download_bytes', bytesToMb(values.guest_daily_download_bytes), '游客每日可取件的总流量；0 表示不限制', 'min="0" step="0.1" data-unit="mb"')}
-              ${numberField('每日下载次数（次）', 'guest_daily_download_count', values.guest_daily_download_count ?? 0, '游客每日可取件的次数；0 表示不限制', 'min="0"')}
+              ${numberField('每日上传流量（MB）', 'guest_daily_upload_bytes', bytesToMb(values.guest_daily_upload_bytes), guestUploadHint, `min="0" step="0.1" data-unit="mb"${guestUploadAttrs}`)}
+              ${numberField('每日上传次数（次）', 'guest_daily_upload_count', values.guest_daily_upload_count ?? 0, guestUploadCountHint, `min="0"${guestUploadAttrs}`)}
+              ${numberField('每日下载流量（MB）', 'guest_daily_download_bytes', bytesToMb(values.guest_daily_download_bytes), guestDownloadHint, `min="0" step="0.1" data-unit="mb"${guestDownloadAttrs}`)}
+              ${numberField('每日下载次数（次）', 'guest_daily_download_count', values.guest_daily_download_count ?? 0, guestDownloadCountHint, `min="0"${guestDownloadAttrs}`)}
             </div>
-            <div class="inline-note quota-card-note">${icon('globe', 14)} 游客额度仅在「验证策略」允许游客上传 / 取件时生效；达到额度后返回明确提示，不会影响已登录用户。</div>
+            <div class="inline-note quota-card-note">${icon('globe', 14)} 游客额度仅在「验证策略」允许游客上传 / 取件时生效；关闭的游客入口对应的额度不可编辑，已保存的数值会保留。达到额度后返回明确提示，不会影响已登录用户。</div>
           </div>
         </section>
 
@@ -3030,12 +3050,27 @@ function adminAuthHtml(data) {
   const values = (data && data.values) || {};
   const smtpVerified = !!(data && data.smtp_verified);
   const smtpConfigured = !!(data && data.smtp_configured);
+  const oauthReady = !!(data && data.oauth_ready);
   const emailSwitchLock = smtpVerified ? '' : 'disabled';
+  const oauthSwitchLock = oauthReady ? '' : 'disabled';
   const emailLockHint = smtpVerified
     ? ''
-    : (smtpConfigured ? '（SMTP 尚未测试成功，暂时锁定关闭）' : '（未配置并测试 SMTP，暂时锁定关闭）');
+    : (smtpConfigured ? 'SMTP 尚未测试成功，请先前往「邮件服务」发送测试邮件并确认成功' : '请先前往「邮件服务」配置 SMTP 并通过测试');
+  const oauthLockHint = oauthReady ? '' : '请先前往「三方接入」启用至少一个 OAuth 服务商';
+  const emailRegisterReady = smtpVerified && Number(values.email_register_verify) === 1;
+  const oauthRegisterReady = oauthReady && Number(values.oauth_register_enabled) === 1;
+  const registerReady = emailRegisterReady || oauthRegisterReady;
+  const otherLoginReady = (smtpVerified && Number(values.email_code_login_enabled) === 1)
+    || (oauthReady && Number(values.oauth_login_enabled) === 1);
+  const passwordChecked = Number(values.password_login_enabled) === 1;
+  const passwordLocked = !otherLoginReady && passwordChecked;
+  const passwordLockHint = otherLoginReady
+    ? ''
+    : (passwordChecked
+      ? '至少保留一种登录方式：请先开启「邮箱验证码登录」或「OAuth 登录」'
+      : '当前没有可用的普通用户登录方式，请开启密码登录或配置其他登录方式');
   return `
-    <form data-form="auth-settings" class="stack settings-page">
+    <form data-form="auth-settings" class="stack settings-page" data-smtp-verified="${smtpVerified ? '1' : '0'}" data-smtp-configured="${smtpConfigured ? '1' : '0'}" data-oauth-ready="${oauthReady ? '1' : '0'}">
       <nav class="section-nav" aria-label="验证策略分区">
         <button type="button" data-action="scroll-to" data-target="auth-access">准入与注册</button>
         <button type="button" data-action="scroll-to" data-target="auth-session">会话与密码</button>
@@ -3046,15 +3081,16 @@ function adminAuthHtml(data) {
         <div class="card-body">
           ${switchRow('open_upload', '允许游客上传', '关闭后必须登录才能上传', Number(values.open_upload) === 1)}
           ${switchRow('download_require_login', '取件需要登录', '关闭时任何人拿到取件码都可下载', Number(values.download_require_login) === 1)}
-          ${switchRow('register_enabled', '开放注册（总开关）', '关闭后登录页不显示注册入口；开启前至少配置邮箱注册或 OAuth 注册', Number(values.register_enabled) === 1)}
-          ${switchRow('email_register_verify', '邮箱注册（需要验证码）', `开启后注册页显示邮箱注册，需先完成 SMTP 配置并通过测试${emailLockHint}`, smtpVerified && Number(values.email_register_verify) === 1, emailSwitchLock)}
-          ${switchRow('oauth_register_enabled', 'OAuth 自动注册', '第三方账号首次登录时自动创建本地用户；需启用至少一个 OAuth 服务商', Number(values.oauth_register_enabled) === 1)}
-          ${switchRow('password_login_enabled', '允许密码登录', '关闭后普通用户只能使用 OAuth 登录（管理员始终可密码登录）', Number(values.password_login_enabled) === 1)}
-          ${switchRow('email_login_enabled', '允许邮箱 + 密码登录', `关闭后仍可用用户名 + 密码登录${emailLockHint}`, smtpVerified && Number(values.email_login_enabled) === 1, emailSwitchLock)}
-          ${switchRow('email_code_login_enabled', '邮箱验证码登录', `允许不输入密码，用邮箱验证码登录，需先完成 SMTP 配置与测试${emailLockHint}`, smtpVerified && Number(values.email_code_login_enabled) === 1, emailSwitchLock)}
-          ${switchRow('oauth_login_enabled', 'OAuth 登录', '显示已启用服务商的登录入口', Number(values.oauth_login_enabled) === 1)}
-          ${switchRow('oauth_auto_link_email', '按邮箱自动绑定', '第三方邮箱与本地账号一致时自动绑定', Number(values.oauth_auto_link_email) === 1)}
+          ${switchRow('register_enabled', '开放注册（总开关）', '关闭后登录页不显示注册入口；开启前至少配置邮箱注册或 OAuth 注册', registerReady && Number(values.register_enabled) === 1, registerReady ? '' : 'disabled', registerReady ? '' : '需先开启「邮箱注册（SMTP 已验证）」或「OAuth 自动注册（已启用服务商）」')}
+          ${switchRow('email_register_verify', '邮箱注册（需要验证码）', '开启后注册页显示邮箱注册，需先完成 SMTP 配置并通过测试', smtpVerified && Number(values.email_register_verify) === 1, emailSwitchLock, emailLockHint)}
+          ${switchRow('oauth_register_enabled', 'OAuth 自动注册', '第三方账号首次登录时自动创建本地用户；需启用至少一个 OAuth 服务商', oauthReady && Number(values.oauth_register_enabled) === 1, oauthSwitchLock, oauthLockHint)}
+          ${switchRow('password_login_enabled', '允许密码登录', '关闭后普通用户只能使用 OAuth 登录（管理员始终可密码登录）', passwordChecked, `${passwordChecked ? 'data-password-armed="1"' : ''}${passwordLocked ? ' disabled' : ''}`, passwordLockHint)}
+          ${switchRow('email_login_enabled', '允许邮箱 + 密码登录', '关闭后仍可用用户名 + 密码登录', smtpVerified && Number(values.email_login_enabled) === 1, emailSwitchLock, emailLockHint)}
+          ${switchRow('email_code_login_enabled', '邮箱验证码登录', '允许不输入密码，用邮箱验证码登录，需先完成 SMTP 配置与测试', smtpVerified && Number(values.email_code_login_enabled) === 1, emailSwitchLock, emailLockHint)}
+          ${switchRow('oauth_login_enabled', 'OAuth 登录', '显示已启用服务商的登录入口', oauthReady && Number(values.oauth_login_enabled) === 1, oauthSwitchLock, oauthLockHint)}
+          ${switchRow('oauth_auto_link_email', '按邮箱自动绑定', '第三方邮箱与本地账号一致时自动绑定', oauthReady && Number(values.oauth_auto_link_email) === 1, oauthSwitchLock, oauthLockHint)}
           ${!smtpVerified ? `<div class="inline-note" style="margin-top:12px">${icon('mail', 14)} 邮箱注册、邮箱密码登录和验证码登录已强制关闭；请先配置 SMTP 并发送测试邮件验证成功后再开启。<button class="btn btn-sm" type="button" data-nav="admin/email" style="margin-left:8px">前往邮件服务</button></div>` : ''}
+          ${!oauthReady ? `<div class="inline-note" style="margin-top:12px">${icon('link', 14)} 尚未启用任何 OAuth 服务商，OAuth 登录、自动注册与按邮箱自动绑定已锁定关闭。<button class="btn btn-sm" type="button" data-nav="admin/oauth" style="margin-left:8px">前往三方接入</button></div>` : ''}
           <div class="inline-note" style="margin-top:14px">${icon('link', 14)} OAuth 回调地址：<code>${e(String(values.public_url || location.origin).replace(/\/$/, '') + (data.oauth_callback_url || '/auth/oauth/callback'))}</code></div>
         </div>
       </section>
@@ -3250,7 +3286,7 @@ function adminOAuthHtml(data) {
           回调地址：<code>${e(location.origin + '/auth/oauth/callback')}</code><br>
           支持标准 OAuth2 授权码模式。用户信息接口需返回 JSON，默认读取
           <code>sub</code> / <code>email</code> / <code>name</code>，可在服务商配置中修改字段名。
-          启用 OAuth 登录后，还需在「登录验证」中打开 OAuth 登录开关。
+          启用服务商后，还需在「验证策略」中打开 OAuth 登录 / 自动注册开关；尚未启用任何服务商时，这些开关会锁定关闭。
         </div>
       </div>
     </div>`;
@@ -3994,8 +4030,84 @@ function syncStoragePanels(form) {
   });
 }
 
+/* 验证策略页的依赖开关：SMTP 未验证时锁定邮箱登录方式，未启用 OAuth
+ * 服务商时锁定 OAuth 开关；注册总开关和密码登录随其它开关实时联动。 */
+function syncAuthSwitchLocks(root) {
+  if (!root || typeof root.querySelector !== 'function') return;
+  const form = root.matches && root.matches('form[data-form="auth-settings"]')
+    ? root
+    : root.querySelector('form[data-form="auth-settings"][data-oauth-ready]');
+  if (!form) return;
+  const smtpVerified = form.dataset.smtpVerified === '1';
+  const smtpConfigured = form.dataset.smtpConfigured === '1';
+  const oauthReady = form.dataset.oauthReady === '1';
+  const box = (name) => form.querySelector(`input[type="checkbox"][name="${name}"]`);
+  const setSwitch = (input, locked, hint, forceChecked) => {
+    if (!input) return;
+    const row = input.closest('.switch-row');
+    input.disabled = !!locked;
+    if (row) {
+      row.classList.toggle('is-locked', !!locked);
+      const note = row.querySelector('.switch-lock-hint');
+      if (note) {
+        const text = hint || '';
+        note.textContent = text;
+        note.hidden = !text;
+      }
+      if (hint) row.title = hint;
+      else row.removeAttribute('title');
+    }
+    if (typeof forceChecked === 'boolean') input.checked = forceChecked;
+  };
+  const emailHint = smtpVerified ? '' : (smtpConfigured
+    ? 'SMTP 尚未测试成功，请先前往「邮件服务」发送测试邮件并确认成功'
+    : '请先前往「邮件服务」配置 SMTP 并通过测试');
+  const oauthHint = oauthReady ? '' : '请先前往「三方接入」启用至少一个 OAuth 服务商';
+  const oauthLogin = box('oauth_login_enabled');
+  const oauthRegister = box('oauth_register_enabled');
+  const oauthAutoLink = box('oauth_auto_link_email');
+  const emailRegister = box('email_register_verify');
+  const emailLogin = box('email_login_enabled');
+  const emailCodeLogin = box('email_code_login_enabled');
+  const register = box('register_enabled');
+  const passwordLogin = box('password_login_enabled');
+  if (!oauthLogin || !emailRegister || !register || !passwordLogin) return;
+  for (const input of [oauthLogin, oauthRegister, oauthAutoLink]) {
+    setSwitch(input, !oauthReady, oauthHint, oauthReady ? undefined : false);
+  }
+  for (const input of [emailRegister, emailLogin, emailCodeLogin]) {
+    setSwitch(input, !smtpVerified, emailHint, smtpVerified ? undefined : false);
+  }
+  const canRegister = (smtpVerified && emailRegister.checked) || (oauthReady && !!oauthRegister && oauthRegister.checked);
+  setSwitch(register, !canRegister, canRegister ? '' : '需先开启「邮箱注册（SMTP 已验证）」或「OAuth 自动注册（已启用服务商）」', canRegister ? undefined : false);
+  const otherLogin = (smtpVerified && !!emailCodeLogin && emailCodeLogin.checked) || (oauthReady && oauthLogin.checked);
+  if (!otherLogin) {
+    if (passwordLogin.dataset.passwordArmed === '1' && passwordLogin.checked) {
+      setSwitch(passwordLogin, true, '至少保留一种登录方式：请先开启「邮箱验证码登录」或「OAuth 登录」', true);
+    } else if (!passwordLogin.checked) {
+      setSwitch(passwordLogin, false, '当前没有可用的普通用户登录方式，请开启密码登录或配置其他登录方式', false);
+    } else {
+      setSwitch(passwordLogin, false, '', undefined);
+    }
+  } else {
+    setSwitch(passwordLogin, false, '', undefined);
+  }
+}
+
 async function onChange(event) {
   const input = event.target;
+  if (input.type === 'checkbox' && input.closest('form[data-form="auth-settings"]')) {
+    syncAuthSwitchLocks(input.closest('form'));
+  }
+  // STARTTLS 与 SSL 直连互斥：开启其中一个时自动关闭另一个。
+  if (input.type === 'checkbox' && input.name === 'smtp_use_tls' && input.checked) {
+    const ssl = input.closest('form') && input.closest('form').querySelector('input[name="smtp_use_ssl"]');
+    if (ssl) ssl.checked = false;
+  }
+  if (input.type === 'checkbox' && input.name === 'smtp_use_ssl' && input.checked) {
+    const tls = input.closest('form') && input.closest('form').querySelector('input[name="smtp_use_tls"]');
+    if (tls) tls.checked = false;
+  }
   if (input.name === 'captcha_provider') {
     syncCaptchaProviderPanels(input.closest('form'));
     return;
@@ -4011,6 +4123,12 @@ async function onChange(event) {
     if (renew) {
       renew.max = String(hard);
       if (Number(renew.value) > hard) renew.value = String(hard);
+    }
+    const maxSave = form && form.querySelector('[name="max_save_seconds"]');
+    if (maxSave) {
+      const saveMax = Math.min(30, hard);
+      maxSave.max = String(saveMax);
+      if (Number(maxSave.value) > saveMax) maxSave.value = String(saveMax);
     }
     return;
   }
@@ -4523,7 +4641,7 @@ function openProviderModal(provider) {
         <div class="field"><label for="provider-name">名称</label><input class="input" id="provider-name" name="name" value="${value('name')}" required placeholder="例如：清羽 SSO"></div>
         <div class="field"><label for="provider-slug">标识（slug）</label><input class="input" id="provider-slug" name="slug" value="${value('slug')}" required placeholder="qingyu-sso"></div>
         <div class="field"><label for="provider-client-id">Client ID</label><input class="input" id="provider-client-id" name="client_id" value="${value('client_id')}" required></div>
-        <div class="field"><label for="provider-client-secret">Client Secret</label><input class="input" id="provider-client-secret" name="client_secret" type="password" value="" placeholder="${isEdit ? '留空表示不修改' : '必填'}" autocomplete="new-password"></div>
+        <div class="field"><label for="provider-client-secret">Client Secret</label><input class="input" id="provider-client-secret" name="client_secret" type="password" value="" placeholder="${isEdit ? '留空表示不修改' : '必填'}" ${isEdit ? '' : 'required'} autocomplete="new-password"></div>
         <div class="field full"><label for="provider-auth-url">授权地址 Authorization URL</label><input class="input" id="provider-auth-url" name="auth_url" value="${value('auth_url')}" required placeholder="https://sso.example.com/oauth/authorize"></div>
         <div class="field full"><label for="provider-token-url">令牌地址 Token URL</label><input class="input" id="provider-token-url" name="token_url" value="${value('token_url')}" required placeholder="https://sso.example.com/oauth/token"></div>
         <div class="field full"><label for="provider-userinfo-url">用户信息地址 UserInfo URL</label><input class="input" id="provider-userinfo-url" name="userinfo_url" value="${value('userinfo_url')}" required placeholder="https://sso.example.com/oauth/userinfo"></div>

@@ -50,15 +50,17 @@ func (s *Server) handlePresignInit(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
+	// Count one upload at init, where the presign session (and its storage
+	// reservation) is created. The proxy PUT / confirm that follows for that same
+	// session must not charge or re-check the limiter: charging twice halved the
+	// effective upload allowance and made the commit request trigger a captcha
+	// mid-upload after the file bytes had already been sent.
 	s.App.Limiter("upload").Add(ip)
 	return ok(w, detail)
 }
 
 func (s *Server) handlePresignProxy(w http.ResponseWriter, r *http.Request) error {
-	ip, err := s.checkLimit(r, "upload")
-	if err != nil {
-		return err
-	}
+	ip := s.clientIP(r)
 	actor, err := s.shareActor(r)
 	if err != nil {
 		return err
@@ -100,15 +102,11 @@ func (s *Server) handlePresignProxy(w http.ResponseWriter, r *http.Request) erro
 	}
 	_, region, ua := s.requestMeta(r)
 	s.App.RecordUpload(actor, code, session.FileName, session.FileSize, "file", res, ip, region, ua)
-	s.App.Limiter("upload").Add(ip)
 	return ok(w, map[string]any{"code": code, "name": session.FileName})
 }
 
 func (s *Server) handlePresignConfirm(w http.ResponseWriter, r *http.Request) error {
-	ip, err := s.checkLimit(r, "upload")
-	if err != nil {
-		return err
-	}
+	ip := s.clientIP(r)
 	actor, err := s.shareActor(r)
 	if err != nil {
 		return err
@@ -132,7 +130,6 @@ func (s *Server) handlePresignConfirm(w http.ResponseWriter, r *http.Request) er
 	}
 	_, region, ua := s.requestMeta(r)
 	s.App.RecordUpload(actor, code, session.FileName, session.FileSize, "file", res, ip, region, ua)
-	s.App.Limiter("upload").Add(ip)
 	return ok(w, map[string]any{"code": code, "name": session.FileName})
 }
 

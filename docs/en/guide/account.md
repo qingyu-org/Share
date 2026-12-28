@@ -151,6 +151,7 @@ IP regions use the embedded ip2region xdb databases (IPv4 + IPv6):
 
 When a rate-limit window exceeds its configured count, a verification card appears if a provider is enabled and fully configured:
 
-- Self-hosted [Cap](https://github.com/tiagozip/cap): API endpoint including the site key and the secret key, with optional custom widget/WASM URLs.
+- Self-hosted [Cap](https://github.com/tiagozip/cap): API endpoint including the site key and the secret key; the widget script and WASM / HashWX solver URLs default to jsDelivr (`@cap.js/wasm@latest`) and can be replaced with self-hosted URLs on the verification page, while clearing them falls back to the defaults.
 - GeeTest v4: Captcha ID and Captcha Key verified server-side.
 - A successful verification resets only the rate-limit bucket that triggered it; without a provider the request is rejected as before.
+- Uploads pre-check the rate limiter first, so verification completes before the file starts uploading instead of uploading twice.

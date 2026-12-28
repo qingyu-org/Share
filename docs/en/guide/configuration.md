@@ -32,7 +32,7 @@ On first startup, the system uses default configuration from `core/settings.py`.
 |---------|------|---------|-------------|
 | `notify_title` | string | `系统通知` | Notification title |
 | `notify_content` | string | Welcome message | Notification content, supports HTML |
-| `page_explain` | string | Legal disclaimer | Footer explanation text |
+| `page_explain` | string | Legal disclaimer | Disclaimer text shown below the card on the public retrieve and send pages (line breaks supported; hidden when empty) |
 | `robots_text` | string | `User-agent: *\nDisallow: /` | robots.txt content |
 
 ## Upload Settings

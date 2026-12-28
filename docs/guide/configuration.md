@@ -32,7 +32,7 @@
 |--------|------|--------|------|
 | `notify_title` | string | `系统通知` | 通知标题 |
 | `notify_content` | string | 欢迎信息 | 通知内容，支持 HTML |
-| `page_explain` | string | 法律声明 | 页面底部说明文字 |
+| `page_explain` | string | 法律声明 | 公开取件页与发送页卡片底部的说明文字（支持换行，留空不显示） |
 | `robots_text` | string | `User-agent: *\nDisallow: /` | robots.txt 内容 |
 
 ## 上传设置

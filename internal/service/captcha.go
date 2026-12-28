@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/qingyu-org/Share/internal/apperr"
+	"github.com/qingyu-org/Share/internal/config"
 	"github.com/qingyu-org/Share/internal/logger"
 )
 
@@ -52,11 +53,19 @@ func (a *App) CaptchaEnabled() bool {
 // CaptchaPublicConfig is exposed to browsers through GET /captcha/config.
 func (a *App) CaptchaPublicConfig() map[string]any {
 	provider := a.CaptchaProvider()
+	wasmURL := strings.TrimSpace(a.Cfg.String("cap_wasm_url"))
+	if wasmURL == "" {
+		wasmURL = config.DefaultCapWasmURL
+	}
+	hashwxURL := strings.TrimSpace(a.Cfg.String("cap_hashwx_url"))
+	if hashwxURL == "" {
+		hashwxURL = config.DefaultCapHashwxURL
+	}
 	capCfg := map[string]any{
 		"endpoint":      normalizeCapEndpoint(a.Cfg.String("cap_api_endpoint")),
 		"widget_script": strings.TrimSpace(a.Cfg.String("cap_widget_script")),
-		"wasm_url":      strings.TrimSpace(a.Cfg.String("cap_wasm_url")),
-		"hashwx_url":    strings.TrimSpace(a.Cfg.String("cap_hashwx_url")),
+		"wasm_url":      wasmURL,
+		"hashwx_url":    hashwxURL,
 	}
 	if capCfg["widget_script"] == "" {
 		capCfg["widget_script"] = "https://cdn.jsdelivr.net/npm/cap-widget@0.1.69"

@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/qingyu-org/Share/internal/config"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -129,6 +131,35 @@ func TestCaptchaGeetestVerification(t *testing.T) {
 	}
 	if err := app.VerifyCaptcha(context.Background(), "geetest", map[string]any{"lot_number": "x"}); err == nil {
 		t.Fatal("incomplete geetest token should be rejected without calling provider")
+	}
+}
+
+func TestCaptchaPublicConfigSolverDefaultsAndOverrides(t *testing.T) {
+	app := newTaskTestApp(t)
+	app.Cfg.Replace(map[string]any{"cap_wasm_url": "", "cap_hashwx_url": ""})
+	capCfg := app.CaptchaPublicConfig()["cap"].(map[string]any)
+	if capCfg["wasm_url"] != config.DefaultCapWasmURL || capCfg["hashwx_url"] != config.DefaultCapHashwxURL {
+		t.Fatalf("empty solver urls should fall back to jsDelivr defaults: %v", capCfg)
+	}
+	if !strings.HasPrefix(config.DefaultCapWasmURL, "https://cdn.jsdelivr.net/npm/@cap.js/wasm@") ||
+		!strings.HasPrefix(config.DefaultCapHashwxURL, "https://cdn.jsdelivr.net/npm/@cap.js/wasm@") {
+		t.Fatalf("unexpected solver defaults: %q %q", config.DefaultCapWasmURL, config.DefaultCapHashwxURL)
+	}
+
+	app.Cfg.Replace(map[string]any{
+		"cap_wasm_url":   "https://static.example.com/cap_wasm_bg.wasm",
+		"cap_hashwx_url": "https://static.example.com/hashwx.wasm",
+	})
+	capCfg = app.CaptchaPublicConfig()["cap"].(map[string]any)
+	if capCfg["wasm_url"] != "https://static.example.com/cap_wasm_bg.wasm" ||
+		capCfg["hashwx_url"] != "https://static.example.com/hashwx.wasm" {
+		t.Fatalf("custom solver urls should be respected: %v", capCfg)
+	}
+
+	fresh := newTaskTestApp(t)
+	freshCfg := fresh.CaptchaPublicConfig()["cap"].(map[string]any)
+	if freshCfg["wasm_url"] != config.DefaultCapWasmURL || freshCfg["hashwx_url"] != config.DefaultCapHashwxURL {
+		t.Fatalf("fresh defaults should expose solver urls: %v", freshCfg)
 	}
 }
 

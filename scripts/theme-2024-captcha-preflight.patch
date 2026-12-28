@@ -1,0 +1,37 @@
+diff --git a/src/composables/useSendFlow.ts b/src/composables/useSendFlow.ts
+--- a/src/composables/useSendFlow.ts
++++ b/src/composables/useSendFlow.ts
+@@ -185,6 +185,22 @@
+     return true
+   }
+ 
++  // Ask the server whether the upload limiter needs a captcha before sending
++  // the file, so verification happens first and the upload only runs once.
++  const ensureUploadCaptcha = async (): Promise<boolean> => {
++    const verifier = (
++      window as unknown as {
++        QingyuCaptcha?: { ensure?: (scope: string) => Promise<boolean> }
++      }
++    ).QingyuCaptcha
++    if (!verifier || typeof verifier.ensure !== 'function') return true
++    try {
++      return await verifier.ensure('upload')
++    } catch (error) {
++      return true
++    }
++  }
++
+   const handleFileSelected = async (file: File) => {
+     selectedFile.value = file
+     selectedFiles.value = []
+@@ -322,6 +338,10 @@
+         return
+       }
+ 
++      if (!(await ensureUploadCaptcha())) {
++        return
++      }
++
+       const expireValue = expirationValue.value ? parseInt(expirationValue.value) : 1
+       let response
+       if (sendType.value === 'file') {

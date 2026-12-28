@@ -18,6 +18,7 @@ import (
 func (s *Server) registerAuth(r chi.Router) {
 	r.Get("/auth/config", s.wrap(s.handleAuthConfig))
 	r.Get("/captcha/config", s.wrap(s.handleCaptchaConfig))
+	r.Get("/captcha/precheck", s.wrap(s.handleCaptchaPrecheck))
 	r.Post("/captcha/verify", s.wrap(s.handleCaptchaVerify))
 	r.Post("/auth/login", s.wrap(s.handleAuthLogin))
 	r.Post("/auth/register", s.wrap(s.handleAuthRegister))

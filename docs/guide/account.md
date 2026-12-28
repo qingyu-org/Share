@@ -179,6 +179,7 @@ IP 归属地使用内置的 ip2region xdb（IPv4 + IPv6）：
 
 限频窗口内超过配置次数后，若已启用并完整配置人机验证，前端会弹出安全验证卡片：
 
-- 支持自托管 [Cap](https://github.com/tiagozip/cap)：填写包含站点 Key 的 API 端点与 Secret Key，可选自定义 Widget / WASM 地址。
+- 支持自托管 [Cap](https://github.com/tiagozip/cap)：填写包含站点 Key 的 API 端点与 Secret Key；Widget 脚本与 WASM / HashWX 求解器地址默认使用 jsDelivr（`@cap.js/wasm@latest`），可在「人机验证」页替换为自托管地址，清空也会回退到默认地址。
 - 支持极验 GeeTest v4：填写 Captcha ID 与 Captcha Key，服务端校验后放行。
 - 验证成功后仅重置当前触发的频控计数；未启用人机验证时仍直接返回限流提示。
+- 上传前会先向服务端预检是否已触发限频，需要验证时先完成人机验证再真正开始上传，不会先传完整个文件再重传。

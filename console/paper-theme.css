@@ -622,3 +622,73 @@ html.dark, .app-container.dark { --p-scroll-thumb: #45464a; }
 }
 ::-webkit-scrollbar-thumb:hover { background: var(--p-muted); background-clip: padding-box; }
 ::-webkit-scrollbar-corner { background: transparent; }
+
+/* Send page: keep a clear gap between the file and text tabs. */
+.journal-segment { column-gap: 6px !important; }
+.journal-segment-thumb { width: calc(50% - 7px); }
+.journal-segment-thumb.is-right { transform: translateX(calc(100% + 6px)); }
+
+/* Public share/send page disclaimer (page_explain), shown below the card. */
+.public-page-explain {
+  max-width: 28rem;
+  margin: 10px auto 0;
+  padding: 0 10px;
+  color: var(--p-muted);
+  font-size: 10.5px;
+  line-height: 1.6;
+  text-align: center;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.app-container.dark .public-page-explain { color: var(--p-muted); }
+
+/* Send page upload panel: keep the prompt copy a touch quieter so it balances
+   with the disclaimer below the card. */
+.payload-panel { min-height: 9rem; }
+.payload-panel > p.text-sm { font-size: 12.5px; }
+.payload-panel > p.text-xs { font-size: 11px; line-height: 1.45; }
+.payload-panel > svg { width: 3rem; height: 3rem; }
+
+/* Public announcement toast: compact typography for HTML notify_content. */
+.alert-notice-title {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+.alert-notice-body {
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.alert-notice-body > :first-child { margin-top: 0; }
+.alert-notice-body > :last-child { margin-bottom: 0; }
+.alert-notice-body p { margin: 0 0 6px; }
+.alert-notice-body ul, .alert-notice-body ol {
+  margin: 4px 0 6px;
+  padding-left: 18px;
+  list-style: revert;
+}
+.alert-notice-body li { margin: 2px 0; }
+.alert-notice-body a {
+  color: var(--p-accent) !important;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.alert-notice-body strong, .alert-notice-body b { font-weight: 700; }
+.alert-notice-body em, .alert-notice-body i { font-style: italic; }
+.alert-notice-body code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--p-paper-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+}
+.alert-notice-body blockquote {
+  margin: 4px 0;
+  padding-left: 8px;
+  border-left: 2px solid var(--p-line-strong);
+  color: var(--p-muted);
+}
+.alert-notice-body small { color: var(--p-muted); font-size: 11px; }

@@ -1,0 +1,157 @@
+diff --git a/src/types/ui.ts b/src/types/ui.ts
+--- a/src/types/ui.ts
++++ b/src/types/ui.ts
+@@ -7,6 +7,8 @@
+ export interface Alert {
+   id: number
+   message: string
++  title?: string
++  html?: string
+   type: AlertType
+   progress: number
+   duration: number
+diff --git a/src/stores/alertStore.ts b/src/stores/alertStore.ts
+--- a/src/stores/alertStore.ts
++++ b/src/stores/alertStore.ts
+@@ -20,6 +20,19 @@
+       alertIdSeed = (alertIdSeed + 1) % 1000
+       const startTime = Date.now()
+       this.alerts.push({ id, message, type, progress: 100, duration, startTime })
++      alertRemoveTimers.set(id, setTimeout(() => this.removeAlert(id), duration))
++      this.startProgressTimer()
++    },
++    showNotice(
++      title: string,
++      html: string,
++      type: AlertType = 'success',
++      duration = TIME_CONSTANTS.ALERT_DURATION * 2
++    ) {
++      const id = Date.now() + alertIdSeed
++      alertIdSeed = (alertIdSeed + 1) % 1000
++      const startTime = Date.now()
++      this.alerts.push({ id, message: '', title, html, type, progress: 100, duration, startTime })
+       alertRemoveTimers.set(id, setTimeout(() => this.removeAlert(id), duration))
+       this.startProgressTimer()
+     },
+diff --git a/src/stores/configStore.ts b/src/stores/configStore.ts
+--- a/src/stores/configStore.ts
++++ b/src/stores/configStore.ts
+@@ -30,7 +30,9 @@
+     writeStoredConfig(config.value)
+   }
+ 
+-  const applyRemoteConfig = (nextConfig: Partial<ConfigState>): string | null => {
++  const applyRemoteConfig = (
++    nextConfig: Partial<ConfigState>
++  ): { title: string; content: string } | null => {
+     updateConfig(nextConfig)
+ 
+     const { notify_title: notifyTitle, notify_content: notifyContent } = nextConfig
+@@ -44,7 +46,7 @@
+     }
+ 
+     writeNotifyKey(notifyKey)
+-    return `${notifyTitle}: ${notifyContent}`
++    return { title: String(notifyTitle), content: String(notifyContent) }
+   }
+ 
+   const applyPublicMeta = (nextMeta: PublicConfigMeta | undefined) => {
+diff --git a/src/composables/usePublicConfigBootstrap.ts b/src/composables/usePublicConfigBootstrap.ts
+--- a/src/composables/usePublicConfigBootstrap.ts
++++ b/src/composables/usePublicConfigBootstrap.ts
+@@ -16,7 +16,7 @@
+     configStore.applyPublicMeta(res.detail.meta)
+     const notifyMessage = configStore.applyRemoteConfig(res.detail.config)
+     if (notifyMessage) {
+-      alertStore.showAlert(notifyMessage, 'success')
++      alertStore.showNotice(notifyMessage.title, notifyMessage.content, 'success')
+     }
+   }
+ 
+diff --git a/src/composables/useSystemConfig.ts b/src/composables/useSystemConfig.ts
+--- a/src/composables/useSystemConfig.ts
++++ b/src/composables/useSystemConfig.ts
+@@ -117,7 +117,7 @@
+         config.value = normalizeEditableConfig(response.detail)
+         const notifyMessage = configStore.applyRemoteConfig(config.value)
+         if (notifyMessage) {
+-          alertStore.showAlert(notifyMessage, 'success')
++          alertStore.showNotice(notifyMessage.title, notifyMessage.content, 'success')
+         }
+ 
+         return config.value
+diff --git a/src/components/common/AlertComponent.vue b/src/components/common/AlertComponent.vue
+--- a/src/components/common/AlertComponent.vue
++++ b/src/components/common/AlertComponent.vue
+@@ -17,7 +17,21 @@
+           <component :is="alertIcons[alert.type]" class="h-5 w-5" />
+         </div>
+         <div class="min-w-0 flex-1">
+-          <p class="break-words text-sm font-medium leading-5" :class="messageClass">
++          <template v-if="alert.html">
++            <p
++              v-if="alert.title"
++              class="alert-notice-title break-words"
++              :class="messageClass"
++            >
++              {{ alert.title }}
++            </p>
++            <div
++              class="alert-notice-body break-words"
++              :class="messageClass"
++              v-html="sanitizeNotice(alert.html)"
++            ></div>
++          </template>
++          <p v-else class="break-words text-sm font-medium leading-5" :class="messageClass">
+             {{ alert.message }}
+           </p>
+         </div>
+@@ -47,6 +61,7 @@
+ import { CheckCircle, AlertTriangle, AlertCircle, Info, X } from 'lucide-vue-next'
+ import { computed, onMounted, onUnmounted } from 'vue'
+ import { useI18n } from 'vue-i18n'
++import DOMPurify from 'dompurify'
+ import { useInjectedDarkMode } from '@/composables'
+ 
+ const { t } = useI18n()
+@@ -55,6 +70,40 @@
+ const alertStore = useAlertStore()
+ const { alerts } = storeToRefs(alertStore)
+ const { removeAlert, startProgressTimer, stopProgressTimer } = alertStore
++
++const NOTICE_ALLOWED_TAGS = [
++  'a',
++  'b',
++  'strong',
++  'em',
++  'i',
++  'u',
++  's',
++  'span',
++  'small',
++  'br',
++  'p',
++  'ul',
++  'ol',
++  'li',
++  'code',
++  'blockquote'
++]
++const NOTICE_ALLOWED_ATTR = ['href', 'target', 'rel', 'title']
++
++DOMPurify.addHook('afterSanitizeAttributes', (node) => {
++  if (node.tagName === 'A') {
++    node.setAttribute('target', '_blank')
++    node.setAttribute('rel', 'noopener noreferrer')
++  }
++})
++
++const sanitizeNotice = (html: string): string =>
++  DOMPurify.sanitize(html, {
++    ALLOWED_TAGS: NOTICE_ALLOWED_TAGS,
++    ALLOWED_ATTR: NOTICE_ALLOWED_ATTR,
++    ALLOW_DATA_ATTR: false
++  })
+ 
+ type AlertType = 'success' | 'error' | 'warning' | 'info'
+ 

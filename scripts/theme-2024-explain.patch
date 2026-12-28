@@ -1,0 +1,65 @@
+diff --git a/src/views/RetrievewFileView.vue b/src/views/RetrievewFileView.vue
+--- a/src/views/RetrievewFileView.vue
++++ b/src/views/RetrievewFileView.vue
+@@ -47,6 +47,7 @@
+           @toggle-drawer="toggleDrawer"
+         />
+       </div>
++      <p v-if="pageExplain" class="public-page-explain">{{ pageExplain }}</p>
+     </div>
+ 
+     <SideDrawer :visible="showDrawer" :title="$t('retrieve.recordsDrawer')" @close="toggleDrawer">
+@@ -82,7 +83,7 @@
+ </template>
+ 
+ <script setup lang="ts">
+-import { onMounted, watch } from 'vue'
++import { computed, onMounted, watch } from 'vue'
+ import { useI18n } from 'vue-i18n'
+ import { useRoute, useRouter } from 'vue-router'
+ import PageHeader from '@/components/common/PageHeader.vue'
+@@ -95,9 +96,12 @@
+ import MediaPreviewModal from '@/components/common/MediaPreviewModal.vue'
+ import { useRetrieveFlow } from '@/composables'
+ import { useInjectedDarkMode, useSiteBackground } from '@/composables'
++import { useConfigStore } from '@/stores/configStore'
+ 
+ const isDarkMode = useInjectedDarkMode()
+ const { hasBackground, backgroundStyle } = useSiteBackground()
++const configStore = useConfigStore()
++const pageExplain = computed(() => String(configStore.config.page_explain || '').trim())
+ const { t } = useI18n()
+ const route = useRoute()
+ const router = useRouter()
+diff --git a/src/views/SendFileView.vue b/src/views/SendFileView.vue
+--- a/src/views/SendFileView.vue
++++ b/src/views/SendFileView.vue
+@@ -161,6 +161,7 @@
+           </button>
+         </div>
+       </div>
++      <p v-if="pageExplain" class="public-page-explain">{{ pageExplain }}</p>
+     </div>
+ 
+     <SideDrawer :visible="showDrawer" :title="t('send.sendRecords')" @close="toggleDrawer">
+@@ -184,6 +185,7 @@
+ </template>
+ 
+ <script setup lang="ts">
++import { computed } from 'vue'
+ import { useI18n } from 'vue-i18n'
+ import { useRouter } from 'vue-router'
+ import {
+@@ -202,9 +204,12 @@
+ import SentRecordList from '@/components/common/SentRecordList.vue'
+ import SentRecordDetailModal from '@/components/common/SentRecordDetailModal.vue'
+ import { useInjectedDarkMode, useSendFlow, useSiteBackground } from '@/composables'
++import { useConfigStore } from '@/stores/configStore'
+ 
+ const isDarkMode = useInjectedDarkMode()
+ const { hasBackground, backgroundStyle } = useSiteBackground()
++const configStore = useConfigStore()
++const pageExplain = computed(() => String(configStore.config.page_explain || '').trim())
+ const { t } = useI18n()
+ const router = useRouter()
+ const {

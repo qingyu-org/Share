@@ -52,7 +52,10 @@
         border-radius: 13px 8px 14px 9px / 9px 14px 8px 13px;
       }
       .qy-captcha-slot { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; }
-      .qy-captcha-slot cap-widget { width: 100%; max-width: 300px; }
+      .qy-captcha-slot cap-widget {
+        display: block; width: 100%; max-width: 300px; margin: 0 auto;
+        --cap-widget-width: 100%;
+      }
       .qy-captcha-slot > div { width: 100%; max-width: 300px; }
       .qy-captcha-status { margin: 0; min-height: 18px; color: #6f766c; font-size: 12px; text-align: center; line-height: 1.5; }
       .qy-captcha-status.is-error { color: #b45309; }
@@ -113,6 +116,35 @@
         .catch((error) => { configPromise = null; throw error; });
     }
     return configPromise;
+  }
+
+  async function precheck(scope) {
+    if (!scope) return { required: false };
+    try {
+      const res = await fetch('/captcha/precheck?scope=' + encodeURIComponent(scope), {
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+      });
+      if (!res.ok) return { required: false };
+      const payload = await res.json();
+      const detail = payload && payload.detail;
+      if (!detail || !detail.required) return { required: false };
+      return { required: true, provider: detail.provider || '', scope: detail.scope || scope };
+    } catch (error) {
+      return { required: false };
+    }
+  }
+
+  // Ask the server whether this scope needs a captcha before sending a heavy
+  // request (e.g. an upload), so the browser verifies first and uploads once.
+  async function ensure(scope) {
+    const check = await precheck(scope);
+    if (!check.required) return true;
+    try {
+      return await verify({ code: 'CAPTCHA_REQUIRED', scope: check.scope, provider: check.provider });
+    } catch (error) {
+      return false;
+    }
   }
 
   function verify(detail) {
@@ -315,6 +347,7 @@
 
   window.QingyuCaptcha = {
     verify,
+    ensure,
     close() { if (active && active.finish) active.finish(false); },
     resetConfig() { configPromise = null; },
   };

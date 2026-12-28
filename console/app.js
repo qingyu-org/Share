@@ -355,6 +355,16 @@ async function api(path, options = {}) {
   }
 }
 
+async function ensureUploadCaptcha() {
+  const verifier = window.QingyuCaptcha;
+  if (!verifier || typeof verifier.ensure !== 'function') return true;
+  try {
+    return await verifier.ensure('upload');
+  } catch (error) {
+    return true;
+  }
+}
+
 function clearSession() {
   state.me = null;
   state.authChecked = true;
@@ -2732,7 +2742,7 @@ function adminSiteHtml(authData, cfg) {
             <div class="field"><label for="setting-site_icon">站点图标 URL</label><input class="input" id="setting-site_icon" name="site_icon" value="${e(values.site_icon || '')}" placeholder="/favicon.ico 或 https://..."></div>
             <div class="field full"><label for="setting-description">站点描述</label><input class="input" id="setting-description" name="description" value="${e(values.description || '')}"></div>
             <div class="field full"><label for="setting-public_url">站点公开地址</label><input class="input" id="setting-public_url" name="public_url" value="${e(values.public_url || '')}" placeholder="https://files.example.com"><p class="field-hint">用于生成 OAuth 回调地址；反向代理或自定义域名部署时建议填写，留空则按请求 Host 推断</p></div>
-            <div class="field full"><label for="setting-page_explain">分享页说明</label><textarea class="textarea" id="setting-page_explain" name="page_explain" rows="4">${e(values.page_explain || '')}</textarea></div>
+            <div class="field full"><label for="setting-page_explain">分享页说明</label><textarea class="textarea" id="setting-page_explain" name="page_explain" rows="4">${e(values.page_explain || '')}</textarea><p class="field-hint">显示在公开取件页与发送页卡片底部；留空不显示，支持换行</p></div>
           </div>
         </div>
         ${settingsActions('保存站点信息')}
@@ -2763,7 +2773,7 @@ function adminNoticeHtml(cfg) {
         <div class="form-grid">
           <div class="field"><label for="advanced-notify_title">公告标题</label><input class="input" id="advanced-notify_title" name="notify_title" value="${v('notify_title')}"></div>
           <div class="field"><label for="advanced-keywords">站点关键词</label><input class="input" id="advanced-keywords" name="keywords" value="${v('keywords')}"><p class="field-hint">用于 SEO，逗号分隔</p></div>
-          <div class="field full"><label for="advanced-notify_content">公告内容</label><textarea class="textarea" id="advanced-notify_content" name="notify_content" rows="5">${v('notify_content')}</textarea><p class="field-hint">支持简单 HTML；标题或内容为空时公开页不显示公告</p></div>
+          <div class="field full"><label for="advanced-notify_content">公告内容</label><textarea class="textarea" id="advanced-notify_content" name="notify_content" rows="5">${v('notify_content')}</textarea><p class="field-hint">支持简单 HTML（a、b、strong、em、br、p、ul / ol / li、code 等，自动过滤脚本与内联样式）；标题或内容为空时公开页不显示公告</p></div>
           <div class="field full"><label for="advanced-robots_text">robots.txt</label><textarea class="textarea" id="advanced-robots_text" name="robots_text" rows="4">${v('robots_text')}</textarea><p class="field-hint">访问 /robots.txt 时原样输出</p></div>
         </div>
       </div>
@@ -3190,8 +3200,8 @@ function adminCaptchaHtml(data) {
             <div class="field full"><label for="setting-cap_api_endpoint">Cap API 端点</label><input class="input" id="setting-cap_api_endpoint" name="cap_api_endpoint" value="${e(values.cap_api_endpoint || '')}" placeholder="https://cap.example.com/&lt;站点 Key&gt;/"><p class="field-hint">需包含站点 Key 并以 / 结尾，例如 capd 的 https://cap.example.com/abc123def0/；浏览器会直接请求该地址</p></div>
             <div class="field"><label for="setting-cap_secret">Secret Key</label><input class="input" id="setting-cap_secret" name="cap_secret" type="password" value="${values.cap_secret === '••••••••' ? '' : e(values.cap_secret || '')}" placeholder="${values.cap_secret === '••••••••' ? '已配置，留空保持当前值' : 'sk-...'}" autocomplete="new-password"><p class="field-hint">站点密钥，只在服务端用于 /siteverify 校验</p></div>
             <div class="field"><label for="setting-cap_widget_script">Widget 脚本地址</label><input class="input" id="setting-cap_widget_script" name="cap_widget_script" value="${e(values.cap_widget_script || '')}" placeholder="https://cdn.jsdelivr.net/npm/cap-widget@0.1.69"><p class="field-hint">默认 jsDelivr；国内访问较慢时填写自托管地址</p></div>
-            <div class="field"><label for="setting-cap_wasm_url">WASM 求解器地址（可选）</label><input class="input" id="setting-cap_wasm_url" name="cap_wasm_url" value="${e(values.cap_wasm_url || '')}" placeholder="留空使用 jsDelivr"></div>
-            <div class="field"><label for="setting-cap_hashwx_url">HashWX 求解器地址（可选）</label><input class="input" id="setting-cap_hashwx_url" name="cap_hashwx_url" value="${e(values.cap_hashwx_url || '')}" placeholder="留空使用 jsDelivr"></div>
+            <div class="field"><label for="setting-cap_wasm_url">WASM 求解器地址（可选）</label><input class="input" id="setting-cap_wasm_url" name="cap_wasm_url" value="${e(values.cap_wasm_url || 'https://cdn.jsdelivr.net/npm/@cap.js/wasm@latest/browser/cap_wasm_bg.wasm')}" placeholder="https://cdn.jsdelivr.net/npm/@cap.js/wasm@latest/browser/cap_wasm_bg.wasm"><p class="field-hint">默认使用 jsDelivr 的 @cap.js/wasm 最新版，可替换为自托管地址；清空也会回退到该默认地址</p></div>
+            <div class="field"><label for="setting-cap_hashwx_url">HashWX 求解器地址（可选）</label><input class="input" id="setting-cap_hashwx_url" name="cap_hashwx_url" value="${e(values.cap_hashwx_url || 'https://cdn.jsdelivr.net/npm/@cap.js/wasm@latest/browser/hashwx.wasm')}" placeholder="https://cdn.jsdelivr.net/npm/@cap.js/wasm@latest/browser/hashwx.wasm"><p class="field-hint">默认使用 jsDelivr 的 @cap.js/wasm 最新版，可替换为自托管地址；清空也会回退到该默认地址</p></div>
           </div>
         </div>
         <div class="settings-subsection captcha-provider-panel" data-captcha-panel="geetest" ${provider === 'geetest' ? '' : 'hidden'}>
@@ -4241,6 +4251,7 @@ async function handleForm(kind, form) {
     return;
   }
   if (kind === 'upload-file' || kind === 'upload-text') {
+    if (!(await ensureUploadCaptcha())) return;
     if (kind === 'upload-file' && Number((state.shareConfig || {}).enable_chunk) === 1) {
       await uploadChunkedFile(form);
       return;

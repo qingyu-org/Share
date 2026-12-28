@@ -262,7 +262,13 @@ func (s *Server) consoleCSP(nonce string, cfg map[string]any, safeMode bool) str
 				endpoint += "/"
 			}
 			wasmURL := strings.TrimSpace(cfgString(cfg, "cap_wasm_url"))
+			if wasmURL == "" {
+				wasmURL = config.DefaultCapWasmURL
+			}
 			hashwxURL := strings.TrimSpace(cfgString(cfg, "cap_hashwx_url"))
+			if hashwxURL == "" {
+				hashwxURL = config.DefaultCapHashwxURL
+			}
 			if origin := urlOrigin(widgetScript); origin != "" {
 				script = addUnique(script, origin)
 				connect = addUnique(connect, origin)

@@ -61,6 +61,27 @@ func TestRateLimitCaptchaChallengeAndReset(t *testing.T) {
 	if capCfg["endpoint"] != "https://cap.example.com/site/" {
 		t.Fatalf("cap endpoint = %v", capCfg["endpoint"])
 	}
+	if got := capCfg["wasm_url"]; got != "https://cdn.jsdelivr.net/npm/@cap.js/wasm@latest/browser/cap_wasm_bg.wasm" {
+		t.Fatalf("cap wasm_url = %v", got)
+	}
+	if got := capCfg["hashwx_url"]; got != "https://cdn.jsdelivr.net/npm/@cap.js/wasm@latest/browser/hashwx.wasm" {
+		t.Fatalf("cap hashwx_url = %v", got)
+	}
+
+	// Precheck reports whether a scoped request would require a captcha, without
+	// consuming quota: before the limit is reached it says not required, and an
+	// unknown scope is harmless.
+	preResp, preOut := env.jsonReq(http.MethodGet, "/captcha/precheck?scope=login", nil, nil)
+	if preResp.StatusCode != 200 {
+		t.Fatalf("captcha precheck: %d %v", preResp.StatusCode, preOut)
+	}
+	if required, _ := preOut["detail"].(map[string]any)["required"].(bool); required {
+		t.Fatalf("precheck before limit = %v", preOut["detail"])
+	}
+	_, unknownOut := env.jsonReq(http.MethodGet, "/captcha/precheck?scope=not-a-limiter", nil, nil)
+	if required, _ := unknownOut["detail"].(map[string]any)["required"].(bool); required {
+		t.Fatalf("unknown scope precheck = %v", unknownOut["detail"])
+	}
 
 	verifyCalls := 0
 	env.app.HTTP = &http.Client{Transport: captchaRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -87,6 +108,17 @@ func TestRateLimitCaptchaChallengeAndReset(t *testing.T) {
 		t.Fatalf("captcha challenge detail = %v", challengeOut["detail"])
 	}
 
+	// Once the limiter is exhausted, precheck must announce the challenge so the
+	// browser can verify before replaying a guarded request.
+	preResp, preOut = env.jsonReq(http.MethodGet, "/captcha/precheck?scope=login", nil, nil)
+	if preResp.StatusCode != 200 {
+		t.Fatalf("captcha precheck after limit: %d %v", preResp.StatusCode, preOut)
+	}
+	preDetail := preOut["detail"].(map[string]any)
+	if preDetail["required"] != true || preDetail["provider"] != "cap" || preDetail["scope"] != "login" {
+		t.Fatalf("precheck after limit = %v", preDetail)
+	}
+
 	verifyResp, verifyOut := env.jsonReq(http.MethodPost, "/captcha/verify", map[string]any{
 		"provider": "cap", "scope": "login", "token": "cap-token-1",
 	}, nil)
@@ -95,6 +127,16 @@ func TestRateLimitCaptchaChallengeAndReset(t *testing.T) {
 	}
 	if verifyCalls != 1 {
 		t.Fatalf("siteverify calls = %d, want 1", verifyCalls)
+	}
+
+	// A successful verification reset the login limiter, so precheck no longer
+	// asks for another challenge.
+	preResp, preOut = env.jsonReq(http.MethodGet, "/captcha/precheck?scope=login", nil, nil)
+	if preResp.StatusCode != 200 {
+		t.Fatalf("captcha precheck after verify: %d %v", preResp.StatusCode, preOut)
+	}
+	if required, _ := preOut["detail"].(map[string]any)["required"].(bool); required {
+		t.Fatalf("precheck after verify = %v", preOut["detail"])
 	}
 
 	// The login limiter was reset for this IP; the next attempt reaches the

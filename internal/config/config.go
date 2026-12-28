@@ -42,6 +42,10 @@ const (
 	RateLimitWindowMax        = 1440
 	AuthPolicySavedKey        = "auth_policy_saved"
 	LegacyDefaultAdminToken   = "FileCodeBox" + "2023"
+
+	// Cap 自托管求解器的默认 CDN 地址（可在管理后台覆盖）。
+	DefaultCapWasmURL   = "https://cdn.jsdelivr.net/npm/@cap.js/wasm@latest/browser/cap_wasm_bg.wasm"
+	DefaultCapHashwxURL = "https://cdn.jsdelivr.net/npm/@cap.js/wasm@latest/browser/hashwx.wasm"
 )
 
 // DefaultConfig mirrors the Python DEFAULT_CONFIG exactly; the SQLite keyvalue
@@ -183,8 +187,8 @@ var DefaultConfig = map[string]any{
 	"cap_api_endpoint":    "",
 	"cap_secret":          "",
 	"cap_widget_script":   "https://cdn.jsdelivr.net/npm/cap-widget@0.1.69",
-	"cap_wasm_url":        "",
-	"cap_hashwx_url":      "",
+	"cap_wasm_url":        DefaultCapWasmURL,
+	"cap_hashwx_url":      DefaultCapHashwxURL,
 	"geetest_captcha_id":  "",
 	"geetest_captcha_key": "",
 
@@ -847,6 +851,7 @@ func (s *Settings) PublicConfig() map[string]any {
 		"name":                   s.String("name"),
 		"description":            s.String("description"),
 		"explain":                s.String("page_explain"),
+		"page_explain":           s.String("page_explain"),
 		"upload_size":            s.Int64("upload_size"),
 		"allowed_file_types":     s.Get("allowed_file_types"),
 		"expire_style":           s.EffectiveExpireStyles(),

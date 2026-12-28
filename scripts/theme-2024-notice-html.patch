@@ -1,86 +1,5 @@
-diff --git a/src/types/ui.ts b/src/types/ui.ts
---- a/src/types/ui.ts
-+++ b/src/types/ui.ts
-@@ -7,6 +7,8 @@
- export interface Alert {
-   id: number
-   message: string
-+  title?: string
-+  html?: string
-   type: AlertType
-   progress: number
-   duration: number
-diff --git a/src/stores/alertStore.ts b/src/stores/alertStore.ts
---- a/src/stores/alertStore.ts
-+++ b/src/stores/alertStore.ts
-@@ -20,6 +20,19 @@
-       alertIdSeed = (alertIdSeed + 1) % 1000
-       const startTime = Date.now()
-       this.alerts.push({ id, message, type, progress: 100, duration, startTime })
-+      alertRemoveTimers.set(id, setTimeout(() => this.removeAlert(id), duration))
-+      this.startProgressTimer()
-+    },
-+    showNotice(
-+      title: string,
-+      html: string,
-+      type: AlertType = 'success',
-+      duration = TIME_CONSTANTS.ALERT_DURATION * 2
-+    ) {
-+      const id = Date.now() + alertIdSeed
-+      alertIdSeed = (alertIdSeed + 1) % 1000
-+      const startTime = Date.now()
-+      this.alerts.push({ id, message: '', title, html, type, progress: 100, duration, startTime })
-       alertRemoveTimers.set(id, setTimeout(() => this.removeAlert(id), duration))
-       this.startProgressTimer()
-     },
-diff --git a/src/stores/configStore.ts b/src/stores/configStore.ts
---- a/src/stores/configStore.ts
-+++ b/src/stores/configStore.ts
-@@ -30,7 +30,9 @@
-     writeStoredConfig(config.value)
-   }
- 
--  const applyRemoteConfig = (nextConfig: Partial<ConfigState>): string | null => {
-+  const applyRemoteConfig = (
-+    nextConfig: Partial<ConfigState>
-+  ): { title: string; content: string } | null => {
-     updateConfig(nextConfig)
- 
-     const { notify_title: notifyTitle, notify_content: notifyContent } = nextConfig
-@@ -44,7 +46,7 @@
-     }
- 
-     writeNotifyKey(notifyKey)
--    return `${notifyTitle}: ${notifyContent}`
-+    return { title: String(notifyTitle), content: String(notifyContent) }
-   }
- 
-   const applyPublicMeta = (nextMeta: PublicConfigMeta | undefined) => {
-diff --git a/src/composables/usePublicConfigBootstrap.ts b/src/composables/usePublicConfigBootstrap.ts
---- a/src/composables/usePublicConfigBootstrap.ts
-+++ b/src/composables/usePublicConfigBootstrap.ts
-@@ -16,7 +16,7 @@
-     configStore.applyPublicMeta(res.detail.meta)
-     const notifyMessage = configStore.applyRemoteConfig(res.detail.config)
-     if (notifyMessage) {
--      alertStore.showAlert(notifyMessage, 'success')
-+      alertStore.showNotice(notifyMessage.title, notifyMessage.content, 'success')
-     }
-   }
- 
-diff --git a/src/composables/useSystemConfig.ts b/src/composables/useSystemConfig.ts
---- a/src/composables/useSystemConfig.ts
-+++ b/src/composables/useSystemConfig.ts
-@@ -117,7 +117,7 @@
-         config.value = normalizeEditableConfig(response.detail)
-         const notifyMessage = configStore.applyRemoteConfig(config.value)
-         if (notifyMessage) {
--          alertStore.showAlert(notifyMessage, 'success')
-+          alertStore.showNotice(notifyMessage.title, notifyMessage.content, 'success')
-         }
- 
-         return config.value
 diff --git a/src/components/common/AlertComponent.vue b/src/components/common/AlertComponent.vue
+index 61a9d57..39ba6bf 100644
 --- a/src/components/common/AlertComponent.vue
 +++ b/src/components/common/AlertComponent.vue
 @@ -17,7 +17,21 @@
@@ -99,27 +18,123 @@ diff --git a/src/components/common/AlertComponent.vue b/src/components/common/Al
 +            <div
 +              class="alert-notice-body break-words"
 +              :class="messageClass"
-+              v-html="sanitizeNotice(alert.html)"
++              v-html="sanitizeNoticeHtml(alert.html)"
 +            ></div>
 +          </template>
 +          <p v-else class="break-words text-sm font-medium leading-5" :class="messageClass">
              {{ alert.message }}
            </p>
          </div>
-@@ -47,6 +61,7 @@
+@@ -47,6 +61,7 @@ import { useAlertStore } from '@/stores/alertStore'
  import { CheckCircle, AlertTriangle, AlertCircle, Info, X } from 'lucide-vue-next'
  import { computed, onMounted, onUnmounted } from 'vue'
  import { useI18n } from 'vue-i18n'
-+import DOMPurify from 'dompurify'
++import { sanitizeNoticeHtml } from '@/utils/content-preview'
  import { useInjectedDarkMode } from '@/composables'
  
  const { t } = useI18n()
-@@ -55,6 +70,40 @@
- const alertStore = useAlertStore()
- const { alerts } = storeToRefs(alertStore)
- const { removeAlert, startProgressTimer, stopProgressTimer } = alertStore
+diff --git a/src/composables/usePublicConfigBootstrap.ts b/src/composables/usePublicConfigBootstrap.ts
+index d32c536..5cba50a 100644
+--- a/src/composables/usePublicConfigBootstrap.ts
++++ b/src/composables/usePublicConfigBootstrap.ts
+@@ -16,7 +16,7 @@ export function usePublicConfigBootstrap() {
+     configStore.applyPublicMeta(res.detail.meta)
+     const notifyMessage = configStore.applyRemoteConfig(res.detail.config)
+     if (notifyMessage) {
+-      alertStore.showAlert(notifyMessage, 'success')
++      alertStore.showNotice(notifyMessage.title, notifyMessage.content, 'success')
+     }
+   }
+ 
+diff --git a/src/composables/useSystemConfig.ts b/src/composables/useSystemConfig.ts
+index 97d8749..78a0719 100644
+--- a/src/composables/useSystemConfig.ts
++++ b/src/composables/useSystemConfig.ts
+@@ -117,7 +117,7 @@ export function useSystemConfig() {
+         config.value = normalizeEditableConfig(response.detail)
+         const notifyMessage = configStore.applyRemoteConfig(config.value)
+         if (notifyMessage) {
+-          alertStore.showAlert(notifyMessage, 'success')
++          alertStore.showNotice(notifyMessage.title, notifyMessage.content, 'success')
+         }
+ 
+         return config.value
+diff --git a/src/stores/alertStore.ts b/src/stores/alertStore.ts
+index 21b7e2d..f2e9566 100644
+--- a/src/stores/alertStore.ts
++++ b/src/stores/alertStore.ts
+@@ -23,6 +23,19 @@ export const useAlertStore = defineStore('alert', {
+       alertRemoveTimers.set(id, setTimeout(() => this.removeAlert(id), duration))
+       this.startProgressTimer()
+     },
++    showNotice(
++      title: string,
++      html: string,
++      type: AlertType = 'success',
++      duration = TIME_CONSTANTS.ALERT_DURATION * 2
++    ) {
++      const id = Date.now() + alertIdSeed
++      alertIdSeed = (alertIdSeed + 1) % 1000
++      const startTime = Date.now()
++      this.alerts.push({ id, message: '', title, html, type, progress: 100, duration, startTime })
++      alertRemoveTimers.set(id, setTimeout(() => this.removeAlert(id), duration))
++      this.startProgressTimer()
++    },
+     removeAlert(id: number) {
+       const removeTimer = alertRemoveTimers.get(id)
+       if (removeTimer) {
+diff --git a/src/stores/configStore.ts b/src/stores/configStore.ts
+index 435f11d..dd11dd1 100644
+--- a/src/stores/configStore.ts
++++ b/src/stores/configStore.ts
+@@ -30,7 +30,9 @@ export const useConfigStore = defineStore('config', () => {
+     writeStoredConfig(config.value)
+   }
+ 
+-  const applyRemoteConfig = (nextConfig: Partial<ConfigState>): string | null => {
++  const applyRemoteConfig = (
++    nextConfig: Partial<ConfigState>
++  ): { title: string; content: string } | null => {
+     updateConfig(nextConfig)
+ 
+     const { notify_title: notifyTitle, notify_content: notifyContent } = nextConfig
+@@ -44,7 +46,7 @@ export const useConfigStore = defineStore('config', () => {
+     }
+ 
+     writeNotifyKey(notifyKey)
+-    return `${notifyTitle}: ${notifyContent}`
++    return { title: String(notifyTitle), content: String(notifyContent) }
+   }
+ 
+   const applyPublicMeta = (nextMeta: PublicConfigMeta | undefined) => {
+diff --git a/src/types/ui.ts b/src/types/ui.ts
+index 8a8e21f..8062872 100644
+--- a/src/types/ui.ts
++++ b/src/types/ui.ts
+@@ -7,6 +7,8 @@ export type AlertType = 'success' | 'error' | 'warning' | 'info'
+ export interface Alert {
+   id: number
+   message: string
++  title?: string
++  html?: string
+   type: AlertType
+   progress: number
+   duration: number
+diff --git a/src/utils/content-preview.ts b/src/utils/content-preview.ts
+index c42dfeb..98dd0a5 100644
+--- a/src/utils/content-preview.ts
++++ b/src/utils/content-preview.ts
+@@ -1,3 +1,5 @@
++import DOMPurify from 'dompurify'
 +
-+const NOTICE_ALLOWED_TAGS = [
+ const MARKDOWN_ALLOWED_TAGS = [
+   'p',
+   'br',
+@@ -22,27 +24,75 @@ const MARKDOWN_ALLOWED_TAGS = [
+ 
+ const MARKDOWN_ALLOWED_ATTR = ['href', 'src', 'alt', 'title', 'class']
+ 
++export const NOTICE_ALLOWED_TAGS = [
 +  'a',
 +  'b',
 +  'strong',
@@ -137,21 +152,82 @@ diff --git a/src/components/common/AlertComponent.vue b/src/components/common/Al
 +  'code',
 +  'blockquote'
 +]
-+const NOTICE_ALLOWED_ATTR = ['href', 'target', 'rel', 'title']
++
++export const NOTICE_ALLOWED_ATTR = ['href', 'target', 'rel', 'title']
++
+ type MarkedRenderer = (typeof import('marked'))['marked']
+-type DOMPurifyModule = (typeof import('dompurify'))['default']
+ 
+-let markdownRendererLoader: Promise<{
+-  marked: MarkedRenderer
+-  DOMPurify: DOMPurifyModule
+-}> | null = null
++let markdownRendererLoader: Promise<MarkedRenderer> | null = null
+ 
+ const loadMarkdownRenderer = async () => {
+-  markdownRendererLoader ??= Promise.all([import('marked'), import('dompurify')]).then(
+-    ([markedModule, domPurifyModule]) => ({
+-      marked: markedModule.marked,
+-      DOMPurify: domPurifyModule.default
+-    })
+-  )
++  markdownRendererLoader ??= import('marked').then((module) => module.marked)
+   return markdownRendererLoader
+ }
+ 
++const escapeHtml = (content: string) =>
++  content
++    .replace(/&/g, '&amp;')
++    .replace(/</g, '&lt;')
++    .replace(/>/g, '&gt;')
++    .replace(/"/g, '&quot;')
++    .replace(/'/g, '&#39;')
++
++// Restrict the link hook to notice sanitization so markdown preview markup
++// keeps its own attribute policy.
++let sanitizingNotice = false
 +
 +DOMPurify.addHook('afterSanitizeAttributes', (node) => {
-+  if (node.tagName === 'A') {
++  if (sanitizingNotice && node.tagName === 'A') {
 +    node.setAttribute('target', '_blank')
 +    node.setAttribute('rel', 'noopener noreferrer')
 +  }
 +})
 +
-+const sanitizeNotice = (html: string): string =>
-+  DOMPurify.sanitize(html, {
-+    ALLOWED_TAGS: NOTICE_ALLOWED_TAGS,
-+    ALLOWED_ATTR: NOTICE_ALLOWED_ATTR,
-+    ALLOW_DATA_ATTR: false
-+  })
- 
- type AlertType = 'success' | 'error' | 'warning' | 'info'
- 
++export function sanitizeNoticeHtml(html: string): string {
++  if (!html) return ''
++  sanitizingNotice = true
++  try {
++    return DOMPurify.sanitize(html, {
++      ALLOWED_TAGS: NOTICE_ALLOWED_TAGS,
++      ALLOWED_ATTR: NOTICE_ALLOWED_ATTR,
++      ALLOW_DATA_ATTR: false
++    })
++  } catch (error) {
++    console.error('公告 HTML 净化失败:', error)
++    return escapeHtml(html)
++  } finally {
++    sanitizingNotice = false
++  }
++}
++
+ export async function renderMarkdownPreview(content: string): Promise<string> {
+   try {
+-    const { marked, DOMPurify } = await loadMarkdownRenderer()
++    const marked = await loadMarkdownRenderer()
+     const rawHtml = await marked(content)
+     return DOMPurify.sanitize(rawHtml, {
+       ALLOWED_TAGS: MARKDOWN_ALLOWED_TAGS,
+@@ -54,11 +104,6 @@ export async function renderMarkdownPreview(content: string): Promise<string> {
+     console.error('Markdown 渲染失败:', error)
+     // The result is consumed by v-html, even when parsing or loading dependencies fails.
+     // Escape without DOMPurify so a failed renderer can never expose raw HTML.
+-    return content
+-      .replace(/&/g, '&amp;')
+-      .replace(/</g, '&lt;')
+-      .replace(/>/g, '&gt;')
+-      .replace(/"/g, '&quot;')
+-      .replace(/'/g, '&#39;')
++    return escapeHtml(content)
+   }
+ }

@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.25.0 (2026-12-29)
+
+### Features
+
+* Added the **Share page explanation** (`page_explain`) below the card on both retrieve and send pages, preserving line breaks and hiding when empty; `/api/v1/config` now exposes `page_explain` alongside the compatible `explain` field, with admin hints and documentation updated.
+* Site announcements now support safe HTML: bold title and body on separate lines, sanitized with a DOMPurify whitelist (paragraphs, emphasis, lists, links, inline code, etc.; scripts and inline styles removed; links open in a new tab with `rel="noopener noreferrer"`), compact typography, and a longer 10-second display time.
+* The admin **WASM solver URL** and **HashWX solver URL** fields now default to working jsDelivr URLs (`@cap.js/wasm@latest`), remain editable, and fall back to the defaults when left or cleared empty; public config and CSP allow the default origin.
+* Captcha verification now runs before uploads: a new `GET /captcha/precheck` endpoint lets the send page and console call `QingyuCaptcha.ensure('upload')` before submitting; when the upload rate limit is already reached, verification completes first and the file uploads once afterwards instead of uploading the full file and re-uploading after verification.
+* Presigned uploads now consume the upload limiter once per upload (at presign init; the proxy PUT and confirm for that session no longer re-check or charge it), avoiding double quota use and mid-upload 423 challenges at the limit boundary.
+
+### Bug Fixes
+
+* Fixed the missing gap between the **Send files** and **Send text** segmented buttons on the send page.
+* Fixed the off-center Cap widget inside the verification dialog (its internal fixed 260px width sat left-aligned in the 300px area), and tuned share-page explanation/upload card typography (10.5px disclaimer, 12.5px upload prompt, 11px description, 48px icon) so long text renders fully without horizontal overflow.
+
 ## 2.24.0 (2026-12-28)
 
 ### Features

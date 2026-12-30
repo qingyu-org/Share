@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.26.0 (2026-12-31)
+
+### Features
+
+* The admin **File management** page now has a **User nickname** column and an owner filter (All / Administrator / Guest / Regular user): the built-in administrator shows the current administrator username, regular users and administrator-role accounts show their usernames, and guests show `—`; keyword search matches owner, nickname / username, filename, and code.
+* Files uploaded by a regular account with the administrator role are now also labelled **管理员** in the owner column and match the **Administrator** filter and search.
+* The code column now uses a clickable code badge with a trailing copy icon; the actions column keeps only the review-download and delete buttons for active files.
+* Added administrator review download: active files can be downloaded as the original file or text content (text as `.txt`) without consuming retrieval quota, decrementing the remaining count, or creating a retrieval record; state is revalidated on click, and expired, exhausted, or deleted files are rejected.
+
+### Bug Fixes
+
+* The delete and review-download buttons are now 33×33 square icon buttons matching the height of the former code button, keeping the actions column aligned.
+
 ## 2.25.0 (2026-12-29)
 
 ### Features

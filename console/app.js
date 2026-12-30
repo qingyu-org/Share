@@ -1393,7 +1393,7 @@ async function fetchAdminUsers() {
 }
 
 async function fetchAdminFiles() {
-  const list = listState('admin/files', { page: 1, size: 20, keyword: '', status: '' });
+  const list = listState('admin/files', { page: 1, size: 20, keyword: '', status: '', owner: '' });
   return api(`/admin/file/list?${queryString({ ...list, sort_by: 'created_at', sort_order: 'desc' })}`);
 }
 
@@ -2646,14 +2646,26 @@ function fileStatusBadge(row) {
   return badge('有效', 'success');
 }
 
+function ownerBadge(row) {
+  if (row.owner_id === null || row.owner_id === undefined) return badge('游客', '');
+  if (row.owner_id === 0 || row.owner_is_admin) return badge('管理员', 'accent');
+  return badge('用户', 'success');
+}
+
 function adminFilesHtml(data) {
   const list = listState('admin/files', {});
   return `
     <div class="card">
-      <div class="card-head"><div><h2>全站文件</h2><p>共 ${data.total || 0} 条分享 · 每条文件都标明责任人（管理员 / 游客 / 对应用户）</p></div><button class="btn btn-sm" type="button" data-action="reload">${icon('refresh')}刷新</button></div>
+      <div class="card-head"><div><h2>全站文件</h2><p>共 ${data.total || 0} 条分享 · 每条文件都标明责任人与上传用户昵称（管理员 / 游客 / 对应用户）</p></div><button class="btn btn-sm" type="button" data-action="reload">${icon('refresh')}刷新</button></div>
       <div class="card-body" style="padding-bottom:0">
         <form class="toolbar" data-filter="admin/files">
-          <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="文件名 / 口令 / 责任人" aria-label="搜索文件名、口令或责任人">
+          <input class="input" name="keyword" value="${e(list.keyword || '')}" placeholder="文件名 / 口令 / 责任人 / 昵称" aria-label="搜索文件名、口令、责任人、用户昵称">
+          <select class="select" name="owner" aria-label="按责任人筛选">
+            <option value="" ${!list.owner ? 'selected' : ''}>全部责任人</option>
+            <option value="admin" ${list.owner === 'admin' ? 'selected' : ''}>管理员</option>
+            <option value="guest" ${list.owner === 'guest' ? 'selected' : ''}>游客</option>
+            <option value="user" ${list.owner === 'user' ? 'selected' : ''}>普通用户</option>
+          </select>
           <select class="select" name="status" aria-label="按分享状态筛选">
             <option value="" ${!list.status ? 'selected' : ''}>全部状态</option>
             <option value="active" ${list.status === 'active' ? 'selected' : ''}>有效</option>
@@ -2663,21 +2675,22 @@ function adminFilesHtml(data) {
         </form>
       </div>
       <div class="table-wrap"><table>
-        <thead><tr><th>文件</th><th>口令</th><th>责任人</th><th>大小</th><th>状态</th><th>到期</th><th>取件</th><th>创建时间</th><th></th></tr></thead>
+        <thead><tr><th>文件</th><th>口令</th><th>责任人</th><th>用户昵称</th><th>大小</th><th>状态</th><th>到期</th><th>取件</th><th>创建时间</th><th></th></tr></thead>
         <tbody>${(data.data || []).map((row) => `<tr>
           <td class="col-truncate">${stackCell(row.name || row.prefix + row.suffix, `${row.is_text ? '文本' : '文件'}${row.is_chunked ? ' · 分片' : ''}`, 'cell-sub')}</td>
-          <td class="nowrap"><span class="badge mono">${e(row.code)}</span></td>
-          <td class="nowrap">${row.owner_id === 0 ? badge(row.owner_name || '管理员', 'accent') : (row.owner_id === null || row.owner_id === undefined ? badge('游客', '') : badge(row.owner_name || '用户', 'success'))}</td>
+          <td class="nowrap"><button class="badge mono code-copy" type="button" data-action="copy" data-value="${e(row.code)}" aria-label="复制口令 ${e(row.code)}" title="点击复制口令">${e(row.code)}${icon('copy')}</button></td>
+          <td class="nowrap">${ownerBadge(row)}</td>
+          <td class="nowrap">${row.owner_nickname ? e(row.owner_nickname) : '<span class="cell-sub">—</span>'}</td>
           <td class="nowrap">${fmtBytes(row.size)}</td>
           <td class="nowrap">${fileStatusBadge(row)}</td>
           <td class="cell-sub nowrap">${row.expired_at ? fmtDateTime(row.expired_at) : '—'}</td>
           <td class="nowrap">${Number(row.used_count || 0)}</td>
           <td class="cell-sub nowrap">${fmtDateTime(row.created_at)}</td>
           <td class="actions-cell"><div class="actions">
-            <button class="btn btn-sm" type="button" data-action="copy" data-value="${e(row.code)}">${icon('copy')}口令</button>
-            <button class="btn btn-sm btn-danger" type="button" data-action="admin-file-delete" data-id="${row.id}" data-name="${e(row.name || row.code)}" aria-label="删除 ${e(row.name || row.code)}" title="删除分享">${icon('trash')}</button>
+            ${!row.is_expired ? `<button class="btn btn-sm btn-square" type="button" data-action="admin-file-download" data-id="${row.id}" data-name="${e(row.name || row.code)}" data-text="${row.is_text ? '1' : '0'}" aria-label="下载 ${e(row.name || row.code)}" title="管理员审查下载（不计入取件次数）">${icon('download')}</button>` : ''}
+            <button class="btn btn-sm btn-square btn-danger" type="button" data-action="admin-file-delete" data-id="${row.id}" data-name="${e(row.name || row.code)}" aria-label="删除 ${e(row.name || row.code)}" title="删除分享">${icon('trash')}</button>
           </div></td>
-        </tr>`).join('') || `<tr><td colspan="9">${emptyBlock('暂无文件')}</td></tr>`}</tbody>
+        </tr>`).join('') || `<tr><td colspan="10">${emptyBlock('暂无文件')}</td></tr>`}</tbody>
       </table></div>
       ${pager(data, 'admin/files')}
     </div>`;
@@ -3891,6 +3904,45 @@ async function runAction(action, el) {
   }
   if (action === 'resume-chunk-upload') {
     await resumeChunkUpload();
+    return;
+  }
+  if (action === 'admin-file-download') {
+    const id = Number(el.dataset.id);
+    const isText = el.dataset.text === '1';
+    let filename = el.dataset.name || `share-${id}`;
+    if (isText && !/\.[a-z0-9]{1,8}$/i.test(filename)) filename += '.txt';
+    const response = await fetch(`/admin/access-logs/download?id=${encodeURIComponent(id)}`, { credentials: 'same-origin' });
+    if (response.status === 401) {
+      clearSession();
+      navigate('login', { replace: true });
+      return;
+    }
+    if (!response.ok) {
+      let message = '下载失败';
+      try {
+        const payload = await response.json();
+        const detail = payload && payload.detail;
+        if (typeof detail === 'string' && detail) message = detail;
+        else if (detail && typeof detail === 'object') message = detail.message || detail.msg || message;
+      } catch (error) { /* 使用默认提示 */ }
+      throw new ApiError(message, response.status);
+    }
+    let blob;
+    if (isText) {
+      const payload = await response.json();
+      blob = new Blob([String(payload && payload.detail != null ? payload.detail : '')], { type: 'text/plain;charset=utf-8' });
+    } else {
+      blob = await response.blob();
+    }
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast('已开始下载（不计入取件次数）', 'success');
     return;
   }
   if (action === 'admin-file-delete') {

@@ -268,10 +268,10 @@ func (a *App) attachOwnerNames(items []map[string]any) {
 			ids[id] = true
 		}
 	}
-	names := map[int64]string{}
+	users := map[int64]*repo.User{}
 	for id := range ids {
 		if u, _ := a.Store.GetUserByID(id); u != nil {
-			names[id] = u.Username
+			users[id] = u
 		}
 	}
 	for _, item := range items {
@@ -280,13 +280,21 @@ func (a *App) attachOwnerNames(items []map[string]any) {
 		case int64:
 			if v == 0 {
 				item["owner_name"] = "管理员"
-			} else if name, ok := names[v]; ok {
-				item["owner_name"] = name
+				item["owner_nickname"] = a.Cfg.AdminUsername()
+				item["owner_is_admin"] = true
+			} else if u, ok := users[v]; ok {
+				item["owner_name"] = u.Username
+				item["owner_nickname"] = u.Username
+				item["owner_is_admin"] = u.Role == RoleAdmin
 			} else {
 				item["owner_name"] = fmt.Sprintf("用户#%d", v)
+				item["owner_nickname"] = fmt.Sprintf("用户#%d", v)
+				item["owner_is_admin"] = false
 			}
 		default:
 			item["owner_name"] = "游客"
+			item["owner_nickname"] = ""
+			item["owner_is_admin"] = false
 		}
 	}
 }
@@ -438,7 +446,7 @@ func (a *App) matchFileHealth(item map[string]any, health string) bool {
 	return true
 }
 
-func (a *App) ListAdminFiles(page, size int, keyword, status, fileType, health, sortBy, sortOrder string) ([]map[string]any, int, map[string]any, error) {
+func (a *App) ListAdminFiles(page, size int, keyword, status, fileType, health, owner, sortBy, sortOrder string) ([]map[string]any, int, map[string]any, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -452,6 +460,7 @@ func (a *App) ListAdminFiles(page, size int, keyword, status, fileType, health, 
 	status = strings.ToLower(strings.TrimSpace(status))
 	fileType = strings.ToLower(strings.TrimSpace(fileType))
 	health = strings.ToLower(strings.TrimSpace(health))
+	owner = strings.ToLower(strings.TrimSpace(owner))
 	sortBy = normalizeSortBy(sortBy)
 	reverse := strings.ToLower(strings.TrimSpace(sortOrder)) != "asc"
 	all, err := a.Store.ListAllFiles()
@@ -515,9 +524,28 @@ func (a *App) ListAdminFiles(page, size int, keyword, status, fileType, health, 
 		if !a.matchFileHealth(item, health) {
 			continue
 		}
+		isAdminOwner, _ := item["owner_is_admin"].(bool)
+		switch owner {
+		case "admin":
+			if !isAdminOwner {
+				continue
+			}
+		case "guest":
+			if item["owner_id"] != nil {
+				continue
+			}
+		case "user":
+			if item["owner_id"] == nil || isAdminOwner {
+				continue
+			}
+		}
 		if keyword != "" {
 			matched := false
-			for _, v := range []any{item["code"], item["name"], item["prefix"], item["suffix"], item["file_hash"], item["text"], item["owner_name"]} {
+			candidates := []any{item["code"], item["name"], item["prefix"], item["suffix"], item["file_hash"], item["text"], item["owner_name"], item["owner_nickname"]}
+			if isAdminOwner {
+				candidates = append(candidates, "管理员")
+			}
+			for _, v := range candidates {
 				if v != nil && strings.Contains(strings.ToLower(fmt.Sprint(v)), keyword) {
 					matched = true
 					break
@@ -1434,7 +1462,10 @@ func (a *App) AdminAccessDownload(id int64) (*storage.Download, *string, error) 
 	if isRetiredLocalRef(fc) || isUploadPlaceholder(fc, now) || a.fileIsExpired(fc, now) {
 		return nil, nil, apperr.Conflict("文件已过期、取件次数已用尽或已超过存储时间硬上限，无法下载")
 	}
-	return a.AdminDownload(id)
+	// Build the download from the same snapshot that passed the active-state
+	// check, so a concurrent final retrieval cannot slip in between a second
+	// read and the content lookup.
+	return a.adminDownloadForRecord(fc)
 }
 
 func (a *App) AdminDownload(id int64) (*storage.Download, *string, error) {
@@ -1445,6 +1476,10 @@ func (a *App) AdminDownload(id int64) (*storage.Download, *string, error) {
 	if fc == nil {
 		return nil, nil, apperr.NotFound("文件不存在")
 	}
+	return a.adminDownloadForRecord(fc)
+}
+
+func (a *App) adminDownloadForRecord(fc *repo.FileCode) (*storage.Download, *string, error) {
 	if fc.Text != nil && *fc.Text != "" {
 		return nil, fc.Text, nil
 	}

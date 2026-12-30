@@ -177,6 +177,7 @@ a:focus-visible, .btn:focus-visible, .icon-btn:focus-visible, .nav button:focus-
 .btn-danger { color: var(--danger); border-color: #fecaca; background: var(--danger-soft); }
 .btn-danger:hover { background: #fee2e2; border-color: #fca5a5; }
 .btn-sm { min-height: 32px; padding: 5px 10px; font-size: 12.5px; border-radius: 8px; }
+.btn-sm.btn-square { width: 32px; min-width: 32px; height: 32px; padding: 0; flex: 0 0 auto; }
 .btn-block { width: 100%; }
 .btn-link { border: none; background: none; color: var(--accent); padding: 0; min-height: auto; cursor: pointer; }
 
@@ -1257,6 +1258,7 @@ strong { font-weight: 700; }
 .btn-danger:hover { background: color-mix(in srgb, var(--danger-soft) 82%, var(--danger) 8%); border-color: var(--danger); }
 .btn-link { border: none; background: transparent; box-shadow: none; color: var(--accent); }
 .btn-sm { min-height: 33px; padding: 5px 10px; border-radius: 8px 5px 9px 5px / 5px 9px 5px 8px; }
+.btn-sm.btn-square { width: 33px; min-width: 33px; height: 33px; padding: 0; border-radius: 8px 5px 9px 5px / 5px 9px 5px 8px; }
 .oauth-btn {
   border: 1.5px solid var(--line-strong);
   border-radius: var(--radius-sm);
@@ -2596,3 +2598,18 @@ a.btn { text-decoration: none; }
   .binding-item { align-items: flex-start; flex-wrap: wrap; }
   .binding-btn { margin-left: 50px; }
 }
+
+/* 口令徽标：点击直接复制口令 */
+.badge.code-copy {
+  appearance: none;
+  cursor: pointer;
+  gap: 5px;
+  transition: background .15s, color .15s, border-color .15s;
+}
+.badge.code-copy:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+}
+.badge.code-copy svg { width: 12px; height: 12px; opacity: .72; }
+.badge.code-copy:hover svg { opacity: 1; }

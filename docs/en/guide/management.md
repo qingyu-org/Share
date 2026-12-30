@@ -90,10 +90,19 @@ The file management page displays all shared files in the system, supporting pag
 - Extraction code (code)
 - Filename prefix (prefix)
 - File extension (suffix)
+- Owner (administrator / guest / logged-in user)
 - File size
 - Creation time
 - Expiration time
 - Remaining download count
+
+### Owner, Nickname, Filters and Review Download
+
+- The owner column shows the uploader role, and the adjacent “User nickname” column shows the actual account name: the built-in administrator shows the current administrator username, administrator-role accounts and regular users show their usernames, and guests show `—`.
+- The toolbar filters by owner (All / Administrator / Guest / Regular user) and share status, and the keyword search also matches the owner label, nickname, and username.
+- The code badge in the code column ends with a copy icon; clicking the badge copies the code.
+- Active files show a square icon-only review-download button in the actions column. Administrators can download the original file or text content for review without consuming retrieval quota, decrementing the remaining count, or creating a retrieval record. The button is hidden once a file expires, is exhausted, or is deleted, and the download endpoint also rejects such requests.
+- The actions column keeps only the square download and delete icon buttons; the delete button matches the download button in height, and both match the height of the former code button.
 
 ### Search Files
 
@@ -256,9 +265,11 @@ Authorization: Bearer <token>
 
 **Get File List**
 ```
-GET /admin/file/list?page=1&size=10&keyword=
+GET /admin/file/list?page=1&size=10&keyword=&owner=
 Authorization: Bearer <token>
 ```
+
+`owner` accepts `admin` (administrators, including administrator-role users), `guest`, or `user` (regular users).
 
 **Delete File**
 ```

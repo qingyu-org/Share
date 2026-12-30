@@ -399,7 +399,7 @@ func (s *Server) handleAdminFileList(w http.ResponseWriter, r *http.Request) err
 	if sortOrder == "" {
 		sortOrder = "desc"
 	}
-	data, total, summary, err := s.App.ListAdminFiles(page, size, q.Get("keyword"), q.Get("status"), q.Get("type"), q.Get("health"), sortBy, sortOrder)
+	data, total, summary, err := s.App.ListAdminFiles(page, size, q.Get("keyword"), q.Get("status"), q.Get("type"), q.Get("health"), q.Get("owner"), sortBy, sortOrder)
 	if err != nil {
 		return err
 	}

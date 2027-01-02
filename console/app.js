@@ -69,6 +69,7 @@ const state = {
   loginNotice: '',
   loginNoticeInfo: false,
   lastScrollKey: '',
+  shellBrandSignature: '',
   authChecked: false,
   updateInfo: null,
   updateFetchedAt: 0,
@@ -1005,12 +1006,29 @@ function scrollActiveNavIntoView() {
   }
 }
 
+function shellMeta(mode, view) {
+  return TITLES[`${mode}/${view}`] || (view === '__not_found__' ? ['页面不存在', '没有找到这个控制台页面'] : ['控制台', '']);
+}
+
+function sidebarUserHtml(mode) {
+  const me = state.me || { user: {} };
+  const user = me.user || {};
+  const role = mode === 'admin' ? '管理员 · 管理界面' : (user.role === 'admin' ? '管理员 · 用户界面' : '普通用户');
+  return `${avatarMark(user, 36)}<div><strong>${e(user.username || '未登录')}</strong><span>${role}</span></div>`;
+}
+
+function shellBrandSignature() {
+  const site = (state.config && state.config.site) || {};
+  const me = state.me || {};
+  const user = me.user || {};
+  return [site.name || '', site.icon || '', site.description || '', user.username || '', user.avatar || '', user.role || '', me.is_admin ? '1' : '0'].join('|');
+}
+
 function shell(mode, view, content) {
   const me = state.me || { user: {}, is_admin: false };
-  const user = me.user || {};
   const navSections = NAV[mode] || NAV.user;
-  const meta = TITLES[`${mode}/${view}`] || (view === '__not_found__' ? ['页面不存在', '没有找到这个控制台页面'] : ['控制台', '']);
-  const [title, subtitle] = meta;
+  const [title, subtitle] = shellMeta(mode, view);
+  state.shellBrandSignature = shellBrandSignature();
   const modeSwitch = me.is_admin ? `
     <div class="workspace-switch">
       <div class="mode-switch" role="group" aria-label="切换用户界面与管理界面">
@@ -1032,7 +1050,7 @@ function shell(mode, view, content) {
   }
 
   return `
-    <div class="app-shell">
+    <div class="app-shell" data-mode="${mode}">
       <div class="sidebar-overlay" data-action="close-sidebar" hidden></div>
       <aside class="sidebar" id="sidebar" aria-label="${mode === 'admin' ? '管理控制台侧栏' : '用户控制台侧栏'}">
         <div class="sidebar-brand">
@@ -1044,10 +1062,7 @@ function shell(mode, view, content) {
           ${navHtml}
         </nav>
         <div class="sidebar-footer">
-          <div class="sidebar-user">
-            ${avatarMark(user, 36)}
-            <div><strong>${e(user.username || '未登录')}</strong><span>${mode === 'admin' ? '管理员 · 管理界面' : (user.role === 'admin' ? '管理员 · 用户界面' : '普通用户')}</span></div>
-          </div>
+          <div class="sidebar-user">${sidebarUserHtml(mode)}</div>
         </div>
       </aside>
       <div class="main">
@@ -1069,6 +1084,62 @@ function shell(mode, view, content) {
         <main class="content" id="view-root">${content}</main>
       </div>
     </div>`;
+}
+
+function updateShellChrome(mode, view) {
+  const shellEl = app.querySelector('.app-shell');
+  if (!shellEl) return;
+  const [title, subtitle] = shellMeta(mode, view);
+  setPageTitle(title);
+  const block = shellEl.querySelector('.title-block');
+  if (block) {
+    const heading = block.querySelector('h1');
+    if (heading) heading.textContent = title;
+    let description = block.querySelector('p');
+    if (subtitle) {
+      if (!description) {
+        description = document.createElement('p');
+        block.appendChild(description);
+      }
+      description.textContent = subtitle;
+    } else if (description) {
+      description.remove();
+    }
+  }
+  shellEl.querySelectorAll('[data-nav]').forEach((button) => {
+    const isActive = button.dataset.nav === `${mode}/${view}`;
+    button.classList.toggle('active', isActive);
+    if (isActive) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  });
+  shellEl.querySelectorAll('.mode-switch [data-mode]').forEach((button) => {
+    const isActive = button.dataset.mode === mode;
+    button.classList.toggle('active', isActive);
+    button.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+  });
+  if (state.shellBrandSignature !== shellBrandSignature()) {
+    state.shellBrandSignature = shellBrandSignature();
+    const brand = shellEl.querySelector('.sidebar-brand');
+    if (brand) brand.innerHTML = `${brandMark(36)}${brandCopy(mode === 'admin' ? '管理界面' : '用户界面')}`;
+    const userBox = shellEl.querySelector('.sidebar-user');
+    if (userBox) userBox.innerHTML = sidebarUserHtml(mode);
+  }
+}
+
+// 控制台局部刷新：侧栏与顶栏保持挂载，只替换右侧内容区，
+// 这样切换菜单时侧栏导航的滚动位置不会回到顶部。
+function renderShell(mode, view, content) {
+  const shellEl = app.querySelector('.app-shell');
+  const root = app.querySelector('#view-root');
+  if (shellEl && root && shellEl.dataset.mode === mode) {
+    root.innerHTML = content;
+    updateShellChrome(mode, view);
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(scrollActiveNavIntoView);
+    }
+    return;
+  }
+  app.innerHTML = shell(mode, view, content);
 }
 
 function loadingBlock(label = '正在加载...') {
@@ -1144,7 +1215,7 @@ async function ensureMe() {
 function renderNotFound(mode, path) {
   state.mode = mode;
   const target = `${mode}/overview`;
-  app.innerHTML = shell(mode, '__not_found__', `
+  renderShell(mode, '__not_found__', `
     <div class="card not-found-card">
       <div class="empty">
         <span class="empty-mark">${icon('search', 24)}</span>
@@ -1283,11 +1354,11 @@ async function renderRoute() {
   state.modeRoutes[mode] = `${path}${params.toString() ? `?${params.toString()}` : ''}`;
   const routeKey = `${path}?${params.toString()}`;
   const shouldScroll = state.lastScrollKey !== routeKey;
-  app.innerHTML = shell(mode, view, loadingBlock());
+  renderShell(mode, view, loadingBlock());
   try {
     const content = await buildView(mode, view, params);
     if (seq !== renderSeq) return;
-    app.innerHTML = shell(mode, view, content);
+    renderShell(mode, view, content);
     syncAuthSwitchLocks(app);
     if (state.uploadTask) syncChunkPanel();
     if (mode === 'admin') {
@@ -1309,7 +1380,7 @@ async function renderRoute() {
       navigate('setup-password', { replace: true });
       return;
     }
-    app.innerHTML = shell(mode, view, errorBlock(error));
+    renderShell(mode, view, errorBlock(error));
   }
 }
 

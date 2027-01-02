@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.27.0 (2027-01-01)
+
+### Features
+
+* The console now supports partial refresh: switching sidebar pages within the admin or user workspace replaces only the right-hand content area while the sidebar and topbar stay mounted; the page title, topbar title / subtitle, active nav item, and Admin / User switch update in place, and the sidebar brand and account block are redrawn only when site or account info changes.
+* Loading, error, and not-found states also render partially; switching between the Admin and User workspaces still rebuilds the shell as needed.
+
+### Bug Fixes
+
+* Fixed the sidebar navigation jumping back to the top after switching console pages, so clicking a menu item near the bottom no longer resets the nav scroll position when there are many items or a short viewport.
+
 ## 2.26.0 (2026-12-31)
 
 ### Features
